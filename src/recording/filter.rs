@@ -17,8 +17,8 @@ impl NoiseFilter {
         if !bytes.len().is_multiple_of(2) {
             self.low_byte = bytes.pop();
         }
-        for pair in bytes.chunks_exact_mut(2) {
-            let sample = i16::from_le_bytes([pair[0], pair[1]]) as f32;
+        for pair in bytes.as_chunks_mut::<2>().0 {
+            let sample = i16::from_le_bytes(*pair) as f32;
             // At 16 kHz the one-pole high pass rolls off below ~70 Hz.
             self.dc += 0.027 * (sample - self.dc);
             let voice = sample - self.dc;
@@ -27,7 +27,7 @@ impl NoiseFilter {
             self.envelope = (self.envelope * 0.999).max(voice.abs());
             let target = ((self.envelope - 128.) / 288.).clamp(0., 1.);
             self.gain += (target - self.gain) * if target > self.gain { 0.06 } else { 0.005 };
-            pair.copy_from_slice(&((voice * self.gain).round() as i16).to_le_bytes());
+            *pair = ((voice * self.gain).round() as i16).to_le_bytes();
         }
     }
 }
@@ -59,8 +59,10 @@ mod tests {
         assert!(pieces[..4000].iter().all(|b| *b == 0));
         assert!(
             pieces[8000..]
-                .chunks_exact(2)
-                .any(|c| i16::from_le_bytes([c[0], c[1]]) > 5000)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|c| i16::from_le_bytes(*c) > 5000)
         );
     }
 }

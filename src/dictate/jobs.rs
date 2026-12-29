@@ -231,12 +231,16 @@ pub struct StartedMic {
     pub pcm: Option<std::fs::File>,
 }
 
-pub fn spawn_mic_start(stream: bool) -> std::io::Result<JobSlot<anyhow::Result<StartedMic>>> {
+pub fn spawn_mic_start(
+    input: String,
+    suppress_noise: bool,
+    stream: bool,
+) -> std::io::Result<JobSlot<anyhow::Result<StartedMic>>> {
     spawn_job("aero-dictate-mic-start", move |cancel| {
         if cancel.load(Ordering::SeqCst) {
             anyhow::bail!("cancelled");
         }
-        let recording = recording::start()?;
+        let recording = recording::start_selected(&input, suppress_noise)?;
         if cancel.load(Ordering::SeqCst) {
             recording.cancel();
             anyhow::bail!("cancelled");

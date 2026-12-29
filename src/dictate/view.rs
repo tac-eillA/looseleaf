@@ -554,7 +554,7 @@ impl Dictate {
                         h_flex()
                             .h(px(30.))
                             .min_w(px(0.))
-                            .max_w(px(if compact { 200. } else { 340. }))
+                            .max_w(px(if compact { 96. } else { 340. }))
                             .px(px(10.))
                             .gap(px(7.))
                             .items_center()
@@ -573,6 +573,24 @@ impl Dictate {
                                     .truncate()
                                     .child(model),
                             ),
+                    )
+                    .child(
+                        action_button(
+                            "dictate-voice-tools",
+                            if self.voice.open {
+                                "Graph preview"
+                            } else {
+                                "Voice tools"
+                            },
+                            Tone::Secondary,
+                            !self.applied,
+                        )
+                        .h(px(30.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.voice.open = !this.voice.open;
+                            this.voice.confirm = None;
+                            cx.notify();
+                        })),
                     )
                     .child(close),
             )
@@ -1075,6 +1093,17 @@ impl Dictate {
             .flex_shrink_0()
             .gap(px(if compact { 6. } else { 10. }))
             .child(buttons)
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(11.))
+                    .text_color(solid(d::SECONDARY))
+                    .child(if self.voice.held {
+                        "Release F8 to finish"
+                    } else {
+                        "Hold F8 to talk"
+                    }),
+            )
             .child(meter)
             .child(audio_strip)
     }
@@ -1876,6 +1905,233 @@ impl Dictate {
     // Right pane: clearly labelled preview
     // -----------------------------------------------------------------------
 
+    fn render_voice_tools(&self, cx: &mut Context<Self>, compact: bool) -> Div {
+        use super::voice::{Destination, Route, VoiceJob, navigate};
+        let mono = mono(cx);
+        let idle = self.can_capture();
+        let text = self.transcript(cx);
+        let ready = idle && !text.trim().is_empty();
+        let selected = self.voice.target.and_then(|id| self.existing.node(id));
+        let destination = navigate(&text, &self.existing, self.voice.target);
+        let label = match destination {
+            Some(Destination::Chat) => "Open chat".into(),
+            Some(Destination::Canvas) => "Open canvas".into(),
+            Some(Destination::Fit) => "Fit canvas".into(),
+            Some(Destination::Show(id)) => format!(
+                "Show {}",
+                logic::short_label(&self.existing.node(id).unwrap().title, 24)
+            ),
+            None => "Navigate".into(),
+        };
+        let mic_help = if cfg!(any(target_os = "macos", windows)) {
+            "Exact input device name. Leave empty for the system default."
+        } else {
+            "Leave empty for the system default or enter pipewire:node, pulse:source or alsa:hw:0,0."
+        };
+        let note = |text: &str| {
+            div()
+                .w_full()
+                .whitespace_normal()
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(solid(d::SECONDARY))
+                .child(text.to_owned())
+        };
+        let reading = self.voice.pending == Some(VoiceJob::Read);
+        let mut body = v_flex()
+            .w_full()
+            .flex_none()
+            .p(px(12.))
+            .gap(px(8.))
+            .child(overline(&mono, "REVIEWED TRANSCRIPT", solid(d::SECONDARY)))
+            .child(note(
+                "Append the text without sending, running or changing code.",
+            ))
+            .child(
+                action_button(
+                    "dictate-to-chat",
+                    "Add to chat draft",
+                    Tone::Secondary,
+                    ready && self.voice.chat,
+                )
+                .when(ready && self.voice.chat, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.route_transcript(Route::Chat, cx)))
+                }),
+            )
+            .when(!self.voice.chat, |d| {
+                d.child(note("Open a workspace chat first to use its draft."))
+            });
+        body = body
+            .child(
+                action_button(
+                    "dictate-to-node",
+                    selected
+                        .map(|node| format!("Append to “{}”", logic::short_label(&node.title, 22)))
+                        .unwrap_or_else(|| "Add to selected node".into()),
+                    Tone::Secondary,
+                    ready && selected.is_some(),
+                )
+                .when(ready && selected.is_some(), |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.route_transcript(Route::Node, cx)))
+                }),
+            )
+            .when(selected.is_none(), |d| {
+                d.child(note(
+                    "Select a node before opening Dictate to edit its description.",
+                ))
+            });
+        body = body.child(
+            action_button(
+                "dictate-read",
+                if reading {
+                    "Stop playback"
+                } else {
+                    "Read aloud"
+                },
+                Tone::Secondary,
+                ready || reading,
+            )
+            .when(ready || reading, |b| {
+                b.on_click(cx.listener(|this, _, w, cx| {
+                    if this.voice.pending == Some(VoiceJob::Read) {
+                        this.voice.cancel();
+                    } else {
+                        this.start_voice_job(VoiceJob::Read, w, cx);
+                    }
+                }))
+            }),
+        );
+        body = body.child(rule())
+            .child(overline(&mono,"NAVIGATION",solid(d::SECONDARY)))
+            .child(note("Say “open chat”, “open canvas”, “fit canvas”, “next node”, “previous node” or “show” and a unique node title. Check the button before leaving Dictate."))
+            .child(action_button("dictate-navigate",label,Tone::Secondary,ready && destination.is_some())
+                .when(ready && destination.is_some(), |b| b.on_click(cx.listener(|this,_,_,cx|this.route_transcript(Route::Navigate,cx)))))
+            ;
+        body = body
+            .child(rule())
+            .child(overline(&mono, "MICROPHONE", solid(d::SECONDARY)))
+            .child(note(mic_help))
+            .child(Input::new(&self.voice.input).disabled(!idle).w_full());
+        body = body.child(
+            action_button(
+                "dictate-noise",
+                if self.voice.suppress_noise {
+                    "Noise suppression · On"
+                } else {
+                    "Noise suppression · Off"
+                },
+                Tone::Secondary,
+                idle,
+            )
+            .when(idle, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| {
+                    this.voice.suppress_noise = !this.voice.suppress_noise;
+                    cx.notify();
+                }))
+            }),
+        );
+        body = body.child(
+            action_button(
+                "dictate-silence",
+                if self.voice.stop_on_silence {
+                    "Stop after 2 s of silence · On"
+                } else {
+                    "Stop after 2 s of silence · Off"
+                },
+                Tone::Secondary,
+                idle,
+            )
+            .when(idle, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| {
+                    this.voice.stop_on_silence = !this.voice.stop_on_silence;
+                    cx.notify();
+                }))
+            }),
+        );
+        body = body.child(overline(&mono,"VOCABULARY",solid(d::SECONDARY)))
+            .child(note("One spoken phrase = preferred spelling per line. Applies to the next transcription. Save to keep these options on this device."))
+            .child(Input::new(&self.voice.vocabulary).disabled(!idle).h(px(80.)).w_full())
+            ;
+        body = body.child(
+            action_button(
+                "dictate-save-voice",
+                "Save voice options",
+                Tone::Secondary,
+                idle,
+            )
+            .when(idle, |b| {
+                b.on_click(
+                    cx.listener(|this, _, w, cx| this.start_voice_job(VoiceJob::Save, w, cx)),
+                )
+            }),
+        );
+        body = body
+            .child(rule())
+            .child(overline(&mono, "DOWNLOADED MODEL", solid(d::SECONDARY)))
+            .child(note(&format!(
+                "{} · {}. This removes only a verified download from Aero’s local model folder.",
+                self.settings.model.name(),
+                self.settings.model.size()
+            )));
+        let confirm = self.voice.confirm == Some(self.settings.model);
+        let remove = idle && self.status_job.is_none() && self.provision_job.is_none();
+        body = body
+            .child(
+                action_button(
+                    "dictate-remove-model",
+                    if confirm {
+                        "Confirm removal"
+                    } else {
+                        "Remove download…"
+                    },
+                    if confirm {
+                        Tone::Destructive
+                    } else {
+                        Tone::Secondary
+                    },
+                    remove,
+                )
+                .when(remove, |b| {
+                    b.on_click(
+                        cx.listener(|this, _, w, cx| this.start_voice_job(VoiceJob::Remove, w, cx)),
+                    )
+                }),
+            )
+            .when(confirm, |d| {
+                d.child(
+                    action_button("dictate-cancel-remove", "Keep model", Tone::Secondary, true)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.voice.confirm = None;
+                            cx.notify();
+                        })),
+                )
+            });
+        pane()
+            .w(px(if compact { RIGHT_W_COMPACT } else { RIGHT_W }))
+            .flex_shrink_0()
+            .child(pane_header(
+                "Voice tools",
+                state_tag(&mono, "ON-DEVICE", TagTone::Neutral).into_any_element(),
+            ))
+            .child(
+                div()
+                    .id("voice-scroll")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .when(!self.voice.status.is_empty(), |d| {
+                d.child(
+                    div()
+                        .p(px(10.))
+                        .border_t_1()
+                        .border_color(solid(d::LINE))
+                        .child(note(&logic::short_label(&self.voice.status, 150))),
+                )
+            })
+    }
     fn render_preview(
         &self,
         window: &Window,
@@ -2621,6 +2877,7 @@ impl Dictate {
                 | Stage::StoppingMic
                 | Stage::Importing
                 | Stage::ValidatingWav => ("audio-capture", 0),
+                _ if self.voice.open => ("audio-voice", 2),
                 Stage::Reviewing => ("audio-review", 2),
                 Stage::Editing if self.proposal_failure.is_some() => ("audio-failure", 2),
                 _ => ("audio-transcript", 1),
@@ -2641,13 +2898,29 @@ impl Dictate {
                 cx.stop_propagation();
                 this.handle_escape(window, cx);
             }))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "f8"
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                {
+                    cx.stop_propagation();
+                    if !event.is_held && this.can_capture() && this.status_job.is_none() {
+                        this.start_recording(true, window, cx);
+                    }
+                }
+            }))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, cx| {
+                if event.keystroke.key == "f8" && this.voice.held {
+                    cx.stop_propagation();
+                    this.release_talk(window, cx);
+                }
+            }))
             .child(self.render_header(cx, compact).w(viewport.width))
             .child(
                 skin::pane_deck(
                     stack.as_ref(),
                     gap,
                     [
-                        ("Capture", self.render_left(cx, compact), 450.),
+                        ("Capture", self.render_left(cx, compact), 490.),
                         (
                             "Transcript",
                             self.render_middle(window, cx, compact),
@@ -2658,8 +2931,16 @@ impl Dictate {
                             },
                         ),
                         (
-                            "Preview",
-                            self.render_preview(window, cx, compact, stack.as_ref()),
+                            if self.voice.open {
+                                "Voice tools"
+                            } else {
+                                "Preview"
+                            },
+                            if self.voice.open {
+                                self.render_voice_tools(cx, compact)
+                            } else {
+                                self.render_preview(window, cx, compact, stack.as_ref())
+                            },
                             if self.proposal.is_some() { 490. } else { 196. },
                         ),
                     ],

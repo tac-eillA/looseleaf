@@ -15,13 +15,15 @@
 //!
 //! Every blocking operation runs off the UI thread and is cancelled through
 //! `Arc<AtomicBool>` flags; dropping or closing the panel cancels recordings,
-//! installs, transcriptions, and model runs. The entity emits exactly one of
-//! [`DictateEvent::Apply`] (the full merged graph for a single undoable edit)
-//! or [`DictateEvent::Close`].
+//! installs, transcriptions, playback and model runs. Only explicit clicks
+//! route a draft, navigate, or apply a complete graph as one undoable edit.
 
 mod jobs;
 mod logic;
 mod view;
+mod voice;
+pub(crate) use voice::{Destination, append_text};
+use voice::{VoiceJob, VoiceTools};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -69,6 +71,10 @@ fn proposal_poll_budget_reached(processed_events: usize, processed_bytes: usize)
 
 /// Result of the Dictate panel.
 pub enum DictateEvent {
+    /// Append to a chat draft without sending.
+    Draft(String),
+    /// An explicit click on a recognized navigation command.
+    Navigate(Destination),
     /// Pick a graph model without sending or discarding the local transcript.
     ChooseModel,
     /// Apply this complete graph as one undoable edit, then close the panel.
@@ -180,6 +186,7 @@ pub struct Dictate {
     ticker: Option<Task<()>>,
 
     // Capture.
+    voice: VoiceTools,
     recording: Option<Recording>,
     mic_start_job: Option<JobSlot<anyhow::Result<jobs::StartedMic>>>,
     mic_stop_job: Option<JobSlot<anyhow::Result<Clip>>>,
@@ -258,6 +265,7 @@ impl Dictate {
             stage: Stage::Editing,
             stage_started: Instant::now(),
             ticker: None,
+            voice: VoiceTools::new(window, cx),
             recording: None,
             mic_start_job: None,
             mic_stop_job: None,
@@ -305,6 +313,13 @@ impl Dictate {
             },
         );
         this._subscriptions.push(sub);
+        this._subscriptions
+            .push(cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.release_talk(window, cx);
+                }
+            }));
+        this.start_voice_job(VoiceJob::Load, window, cx);
 
         transcript_input.update(cx, |input, cx| input.focus(window, cx));
         this.check_speech(None, false, window, cx);
@@ -321,7 +336,9 @@ impl Dictate {
             return;
         }
         self.applied = false;
-        self.apply_error = Some(reason.into());
+        let reason = reason.into();
+        self.voice.status = reason.clone();
+        self.apply_error = Some(reason);
         self.escape_armed_at = None;
         if self.proposal.is_none() {
             self.set_stage(Stage::Editing);
@@ -354,12 +371,17 @@ impl Dictate {
     }
 
     fn can_capture(&self) -> bool {
-        matches!(self.stage, Stage::Editing | Stage::Reviewing) && !self.applied
+        matches!(self.stage, Stage::Editing | Stage::Reviewing)
+            && !self.applied
+            && self.voice.pending.is_none()
     }
 
     fn set_stage(&mut self, stage: Stage) {
         if self.stage == Stage::Recording && stage != Stage::StoppingMic {
             self.discard_live();
+        }
+        if !matches!(stage, Stage::StartingMic | Stage::Recording) {
+            self.voice.held = false;
         }
         self.stage = stage;
         self.stage_started = Instant::now();
@@ -379,6 +401,7 @@ impl Dictate {
             Stage::Editing | Stage::Reviewing | Stage::Importing
         );
         busy_stage
+            || self.voice.pending.is_some()
             || self.status_job.is_some()
             || self.provision_job.is_some()
             || self.escape_armed_at.is_some()
@@ -433,6 +456,7 @@ impl Dictate {
     }
 
     fn shutdown_work_inner(&mut self, sync_recording: bool) {
+        self.voice.cancel();
         self.discard_live();
         if let Some(recording) = self.recording.take() {
             if sync_recording {
@@ -500,6 +524,7 @@ impl Dictate {
         }
         self.speech_error = None;
         self.notice = None;
+        self.voice.confirm = None;
         self.settings = settings;
         self.audio_failure = None;
         self.auto_transcribe = self.audio.is_some();
@@ -537,7 +562,10 @@ impl Dictate {
     }
 
     fn recheck_speech(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.provision_job.is_some() || self.status_job.is_some() {
+        if self.provision_job.is_some()
+            || self.status_job.is_some()
+            || self.voice.pending == Some(VoiceJob::Remove)
+        {
             return;
         }
         self.speech_error = None;
@@ -545,7 +573,10 @@ impl Dictate {
     }
 
     fn provision_speech(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.provision_job.is_some() || self.status_job.is_some() {
+        if self.provision_job.is_some()
+            || self.status_job.is_some()
+            || self.voice.pending == Some(VoiceJob::Remove)
+        {
             return;
         }
         self.speech_error = None;
@@ -607,20 +638,37 @@ impl Dictate {
         self.reset_review_scroll();
     }
 
-    fn start_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_recording(&mut self, hold: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_capture() || self.status_job.is_some() {
             return;
         }
+        let options = self.voice.options(cx);
+        if let Err(error) = options.validate() {
+            self.voice.status = error.to_string();
+            self.voice.open = true;
+            cx.notify();
+            return;
+        }
+        self.voice.reset_take();
         self.reset_for_new_audio();
         self.set_stage(Stage::Editing);
-        self.transcribe_base = self.transcript(cx).trim().to_string();
+        // A push-to-talk take extends the draft, even when no text changed
+        // during recording. The Start button keeps its single-take behavior.
+        self.transcribe_base = if hold {
+            String::new()
+        } else {
+            self.transcript(cx).trim().to_string()
+        };
         match jobs::spawn_mic_start(
+            options.input,
+            options.suppress_noise,
             self.settings.model == SpeechModel::Parakeet
                 && matches!(self.speech, SpeechState::Ready(_)),
         ) {
             Ok(slot) => {
                 self.mic_start_job = Some(slot);
                 self.set_stage(Stage::StartingMic);
+                self.voice.held = hold;
             }
             Err(err) => {
                 self.audio_failure = Some(Failure::new(
@@ -822,6 +870,7 @@ impl Dictate {
     }
 
     fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.voice.open = false;
         if self.applied || !matches!(self.stage, Stage::Editing | Stage::Reviewing) {
             return;
         }
@@ -955,7 +1004,7 @@ impl Dictate {
 
     fn on_primary_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.stage {
-            Stage::Editing | Stage::Reviewing => self.start_recording(window, cx),
+            Stage::Editing | Stage::Reviewing => self.start_recording(false, window, cx),
             Stage::Recording => self.stop_recording(window, cx),
             _ => {}
         }
@@ -1053,6 +1102,14 @@ impl Dictate {
             self.cancel_active(window, cx);
             return;
         }
+        if matches!(self.voice.pending, Some(VoiceJob::Read | VoiceJob::Remove)) {
+            self.voice.cancel();
+            return;
+        }
+        if self.voice.confirm.take().is_some() {
+            cx.notify();
+            return;
+        }
         // A running speech-model download is cancellable work too: Escape
         // requests cancellation first instead of closing out from under it.
         if self.provision_job.is_some() && !self.provision_cancelling {
@@ -1084,6 +1141,7 @@ impl Dictate {
     /// One ticker step. Returns `true` while another tick is still needed.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
+        changed |= self.poll_voice(window, cx);
         changed |= self.poll_speech_status(window, cx);
         changed |= self.poll_provision(window, cx);
         changed |= self.poll_mic_start();
@@ -1259,7 +1317,7 @@ impl Dictate {
         self.level = smoothed.clamp(0.0, 1.0);
         self.peak = (self.peak - 0.02).max(self.level).max(raw).clamp(0.0, 1.0);
         self.last_elapsed = recording.elapsed();
-        let finished = recording.finished();
+        let finished = recording.finished() || self.voice.silence(raw, self.last_elapsed);
         if finished {
             // Automatic stop at the time limit (or a recorder that exited).
             self.stop_recording(window, cx);
@@ -1379,7 +1437,7 @@ impl Dictate {
         }
         match outcome {
             Ok(text) => {
-                let text = text.trim().to_string();
+                let text = self.voice.options(cx).correct(text.trim());
                 // The temporary clip is deleted (or the imported path dropped)
                 // as soon as the transcript exists.
                 self.audio = None;
@@ -1396,13 +1454,13 @@ impl Dictate {
                     // Never clobber typing done while transcription was
                     // running: append to edits, otherwise replace cleanly.
                     let current = self.transcript(cx);
-                    let edited_while_waiting = current.trim() != self.transcribe_base;
-                    let next = if edited_while_waiting && !current.trim().is_empty() {
-                        format!("{}\n{}", current.trim_end(), text)
+                    let appended =
+                        !current.trim().is_empty() && current.trim() != self.transcribe_base;
+                    let next = if appended {
+                        append_text(&current, &text)
                     } else {
                         text
                     };
-                    let appended = edited_while_waiting && !current.trim().is_empty();
                     self.proposal = None;
                     self.proposed_for.clear();
                     self.proposal_failure = None;
@@ -1411,7 +1469,7 @@ impl Dictate {
                     self.reset_review_scroll();
                     self.set_transcript_value(next, window, cx);
                     self.set_notice(if appended {
-                        "Transcript ready — appended to the edits you typed while waiting. Review before generating."
+                        "Speech appended to the transcript. Review before generating."
                     } else {
                         "Transcript ready — review and edit it, then generate a preview."
                     });
