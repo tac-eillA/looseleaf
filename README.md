@@ -1,41 +1,38 @@
-# aero
+# Aero
 
-Connect and run reusable functions on a canvas, or turn a visual plan into a brief for your coding agent. aero is a native Rust desktop app for Linux, macOS, and Windows.
+Aero is an experimental Rust and GPUI desktop canvas. Connect LuaJIT functions,
+sketch a workflow or review a coding agent’s instructions before it edits a
+project. The canvas and local execution work without an account.
 
-![The Linkboard starter graph in aero’s resizable editor](docs/workspace.png)
+![Aero showing two completed public feeds wired into a 60-minute reading plan](docs/canvas.png)
 
-## Quick start
+## Try it
 
-Install the [prerequisites for your platform](SETUP.md#requirements), then run this from the repository root.
+Install the [platform dependencies](SETUP.md) and run `cargo run --locked`.
+On NixOS with Rust installed, use `nix-shell --run 'cargo run --locked'`.
 
-```sh
-cargo run --locked
-```
+- **Run offline.** Choose **+ → Library → Clamp value → Add to canvas** and
+  run the canvas. Change the input from 15 to 7 and run again to see the
+  output change from 10 to 7.
+- **Plan an hour of reading.** Add **Daily reading plan** from the library.
+  **Fetch & run** reads Hacker News and arXiv, then ranks papers locally.
+  Edit the planner’s minutes to change the schedule.
+- **Reuse a workflow.** Select its last node and choose **+ → Library →
+  Functions → From selection**. Edit the group in its own draft. Save it
+  for other projects or export a portable JSON file.
+- **Work with an agent.** Open a trusted folder, select a model under
+  **More** and use **Chat** for read-only questions. Each Build needs
+  separate authorization. Review the [permissions](docs/security.md#agent-permissions)
+  before allowing commands or file edits.
 
-With Nix, run `nix-shell --run 'cargo run --locked'`.
+Press `F` to focus on the canvas, `Space` for the tool wheel and `0` to fit
+the graph. The [user guide](docs/user-guide.md) covers wiring, functions,
+capture, dictation, pinned actions and recovery.
 
-You can edit graphs, sketch, and export drafts without an account or a model. To run an agent, [configure Pi, OpenCode v2.5.0, or Codex](SETUP.md#agent-cli-prerequisites-pi-opencode-codex). Pi can also connect to a local model server.
+## Development
 
-## Try the starter graph
-
-1. **Choose a trusted folder** and select a model.
-2. **Edit Linkboard**, the sample URL shortener. Open **Slug generation** and describe how short links should look. Follow the wire to **Link registry** to see what depends on it.
-3. **Click Build graph** to review the full prompt. Cancel to keep editing, or choose **Authorize & build** to let the agent make changes in your workspace.
-
-For read-only questions, use **Ask** in Chat. Each **Build** requires fresh approval.
-
-## Create a reusable node
-
-Choose **Library → New node** on the canvas. Describe what the function should do, name its inputs and outputs, then choose **Generate code**. Review the LuaJIT source and choose **Save to library**. Open the saved node and choose **Add to canvas** to place a copy.
-
-For a quick offline run, choose **Library → Clamp value → Add to canvas**, then **Run canvas**. The example limits 15 to the range 1 through 10 and returns `result = 10` and `changed = true`. Select the card to change its inputs.
-
-Drag an output to another node’s input, then run again. Values appear on both ends of the wire. In the example below, the first node adds 4 and 6. Both inputs of the second node receive 10 and its output is 20. [Learn how canvas execution works](docs/user-guide.md#run-a-canvas).
-
-![Two LuaJIT functions passing a total of 10 through two wires and returning 20](docs/canvas-run.png)
-
-## Documentation
-
-- [User guide](docs/user-guide.md) · [Illustrated walkthrough (PDF)](docs/design.pdf)
-- [Setup and local dictation](SETUP.md) · [Desktop packaging](packaging/README.md)
-- [Testing](docs/verification.md) · [Security and performance](docs/security-performance.md) · [Third-party notices](packaging/THIRD_PARTY_NOTICES.txt)
+- [Setup, coding agents and offline speech](SETUP.md)
+- [Checks and native UI tests](docs/verification.md)
+- [Security, storage and execution limits](docs/security.md)
+- [Packaging](packaging/README.md) and [third-party notices](packaging/THIRD_PARTY_NOTICES.txt)
+- [GPUI](vendor/gpui/README.aero.md) and [xattr](vendor/xattr/README.aero.md) patches

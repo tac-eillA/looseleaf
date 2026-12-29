@@ -2,7 +2,7 @@
 /target/
 **/*.rs.bk
 
-# Packaged release and designer archives
+# Packaged releases
 /dist/
 
 # Nix / direnv
@@ -21,10 +21,6 @@
 .idea/
 .vscode/
 *.swp
-
-# Generated design proof renders (not linked from the handbook)
-/docs/design-[0-9]*_[0-9]*.png
-/docs/design-[0-9]*_[0-9]*.jpg
 
 # Python caches
 __pycache__/
