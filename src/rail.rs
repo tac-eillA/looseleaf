@@ -32,7 +32,7 @@ use gpui::{
     Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
     ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Size, Stateful,
     StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, anchored, deferred,
-    div, point, px, relative, rgb, transparent_black, uniform_list,
+    div, point, px, relative, transparent_black, uniform_list,
 };
 use gpui_component::input::{Escape as InputEscape, Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -46,7 +46,7 @@ use crate::graph::{Graph, NodeId, NodeKind};
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
 use aero::canvases::CanvasBook;
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 // ---------------------------------------------------------------------------
 // Metrics

@@ -8,11 +8,10 @@
 //! coordinates.
 
 use gpui::{
-    Background, BorderStyle, Bounds, Hsla, Path, PathBuilder, Pixels, Window, fill, point, px, rgb,
-    size,
+    Background, BorderStyle, Bounds, Hsla, Path, PathBuilder, Pixels, Window, fill, point, px, size,
 };
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use crate::editor::geometry::{Viewport, dist, point_at_fraction, tangent_at_fraction};
 use crate::editor::ink::{self, InkPaths};
@@ -99,10 +98,10 @@ pub const GRID_MAJOR_ALPHA: f32 = d::GRAPH_GRID_MAJOR_ALPHA;
 pub fn paint_ink(bounds: Bounds<Pixels>, scene: &InkScene, window: &mut Window) {
     let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     for item in scene.base.iter() {
-        window.paint_path(item.path.clone(), rgb(item.color));
+        window.paint_path(item.path.clone(), gpui::rgb(item.color));
     }
     for item in scene.draft.iter() {
-        window.paint_path(item.path.clone(), rgb(item.color));
+        window.paint_path(item.path.clone(), gpui::rgb(item.color));
     }
     if let Some(marquee) = &scene.marquee {
         paint_marquee(bounds, marquee, window);
@@ -122,7 +121,7 @@ pub fn paint_ink(bounds: Bounds<Pixels>, scene: &InkScene, window: &mut Window) 
             }
         } else {
             if let Some(ring) = ink::ring_path(cx, cy, radius + 1.5, 1.1) {
-                window.paint_path(ring, theme::alpha(cursor.color, 0.90));
+                window.paint_path(ring, Hsla::from(gpui::rgb(cursor.color)).opacity(0.90));
             }
             if let Some(dot) = ink::disc_path(cx, cy, 1.3) {
                 window.paint_path(dot, theme::alpha(d::TEXT, 0.85));
@@ -174,7 +173,7 @@ fn paint_marquee(bounds: Bounds<Pixels>, marquee: &MarqueeVisual, window: &mut W
     fill_screen_rect(ox, y0, x0, y1, dim, window);
     fill_screen_rect(x1, y0, ox + width, y1, dim, window);
 
-    // Iris tint inside the capture area so the region reads as selected.
+    // Selection tint inside the capture area so the region reads as selected.
     fill_screen_rect(
         x0,
         y0,
@@ -237,7 +236,7 @@ pub fn paint(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window) {
         paint_pending(origin, pending, window);
     }
 
-    // Iris frame while panning the surface.
+    // Focus frame while panning the surface.
     if scene.panning {
         window.paint_quad(gpui::outline(
             bounds,

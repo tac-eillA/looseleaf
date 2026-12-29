@@ -13,7 +13,7 @@ use crate::icons::{UiIcon, icon};
 use crate::rail::{Rail, RailDialogRequest, RailEvent};
 use crate::skin::{self, Tone};
 use aero::canvases::{Canvas, CanvasBook};
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use super::AeroApp;
 use super::canvas_ops::{

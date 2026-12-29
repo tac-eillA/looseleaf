@@ -97,6 +97,8 @@ fn pin_offset(node: &Node, side: PortSide, name: Option<&str>) -> f64 {
 /// with [`View::screen_len`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct View {
+    /// Resolve all paint from a single snapshot, even during an appearance change.
+    pub dark: bool,
     pub left: f64,
     pub top: f64,
     pub scale: f64,
@@ -106,6 +108,14 @@ pub(crate) struct View {
 }
 
 impl View {
+    fn rgb(&self, token: u32) -> Color {
+        palette::rgb(d::resolve_for(token, self.dark))
+    }
+
+    fn rgba(&self, token: u32, alpha: f32) -> Color {
+        palette::rgba(d::resolve_for(token, self.dark), alpha)
+    }
+
     #[inline]
     fn px(&self, x: f64, y: f64) -> (f64, f64) {
         ((x - self.left) * self.scale, (y - self.top) * self.scale)
@@ -759,13 +769,13 @@ fn tangent_at_fraction(points: &[(f64, f64)], fraction: f64) -> (f64, f64) {
 // Background + grid
 // ---------------------------------------------------------------------------
 
-pub(crate) fn draw_background(canvas: &mut Pixmap, _view: &View) {
+pub(crate) fn draw_background(canvas: &mut Pixmap, view: &View) {
     let w = canvas.width() as f32;
     let h = canvas.height() as f32;
-    // One calm, flat graphite ground (mirrors `editor::canvas::paint_background`).
+    // One calm, flat canvas ground (mirrors `editor::canvas::paint_background`).
     if let Some(rect) = Rect::from_xywh(0.0, 0.0, w, h) {
         let path = PathBuilder::from_rect(rect);
-        fill_path(canvas, &path, &solid(palette::rgb(palette::GRAPH)));
+        fill_path(canvas, &path, &solid(view.rgb(palette::GRAPH)));
     }
 }
 
@@ -846,21 +856,21 @@ pub(crate) fn draw_grid(canvas: &mut Pixmap, view: &View) {
         fill_path(
             canvas,
             &path,
-            &solid(palette::rgba(palette::TERTIARY, d::GRAPH_GRID_MINOR_ALPHA)),
+            &solid(view.rgba(palette::TERTIARY, d::GRAPH_GRID_MINOR_ALPHA)),
         );
     }
     if any_mid && let Some(path) = mid.finish() {
         fill_path(
             canvas,
             &path,
-            &solid(palette::rgba(palette::TERTIARY, d::GRAPH_GRID_MID_ALPHA)),
+            &solid(view.rgba(palette::TERTIARY, d::GRAPH_GRID_MID_ALPHA)),
         );
     }
     if any_major && let Some(path) = major.finish() {
         fill_path(
             canvas,
             &path,
-            &solid(palette::rgba(palette::TERTIARY, d::GRAPH_GRID_MAJOR_ALPHA)),
+            &solid(view.rgba(palette::TERTIARY, d::GRAPH_GRID_MAJOR_ALPHA)),
         );
     }
 }
@@ -1118,7 +1128,7 @@ pub(crate) fn draw_wires(
         // midpoint direction chevron. Mirrors `editor::canvas::paint_wire`.
         let accent = palette::wire_accent(from.kind);
         let main_half = f64::from(d::GRAPH_WIRE_REST_W) * 0.5 * k;
-        let core = palette::rgba(accent, d::GRAPH_WIRE_REST_ALPHA);
+        let core = view.rgba(accent, d::GRAPH_WIRE_REST_ALPHA);
         let arrow_size = f64::from(d::GRAPH_WIRE_REST_CHEVRON) * k;
         let arrow_half = (arrow_size * 0.19).clamp(1.0 * k, 1.9 * k);
         for run in &runs {
@@ -1928,7 +1938,7 @@ fn draw_card(
         fill_path_masked(
             canvas,
             &body_path,
-            &solid(palette::rgb(palette::NODE)),
+            &solid(view.rgb(palette::NODE)),
             card_clip,
         );
     }
@@ -1946,7 +1956,7 @@ fn draw_card(
         badge_w,
         badge_h,
         plan.badge_radius * k,
-        palette::rgb(palette.soft),
+        view.rgb(palette.soft),
         card_clip,
     );
     let icon_size = plan.icon_size * k;
@@ -1954,7 +1964,7 @@ fn draw_card(
         stroke_path_masked(
             canvas,
             &path,
-            palette::rgb(palette.accent),
+            view.rgb(palette.accent),
             icon_size / 12.0,
             card_clip,
         );
@@ -1982,7 +1992,7 @@ fn draw_card(
             centered_baseline(header_center, tag_font, false),
             tag_font,
             false,
-            palette::rgb(palette::TERTIARY),
+            view.rgb(palette::TERTIARY),
             tag_w,
             card_clip,
         );
@@ -2000,7 +2010,7 @@ fn draw_card(
             centered_baseline(header_center, label_font, true),
             label_font,
             true,
-            palette::rgb(palette.accent),
+            view.rgb(palette.accent),
             Some(label_max_w),
             card_clip,
         );
@@ -2030,9 +2040,9 @@ fn draw_card(
         wrap_chars(title_text, title_budget, plan.title_max_lines)
     };
     let title_color = if title_trimmed {
-        palette::rgb(palette::TERTIARY)
+        view.rgb(palette::TERTIARY)
     } else {
-        palette::rgb(palette::TEXT)
+        view.rgb(palette::TEXT)
     };
     for (i, line) in title_lines.iter().enumerate() {
         let top = text_top + i as f32 * title_line_h;
@@ -2060,9 +2070,9 @@ fn draw_card(
         let (preview_lines, preview_empty) =
             wrap_preview(&node.body, preview_budget, plan.preview_lines);
         let preview_color = if preview_empty {
-            palette::rgb(palette::TERTIARY)
+            view.rgb(palette::TERTIARY)
         } else {
-            palette::rgb(palette::SECONDARY)
+            view.rgb(palette::SECONDARY)
         };
         let preview_top = title_bottom + text_gap;
         for (i, line) in preview_lines.iter().enumerate() {
@@ -2107,7 +2117,7 @@ fn draw_card(
                 tsize,
                 tsize,
                 box_r,
-                palette::rgb(palette::SUNKEN),
+                view.rgb(palette::SUNKEN),
                 card_clip,
             );
             let image_id =
@@ -2132,13 +2142,7 @@ fn draw_card(
                 card_clip,
             )?;
             if let Some(path) = rrect_path(box_x, box_y, tsize, tsize, box_r) {
-                stroke_path_masked(
-                    canvas,
-                    &path,
-                    palette::rgb(palette::LINE),
-                    1.0 * k,
-                    card_clip,
-                );
+                stroke_path_masked(canvas, &path, view.rgb(palette::LINE), 1.0 * k, card_clip);
             }
         }
     }
@@ -2157,7 +2161,7 @@ fn draw_card(
                     base,
                     font,
                     false,
-                    palette::rgb(palette::SECONDARY),
+                    view.rgb(palette::SECONDARY),
                     Some(max_w),
                     card_clip,
                 );
@@ -2170,7 +2174,7 @@ fn draw_card(
                     base,
                     font,
                     false,
-                    palette::rgb(palette::SECONDARY),
+                    view.rgb(palette::SECONDARY),
                     max_w,
                     card_clip,
                 );
@@ -2183,7 +2187,7 @@ fn draw_card(
         stroke_path_masked(
             canvas,
             &path,
-            palette::rgb(palette::CARD_BORDER),
+            view.rgb(palette::CARD_BORDER),
             1.0 * k,
             card_clip,
         );
@@ -2223,10 +2227,10 @@ fn draw_ports(canvas: &mut Pixmap, node: &Node, view: &View) {
             }
             // Refined flat port: 1.5px kind ring, neutral interior, 5px output
             // kind pin or 4px graph-coloured input socket.
-            fill_circle(canvas, cx, cy, vis, palette::rgb(accent));
+            fill_circle(canvas, cx, cy, vis, view.rgb(accent));
             let inner = vis - ring_w as f32;
             if inner > 0.0 {
-                fill_circle(canvas, cx, cy, inner, palette::rgb(palette::NODE));
+                fill_circle(canvas, cx, cy, inner, view.rgb(palette::NODE));
             }
             let contact_diameter = match side {
                 PortSide::Input => d::GRAPH_PORT_INPUT_DIAMETER,
@@ -2234,8 +2238,8 @@ fn draw_ports(canvas: &mut Pixmap, node: &Node, view: &View) {
             };
             let contact_r = vis * contact_diameter / d::GRAPH_PORT_DIAMETER;
             let contact_color = match side {
-                PortSide::Input => palette::rgb(palette::GRAPH),
-                PortSide::Output => palette::rgb(accent),
+                PortSide::Input => view.rgb(palette::GRAPH),
+                PortSide::Output => view.rgb(accent),
             };
             fill_circle(canvas, cx, cy, contact_r, contact_color);
         }

@@ -3,9 +3,9 @@
 //! Card typography and spacing are shared with the capture renderer through
 //! `aero::design::card`.
 
-use gpui::{Hsla, rgb};
+use gpui::Hsla;
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use crate::editor::geometry::VisualKind;
 
@@ -47,7 +47,7 @@ pub fn alpha(hex: u32, a: f32) -> Hsla {
 
 #[derive(Clone, Copy, Debug)]
 pub struct KindPalette {
-    /// Kind marker / wire / port colour (Function iris, System jade, Note sand).
+    /// Kind marker / wire / port colour (Function blue, System jade, Note sand).
     pub accent: u32,
     /// Soft kind band/badge surface.
     pub soft: u32,

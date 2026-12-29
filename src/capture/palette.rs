@@ -2,7 +2,7 @@
 //!
 //! Mirrors the shared `design` tokens and the graph-surface palette in
 //! `editor/theme.rs` without depending on the GPUI editor modules (the
-//! library crate does not compile them). Function = iris, System = jade,
+//! library crate does not compile them). Function = blue, System = jade,
 //! Note = sand everywhere.
 
 use tiny_skia::Color;

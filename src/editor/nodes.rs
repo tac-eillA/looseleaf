@@ -11,12 +11,12 @@ use std::sync::Arc;
 use gpui::prelude::{FluentBuilder as _, *};
 use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, IntoElement, MouseButton, ObjectFit, RenderImage,
-    div, img, point, px, rgb,
+    div, img, point, px,
 };
 use gpui_component::ActiveTheme as _;
 
-use aero::design as d;
 use aero::design::card::{CardLayout, PREVIEW_PLACEHOLDER, header_columns};
+use aero::design::{self as d, rgb};
 use aero::icons::{UiIcon, icon};
 
 use crate::editor::Editor;
@@ -265,9 +265,9 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     let tag_family = cx.theme().font_family.clone();
 
     let (offset_y, blur, opacity) = if spec.dragging {
-        (8.0, 22.0, 0.36)
+        (8.0, 22.0, if d::is_dark() { 0.36 } else { 0.18 })
     } else {
-        (2.0, 8.0, 0.18)
+        (2.0, 8.0, if d::is_dark() { 0.18 } else { 0.09 })
     };
     let mut shadows = vec![BoxShadow {
         color: theme::alpha(0x000000, opacity),

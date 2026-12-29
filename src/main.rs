@@ -136,6 +136,7 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
 
     cx.open_window(options, |window, cx| {
         window.set_app_id("aero");
+        skin::install_appearance(window, cx);
         let view = cx.new(|cx| app::AeroApp::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     })?;
@@ -167,7 +168,6 @@ fn run() -> i32 {
     app.run(|cx| {
         // gpui-component must be initialised before any of its widgets are created.
         gpui_component::init(cx);
-        app::init_theme(cx);
         app::register_key_bindings(cx);
 
         if let Err(err) = open_main_window(cx) {

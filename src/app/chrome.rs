@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::ActiveTheme as _;
@@ -428,7 +428,6 @@ impl AeroApp {
     ) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
         let narrow = width < 900.;
-        let graph = self.view == MainView::Tab(Tab::Graph);
         let active = match self.view {
             MainView::Tab(tab) => tab,
             _ => self.return_tab,
@@ -468,43 +467,6 @@ impl AeroApp {
                 &self.focus_chat_tab,
             ));
 
-        let workspace_name = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.name.clone())
-            .unwrap_or_else(|| "Local draft".to_string());
-        let ws_locked = self.is_running()
-            || self.is_dictating()
-            || self.is_selecting()
-            || self.is_action_busy();
-        let workspace = with_focus_when(
-            div()
-                .id("workspace-chip")
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(9.))
-                .px(px(if narrow { 4. } else { 8. }))
-                .h(px(36.))
-                .rounded(px(8.))
-                .text_size(px(13.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(col(if ws_locked { d::DISABLED } else { d::TEXT }))
-                .when(self.workspace_menu_open, |s| s.bg(col(d::SELECTED)))
-                .when(!ws_locked, |s| {
-                    s.cursor_pointer().hover(|s| s.bg(col(d::HOVER))).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_workspace_menu(cx)),
-                    )
-                })
-                .tooltip(hint(format!("Switch workspace  ·  {workspace_name}")))
-                .child(brand_mark())
-                .when(!narrow, |s| {
-                    s.child(div().min_w_0().truncate().child(workspace_name))
-                })
-                .child(icon(UiIcon::ChevronDown, 13., col(d::TERTIARY))),
-            &self.focus_workspace_chip,
-            !ws_locked,
-        );
         let left = div()
             .flex()
             .items_center()
@@ -519,87 +481,7 @@ impl AeroApp {
                     .border_color(col(d::LINE_SUBTLE))
                     .bg(col(d::PANEL))
             })
-            .child(workspace)
-            .when(graph, |s| {
-                s.child(with_focus(
-                    skin::icon_button("toggle-canvas-list", UiIcon::PanelLeft, Tone::Quiet, true)
-                        .tooltip(hint(if self.rail_visible(window) {
-                            "Hide sidebar"
-                        } else {
-                            "Show sidebar"
-                        }))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            if this.rail_dialog_open(cx) {
-                                return;
-                            }
-                            if window.viewport_size().width < px(d::SIDEBAR_BREAKPOINT) {
-                                this.narrow_rail_open = !this.narrow_rail_open;
-                            } else {
-                                this.rail_hidden = !this.rail_hidden;
-                            }
-                            this.focus_active_panel_in(window, cx);
-                            cx.notify();
-                        })),
-                    &self.focus_rail_toggle,
-                ))
-            });
-
-        let model = if self.model.id.trim().is_empty() {
-            if self.model_discovering {
-                "Finding models…"
-            } else {
-                "Choose model"
-            }
-            .to_owned()
-        } else {
-            model_display_label(&self.model)
-        };
-        let locked = self.is_running() || self.is_dictating() || self.is_action_busy();
-        let model_chip = with_focus_when(
-            div()
-                .id("model-chip")
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .px(px(if narrow { 6. } else { 10. }))
-                .h(px(34.))
-                .rounded(px(8.))
-                .max_w(px(if width < 1020. { 150. } else { 222. }))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(col(if locked { d::DISABLED } else { d::SECONDARY }))
-                .when(self.view == MainView::Picker, |s| {
-                    s.bg(col(d::SELECTED)).text_color(col(d::ACCENT_TEXT))
-                })
-                .when(!locked, |s| {
-                    s.cursor_pointer()
-                        .hover(|s| s.bg(col(d::HOVER)).text_color(col(d::TEXT)))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.activate_model_chip(window, cx)
-                        }))
-                })
-                .tooltip(hint(format!(
-                    "{}  ·  {model}",
-                    source_title(&self.model.source)
-                )))
-                .child(icon(
-                    UiIcon::Model,
-                    17.,
-                    col(if self.model_attention {
-                        d::WARNING
-                    } else {
-                        d::SECONDARY
-                    }),
-                ))
-                .when(!narrow, |s| {
-                    s.child(div().min_w_0().truncate().child(model))
-                })
-                .child(inherited_icon(UiIcon::ChevronDown, 13.)),
-            &self.focus_model_chip,
-            !locked,
-        );
-
+            .child(self.workspace_chip(narrow, cx));
         div()
             .flex_none()
             .h(px(d::HEADER_HEIGHT))
@@ -637,10 +519,317 @@ impl AeroApp {
             }))
             .child(left)
             .child(tabs)
-            .when(graph, |s| s.child(self.render_document_header(width, cx)))
-            .when(!graph, |s| s.child(div().flex_1().min_w_0()))
-            .child(model_chip)
-            .when(graph, |s| s.child(self.render_graph_actions(width, cx)))
+            .child(div().flex_1().min_w_0())
+            .child(self.model_chip(narrow, cx))
+    }
+
+    fn workspace_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let workspace_name = self
+            .workspace
+            .as_ref()
+            .map(|ws| ws.name.clone())
+            .unwrap_or_else(|| "Local draft".to_string());
+        let ws_locked = self.is_running()
+            || self.is_dictating()
+            || self.is_selecting()
+            || self.is_action_busy();
+        with_focus_when(
+            div()
+                .id("workspace-chip")
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(if narrow { 4. } else { 8. }))
+                .h(px(36.))
+                .rounded(px(8.))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(col(if ws_locked { d::DISABLED } else { d::TEXT }))
+                .when(self.workspace_menu_open, |s| s.bg(col(d::SELECTED)))
+                .when(!ws_locked, |s| {
+                    s.cursor_pointer().hover(|s| s.bg(col(d::HOVER))).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_workspace_menu(cx)),
+                    )
+                })
+                .tooltip(hint(format!("Switch workspace  ·  {workspace_name}")))
+                .child(brand_mark())
+                .when(!narrow, |s| {
+                    s.child(div().min_w_0().truncate().child(workspace_name))
+                })
+                .child(icon(UiIcon::ChevronDown, 13., col(d::TERTIARY))),
+            &self.focus_workspace_chip,
+            !ws_locked,
+        )
+    }
+
+    fn model_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let model = if self.model.id.trim().is_empty() {
+            if self.model_discovering {
+                "Finding models…"
+            } else {
+                "Choose model"
+            }
+            .to_owned()
+        } else {
+            model_display_label(&self.model)
+        };
+        let locked = self.is_running() || self.is_dictating() || self.is_action_busy();
+        with_focus_when(
+            div()
+                .id("model-chip")
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .px(px(if narrow { 6. } else { 10. }))
+                .h(px(34.))
+                .rounded(px(8.))
+                .max_w(px(if narrow { 150. } else { 250. }))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(col(if locked { d::DISABLED } else { d::SECONDARY }))
+                .when(self.view == MainView::Picker, |s| {
+                    s.bg(col(d::SELECTED)).text_color(col(d::ACCENT_TEXT))
+                })
+                .when(!locked, |s| {
+                    s.cursor_pointer()
+                        .hover(|s| s.bg(col(d::HOVER)).text_color(col(d::TEXT)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.activate_model_chip(window, cx)
+                        }))
+                })
+                .tooltip(hint(format!(
+                    "{}  ·  {model}",
+                    source_title(&self.model.source)
+                )))
+                .child(icon(
+                    UiIcon::Model,
+                    17.,
+                    col(if self.model_attention {
+                        d::WARNING
+                    } else {
+                        d::SECONDARY
+                    }),
+                ))
+                .when(!narrow, |s| {
+                    s.child(div().flex_1().min_w_0().truncate().child(model))
+                })
+                .child(inherited_icon(UiIcon::ChevronDown, 13.)),
+            &self.focus_model_chip,
+            !locked,
+        )
+    }
+
+    pub(super) fn render_canvas_corners(
+        &self,
+        window: &Window,
+        sidebar: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let width = f32::from(window.viewport_size().width)
+            - if sidebar {
+                crate::rail::EXPANDED_WIDTH
+            } else {
+                0.
+            };
+        let toggle = with_focus(
+            skin::icon_button("toggle-canvas-list", UiIcon::PanelLeft, Tone::Quiet, true)
+                .tooltip(hint(if self.rail_visible(window) {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                }))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.rail_dialog_open(cx) {
+                        return;
+                    }
+                    if window.viewport_size().width < px(d::SIDEBAR_BREAKPOINT) {
+                        this.narrow_rail_open = !this.narrow_rail_open;
+                    } else {
+                        this.rail_hidden = !this.rail_hidden;
+                    }
+                    this.focus_active_panel_in(window, cx);
+                    cx.notify();
+                })),
+            &self.focus_rail_toggle,
+        );
+        let bar = || {
+            div()
+                .absolute()
+                .top(px(16.))
+                .h(px(48.))
+                .flex()
+                .items_center()
+                .occlude()
+                .gap(px(2.))
+                .p(px(5.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(col(d::LINE))
+                .bg(col(d::OVERLAY))
+                .shadow_md()
+        };
+        let left = bar()
+            .left(px(16.))
+            .max_w(px(((width - 250.) / 2.).clamp(110., 252.)))
+            .child(toggle)
+            .child(self.workspace_chip(width < 720., cx));
+        let chat = with_focus(
+            skin::icon_button("canvas-chat", UiIcon::Chat, Tone::Quiet, true)
+                .size(px(36.))
+                .tooltip(hint(format!("Chat  ·  {}+2", primary_modifier())))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.request_tab(Tab::Chat, window, cx);
+                })),
+            &self.focus_chat_tab,
+        );
+        let more = with_focus(
+            skin::icon_button("canvas-more", UiIcon::More, Tone::Quiet, true)
+                .size(px(36.))
+                .tooltip(hint("More  ·  Files, model, build and appearance"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.canvas_menu_open = true;
+                    cx.notify();
+                })),
+            &self.focus_canvas_menu,
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .child(left)
+            .child(bar().right(px(16.)).child(chat).child(more))
+    }
+
+    pub(super) fn canvas_menu_focus_handles(&self) -> Vec<FocusHandle> {
+        let mut handles = vec![];
+        if self.graph_doc.error.is_some() || self.workspace.is_none() {
+            handles.push(self.focus_doc_save_status.clone());
+        }
+        handles.extend([
+            self.focus_doc_new.clone(),
+            self.focus_doc_open.clone(),
+            self.focus_doc_save_as.clone(),
+        ]);
+        if !self.is_running() && !self.is_dictating() && !self.is_action_busy() {
+            handles.push(self.focus_model_chip.clone());
+        }
+        if !self.is_running() && !self.build_preview_pending && !self.is_action_busy() {
+            handles.extend([self.focus_doc_dictate.clone(), self.focus_doc_build.clone()]);
+        }
+        handles.extend(self.focus_appearance.iter().cloned());
+        handles
+    }
+
+    pub(super) fn close_canvas_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.canvas_menu_open = false;
+        self.focus_active_panel_in(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_canvas_menu(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        use skin::Appearance;
+        let mut modes = div().flex().gap(px(4.)).w_full();
+        for (i, (mode, label)) in [
+            (Appearance::System, "System"),
+            (Appearance::Light, "Light"),
+            (Appearance::Dark, "Dark"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tone = if skin::appearance() == mode {
+                Tone::Selected
+            } else {
+                Tone::Quiet
+            };
+            let option = button(("appearance", i), label, None, tone, true, 32.)
+                .flex_1()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if let Err(err) = skin::set_appearance(mode, window, cx) {
+                        this.error(format!("Could not save appearance. {err}"), cx);
+                    }
+                    this.close_canvas_menu(window, cx);
+                }));
+            modes = modes.child(with_focus(option, &self.focus_appearance[i]));
+        }
+        let heading = |label: SharedString| {
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(col(d::SECONDARY))
+                .px(px(6.))
+                .truncate()
+                .child(label)
+        };
+        let card = div()
+            .id("canvas-options")
+            .occlude()
+            .absolute()
+            .top(px(72.))
+            .right(px(16.))
+            .w(px(284.))
+            .max_h((window.viewport_size().height - px(88.)).max(px(120.)))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .p(px(12.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(col(d::LINE))
+            .bg(col(d::OVERLAY))
+            .text_color(col(d::TEXT))
+            .shadow_lg()
+            .child(heading(self.graph_doc.title.clone().into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(px(36.))
+                    .child(self.render_document_actions(cx)),
+            )
+            .child(hairline())
+            .child(heading(
+                format!("Model  ·  {}", source_title(&self.model.source)).into(),
+            ))
+            .child(self.model_chip(false, cx))
+            .child(self.render_graph_actions(cx))
+            .child(hairline())
+            .child(heading("Appearance".into()))
+            .child(modes)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                // An action may already have focused a picker, dialog, or input.
+                if this.canvas_menu_open {
+                    this.canvas_menu_open = false;
+                    if this.view == MainView::Tab(Tab::Graph)
+                        && this.modal.is_none()
+                        && !this.workspace_menu_open
+                    {
+                        this.focus_active_panel_in(window, cx);
+                    }
+                    cx.notify();
+                }
+            }));
+        let close = || {
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.close_canvas_menu(window, cx);
+            })
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, close())
+                    .on_mouse_down(MouseButton::Right, close()),
+            )
+            .child(card)
     }
 
     pub(super) fn activate_model_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) {

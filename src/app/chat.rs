@@ -15,7 +15,7 @@ use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, tooltip::Tooltip};
 
 use aero::canvases::{CanvasBook, CanvasGraph, GraphRevision, LoadedCanvasGraph};
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use crate::agent;
 use crate::graph::Graph;

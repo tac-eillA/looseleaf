@@ -24,6 +24,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{InputEvent, InputState};
@@ -303,6 +304,9 @@ pub struct AeroApp {
     rail_dialog_open_state: bool,
     recents: Vec<PathBuf>,
     workspace_menu_open: bool,
+    canvas_menu_open: bool,
+    focus_canvas_menu: FocusHandle,
+    focus_appearance: [FocusHandle; 3],
     rail_hidden: bool,
     narrow_rail_open: bool,
     focus_rail_toggle: FocusHandle,
@@ -519,7 +523,10 @@ impl AeroApp {
             rail_dialog_open_state: false,
             recents: Vec::new(),
             workspace_menu_open: false,
-            rail_hidden: false,
+            canvas_menu_open: false,
+            focus_canvas_menu: cx.focus_handle().tab_stop(true),
+            focus_appearance: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            rail_hidden: true,
             narrow_rail_open: false,
             focus_rail_toggle: cx.focus_handle().tab_stop(true),
             workspace_menu_scroll: ScrollHandle::new(),
@@ -603,6 +610,9 @@ impl AeroApp {
         };
 
         app.load_from_store(window, cx);
+        if app.view == MainView::Tab(Tab::Graph) && app.store.is_some() {
+            app.editor.read(cx).focus_canvas(window);
+        }
 
         // Observe every key-down before bindings/actions can consume it. The
         // root capture key-up listener (installed in render) uses this state
@@ -701,7 +711,7 @@ impl AeroApp {
                 let app = entity.read(cx);
                 (
                     app.modal.is_some(),
-                    app.workspace_menu_open,
+                    app.workspace_menu_open || app.canvas_menu_open,
                     app.rail_dialog_open(cx),
                 )
             };
@@ -729,6 +739,8 @@ impl AeroApp {
                                 app.dismiss_modal(window, cx);
                             } else if app.workspace_menu_open {
                                 app.close_workspace_menu_with_focus(window, cx);
+                            } else if app.canvas_menu_open {
+                                app.close_canvas_menu(window, cx);
                             }
                         });
                     }
@@ -753,7 +765,7 @@ impl AeroApp {
         key_guard::OverlayState {
             modal_open: self.modal.is_some(),
             rail_dialog_open: self.rail_dialog_open_state,
-            workspace_menu_open: self.workspace_menu_open,
+            workspace_menu_open: self.workspace_menu_open || self.canvas_menu_open,
             action_panel_open: self.action_panel.is_some() || self.view == MainView::ActionPanel,
         }
     }
@@ -1181,14 +1193,9 @@ impl AeroApp {
         }
     }
 
-    /// Restore focus after the model picker closes: its header chip on the
-    /// Graph tab (visible keyboard control), otherwise the active panel.
+    /// The model picker closes back to the active view.
     fn restore_focus_after_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view == MainView::Tab(Tab::Graph) {
-            self.focus_model_chip.focus(window);
-        } else {
-            self.focus_active_panel_in(window, cx);
-        }
+        self.focus_active_panel_in(window, cx);
     }
 
     /// Re-focus the active panel after a callback that has no `Window` (for
@@ -1834,6 +1841,8 @@ impl AeroApp {
             self.modal_focus_handles(cx)
         } else if self.workspace_menu_open {
             self.workspace_menu_focus_handles()
+        } else if self.canvas_menu_open {
+            self.canvas_menu_focus_handles()
         } else {
             return;
         };
@@ -1877,6 +1886,8 @@ impl AeroApp {
             self.modal_focus_handles(cx)
         } else if menu_open {
             self.workspace_menu_focus_handles()
+        } else if self.canvas_menu_open {
+            self.canvas_menu_focus_handles()
         } else {
             return;
         };
@@ -1903,6 +1914,9 @@ impl AeroApp {
 
     fn focus_active_panel_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.view {
+            MainView::Tab(Tab::Graph) if self.modal.is_none() => {
+                self.editor.read(cx).focus_canvas(window);
+            }
             MainView::Tab(Tab::Chat) if self.modal.is_none() && self.workspace.is_some() => {
                 let input = self.prompt_input.clone();
                 input.update(cx, |input, cx| input.focus(window, cx));
@@ -2094,6 +2108,10 @@ impl AeroApp {
             return;
         }
         if self.is_canvas_op_busy() {
+            return;
+        }
+        if self.canvas_menu_open {
+            self.close_canvas_menu(window, cx);
             return;
         }
         if self.workspace_menu_open {
@@ -3038,6 +3056,13 @@ impl Render for AeroApp {
         if self.modal.is_some() || self.rail_dialog_open(cx) {
             self.workspace_menu_open = false;
         }
+        if self.workspace_menu_open
+            || self.modal.is_some()
+            || self.rail_dialog_open(cx)
+            || self.view != MainView::Tab(Tab::Graph)
+        {
+            self.canvas_menu_open = false;
+        }
         self.ensure_overlay_focus(window, cx);
         let overlay = self.key_guard_overlay();
         self.key_guard.borrow_mut().observe_state(
@@ -3132,11 +3157,16 @@ impl Render for AeroApp {
             .bg(chrome::col(d::SHELL))
             .text_color(chrome::col(d::TEXT))
             .overflow_hidden()
-            .child(self.render_header(window, cx))
+            .when(self.view != MainView::Tab(Tab::Graph), |s| {
+                s.child(self.render_header(window, cx))
+            })
             .children(self.render_status_strip())
             .child(main);
 
         root = root.child(shell);
+        if self.canvas_menu_open {
+            root = root.child(self.render_canvas_menu(window, cx));
+        }
         if let Some(overlay) = self.render_canvas_busy_overlay(cx) {
             root = root.child(overlay);
         }

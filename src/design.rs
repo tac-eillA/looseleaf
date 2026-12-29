@@ -5,144 +5,124 @@ pub mod card;
 
 use crate::graph::NodeKind;
 
-// ---------------------------------------------------------------------------
-// Surfaces and ink
-// ---------------------------------------------------------------------------
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Outside the app frame, if any.
-pub const ROOT: u32 = 0x141416;
-/// Window body, chat column, bars.
-pub const SHELL: u32 = 0x1B1B1E;
-/// Rail, inspector, sidebar, panes.
-pub const PANEL: u32 = 0x1E1E21;
-/// Secondary buttons, cards, nested blocks.
-pub const RAISED: u32 = 0x29292E;
-/// Neutral hover.
-pub const HOVER: u32 = 0x323237;
-/// Selected rows, latched modes, active canvas, soft iris bands.
-pub const SELECTED: u32 = 0x39324D;
-/// Inputs, code/log wells, segmented tracks.
-pub const SUNKEN: u32 = 0x18181B;
-/// Canvas, context/footer strips.
-pub const GRAPH: u32 = 0x18181B;
-/// Dialogs, menus, inspector sheet.
-pub const OVERLAY: u32 = 0x26262B;
-/// Graph node cards.
-pub const NODE: u32 = 0x252529;
-/// User messages.
-pub const USER_BUBBLE: u32 = 0x303036;
-/// Section, header and footer hairlines.
-pub const LINE_SUBTLE: u32 = 0x303035;
-/// Control and card borders.
-pub const LINE: u32 = 0x404047;
-/// High-contrast hover borders.
-pub const LINE_STRONG: u32 = 0x83838F;
-/// Titles, body, values.
-pub const TEXT: u32 = 0xF2F2F4;
-/// Body copy, descriptions, quiet labels.
-pub const SECONDARY: u32 = 0xC1C0C9;
-/// Metadata, helper text, sentence-case secondary labels.
-pub const TERTIARY: u32 = 0xAAA9B3;
-/// Input placeholders only.
-pub const PLACEHOLDER: u32 = 0x92919E;
-/// Disabled labels remain readable on the disabled fill.
-pub const DISABLED: u32 = 0xA7A5B1;
+// GPUI renders on the main thread. Capture workers take one snapshot per image.
+static DARK: AtomicBool = AtomicBool::new(true);
 
-// ---------------------------------------------------------------------------
-// Accent, status, kinds
-// ---------------------------------------------------------------------------
+pub fn is_dark() -> bool {
+    DARK.load(Ordering::Relaxed)
+}
 
-/// Links, active icons, Function text.
-pub const ACCENT: u32 = 0xB7A4FF;
-/// Accent hover.
-pub const ACCENT_HOVER: u32 = 0xD5C9FF;
-/// Pressed accent text and icons.
-pub const ACCENT_PRESSED: u32 = 0xAF9CF2;
-/// Primary button fill.
-pub const ACCENT_FILL: u32 = 0xB9A5FF;
-/// Primary button hover fill.
-pub const ACCENT_FILL_HOVER: u32 = 0xCCBCFF;
-/// Primary button pressed fill. One step darker than rest, and keeps
-/// `ON_ACCENT` above 4.5:1 while pressed.
-pub const ACCENT_FILL_PRESSED: u32 = 0xA28AED;
-/// Label/icons on a primary fill.
-pub const ON_ACCENT: u32 = 0x221A33;
-/// Selected/latched text on soft iris.
-pub const ACCENT_TEXT: u32 = 0xE0D6FF;
-/// Selected/latched border.
-pub const ACCENT_BORDER: u32 = 0x9784D8;
-/// Soft iris surface (alias of [`SELECTED`]).
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, Ordering::Relaxed);
+}
+
+/// Resolve a UI token for painting. Literal artwork always uses gpui::rgb.
+pub fn rgb(token: u32) -> gpui::Rgba {
+    gpui::rgb(resolve_for(token, is_dark()))
+}
+
+// Tokens retain their dark RGB values so they also work in headless renderers.
+// Keep them distinct to allow each role to vary independently in light mode.
+macro_rules! palette {
+    ($($role:ident: $dark:literal, $light:literal;)*) => {
+        $(pub const $role: u32 = $dark;)*
+
+        pub(crate) fn resolve_for(token: u32, dark: bool) -> u32 {
+            if dark {
+                return token;
+            }
+            match token {
+                $($role => $light,)*
+                _ => token,
+            }
+        }
+    };
+}
+
+palette! {
+    // Surfaces                dark      light
+    ROOT:                      0x121212, 0xEDEDED;
+    SHELL:                     0x1B1B1B, 0xFAFAFA;
+    PANEL:                     0x202020, 0xFFFFFF;
+    RAISED:                    0x2B2B2B, 0xF2F2F2;
+    HOVER:                     0x323232, 0xECECEC;
+    SELECTED:                  0x393939, 0xE2E2E2;
+    SELECTED_PRESSED:          0x303030, 0xDADADA;
+    SECONDARY_PRESSED:         0x232323, 0xE0E0E0;
+    SUNKEN:                    0x161616, 0xF4F4F4;
+    GRAPH:                     0x181818, 0xF8F8F8;
+    OVERLAY:                   0x262626, 0xFFFFFF;
+    NODE:                      0x252525, 0xFFFFFF;
+    USER_BUBBLE:               0x313131, 0xEDEDED;
+    LINE_SUBTLE:               0x353535, 0xE5E5E5;
+    LINE:                      0x474747, 0xD3D3D3;
+    LINE_STRONG:               0x929292, 0x777777;
+    GRAPH_CARD_BORDER:         0x515151, 0xC8C8C8;
+    GRAPH_CARD_BORDER_HOVER:   0x898989, 0x808080;
+
+    // Typography and controls
+    TEXT:                      0xF4F4F4, 0x181818;
+    SECONDARY:                 0xCDCDCD, 0x414141;
+    TERTIARY:                  0xB1B1B1, 0x575757;
+    PLACEHOLDER:               0x989898, 0x696969;
+    DISABLED:                  0xADADAD, 0x555555;
+    DISABLED_FILL:             0x292929, 0xEFEFEF;
+    DISABLED_BORDER:           0x3C3C3C, 0xDDDDDD;
+    ACCENT:                    0xE8E8E8, 0x222222;
+    ACCENT_HOVER:              0xFFFFFF, 0x000000;
+    ACCENT_PRESSED:            0xD1D1D1, 0x383838;
+    ACCENT_FILL:               0xEEEEEE, 0x252525;
+    ACCENT_FILL_HOVER:         0xFCFCFC, 0x3B3B3B;
+    ACCENT_FILL_PRESSED:       0xC8C8C8, 0x101010;
+    ON_ACCENT:                 0x151515, 0xFFFFFF;
+    ACCENT_TEXT:               0xF8F8F8, 0x111111;
+    ACCENT_BORDER:             0x9B9B9B, 0x6B6B6B;
+    FOCUS:                     0xDFDFDF, 0x333333;
+
+    // Status and graph semantics remain distinct on a neutral canvas.
+    SUCCESS:                   0x80DABB, 0x136245;
+    SUCCESS_SOFT:              0x20342D, 0xE4F3EC;
+    WARNING:                   0xF4C486, 0x784708;
+    WARNING_SOFT:              0x362C22, 0xFCF0D9;
+    DANGER:                    0xFF99A7, 0xA12132;
+    DANGER_SOFT:               0x40262C, 0xFCE7EB;
+    DANGER_FILL:               0xB64152, 0xB03545;
+    DANGER_FILL_HOVER:         0xBC4354, 0xBB3749;
+    DANGER_FILL_PRESSED:       0x9B3444, 0x901C30;
+    DANGER_OUTLINE_PRESSED:    0x301C22, 0xF8D8DD;
+    ON_DANGER:                 0xFFF2F3, 0xFFFFFF;
+    FUNCTION:                  0x98C3F1, 0x1C528A;
+    FUNCTION_SOFT:             0x263747, 0xE3EFFA;
+    SYSTEM:                    0x7ADABE, 0x126347;
+    SYSTEM_SOFT:               0x213E37, 0xDDF1EA;
+    NOTE:                      0xF6C18B, 0x794611;
+    NOTE_SOFT:                 0x473627, 0xFAEEDC;
+}
+
 pub const ACCENT_SOFT: u32 = SELECTED;
-/// 2px focus ring.
-pub const FOCUS: u32 = 0xC5B5FF;
-
-/// Saved/ready/on-device.
-pub const SUCCESS: u32 = 0x80DABB;
-/// Success soft band.
-pub const SUCCESS_SOFT: u32 = 0x20342D;
-/// Build caution, missing model/workspace, attention.
-pub const WARNING: u32 = 0xF4C486;
-/// Warning soft band.
-pub const WARNING_SOFT: u32 = 0x362C22;
-/// Error text/icons, destructive outline/hover.
-pub const DANGER: u32 = 0xFF99A7;
-/// Danger soft band.
-pub const DANGER_SOFT: u32 = 0x40262C;
-/// Destructive confirm, Stop while active.
-pub const DANGER_FILL: u32 = 0xB64152;
-/// Destructive fill hover. Corrected from the brief's `#C54B5C` (which put
-/// `ON_DANGER` at 4.24:1) so hover text clears 4.5:1.
-pub const DANGER_FILL_HOVER: u32 = 0xBC4354;
-/// Destructive fill pressed.
-pub const DANGER_FILL_PRESSED: u32 = 0x9B3444;
-/// Label on a danger fill.
-pub const ON_DANGER: u32 = 0xFFF2F3;
-
-/// Function marker, port, wire.
-pub const FUNCTION: u32 = 0xBBA6FF;
-/// Function soft badge/band.
-pub const FUNCTION_SOFT: u32 = 0x3E3459;
-/// System marker, port, wire.
-pub const SYSTEM: u32 = 0x7ADABE;
-/// System soft badge/band.
-pub const SYSTEM_SOFT: u32 = 0x213E37;
-/// Note marker, port, wire.
-pub const NOTE: u32 = 0xF6C18B;
-/// Note soft badge/band.
-pub const NOTE_SOFT: u32 = 0x473627;
-
-/// Explicit disabled control fill (distinct from hover/pressed tints).
-pub const DISABLED_FILL: u32 = 0x28282D;
-/// Explicit disabled control border.
-pub const DISABLED_BORDER: u32 = 0x343439;
-
-/// Selected pressed surface, one step darker than [`SELECTED`].
-pub const SELECTED_PRESSED: u32 = 0x312B41;
-/// Secondary button pressed surface, one step darker than rest.
-pub const SECONDARY_PRESSED: u32 = 0x222225;
-/// Danger-outline pressed surface, one step darker than [`DANGER_SOFT`].
-pub const DANGER_OUTLINE_PRESSED: u32 = 0x301C22;
 
 // ---------------------------------------------------------------------------
 // Ink swatches (Draw palette)
 // ---------------------------------------------------------------------------
 
-/// Default ink: Iris.
-pub const INK_IRIS: u32 = 0xA99BFF;
+/// A literal mid-gray stays visible on either canvas, including after a theme switch.
+pub const INK_GRAPHITE: u32 = 0x7B7B7B;
 /// Jade ink swatch.
-pub const INK_JADE: u32 = 0x6FCFB3;
-/// Porcelain ink swatch.
-pub const INK_PORCELAIN: u32 = 0xF2F4F8;
+pub const INK_JADE: u32 = 0x148971;
+/// Blue ink swatch.
+pub const INK_BLUE: u32 = 0x2F7AD0;
 /// Amber ink swatch.
-pub const INK_AMBER: u32 = 0xF0C36B;
+pub const INK_AMBER: u32 = 0xAD6A05;
 /// Rose ink swatch.
-pub const INK_ROSE: u32 = 0xFF8D9D;
+pub const INK_ROSE: u32 = 0xCB4D65;
 
 /// Draw swatches in canonical order: `(rgb, label)`.
 pub const INK_SWATCHES: [(u32, &str); 5] = [
-    (INK_IRIS, "Iris"),
+    (INK_GRAPHITE, "Graphite"),
     (INK_JADE, "Jade"),
-    (INK_PORCELAIN, "Porcelain"),
+    (INK_BLUE, "Blue"),
     (INK_AMBER, "Amber"),
     (INK_ROSE, "Rose"),
 ];
@@ -207,11 +187,6 @@ pub const ROW_HEIGHT: f32 = 44.;
 // ---------------------------------------------------------------------------
 // Graph paint geometry (shared by the native editor and capture rasterizer)
 // ---------------------------------------------------------------------------
-
-/// Resting node-card border (one step above [`LINE`] on the graph ground).
-pub const GRAPH_CARD_BORDER: u32 = 0x44434B;
-/// Hovered node-card border (> 3:1 against [`NODE`]).
-pub const GRAPH_CARD_BORDER_HOVER: u32 = 0x827F8F;
 
 /// Card corner radius in world units, with a small screen-pixel floor.
 pub const GRAPH_CARD_RADIUS_WORLD: f32 = 12.0;
@@ -353,13 +328,23 @@ mod tests {
     use super::*;
 
     fn assert_text(fg: u32, bg: u32, label: &str) {
-        let ratio = contrast_ratio(fg, bg);
-        assert!(ratio >= 4.5, "{label}: {ratio:.2}:1 is below 4.5:1");
+        for dark in [true, false] {
+            let ratio = contrast_ratio(resolve_for(fg, dark), resolve_for(bg, dark));
+            assert!(
+                ratio >= 4.5,
+                "dark={dark}: {label}: {ratio:.2}:1 is below 4.5:1"
+            );
+        }
     }
 
     fn assert_ui(fg: u32, bg: u32, label: &str) {
-        let ratio = contrast_ratio(fg, bg);
-        assert!(ratio >= 3.0, "{label}: {ratio:.2}:1 is below 3:1");
+        for dark in [true, false] {
+            let ratio = contrast_ratio(resolve_for(fg, dark), resolve_for(bg, dark));
+            assert!(
+                ratio >= 3.0,
+                "dark={dark}: {label}: {ratio:.2}:1 is below 3:1"
+            );
+        }
     }
 
     const SURFACES: [(&str, u32); 8] = [
@@ -460,6 +445,11 @@ mod tests {
             assert_text(accent, NODE, &format!("{} on NODE", kind_word(kind)));
             assert_text(accent, soft, &format!("{} on soft band", kind_word(kind)));
             assert_text(TEXT, soft, &format!("TEXT on {} soft", kind_word(kind)));
+            for dark in [true, false] {
+                let ground = resolve_for(GRAPH, dark);
+                let wire = alpha_over(resolve_for(accent, dark), ground, GRAPH_WIRE_REST_ALPHA);
+                assert!(contrast_ratio(wire, ground) >= 3.0);
+            }
         }
         assert_eq!(kind_letter(NodeKind::Function), "F");
         assert_eq!(kind_word(NodeKind::System), "SYSTEM");
@@ -487,20 +477,31 @@ mod tests {
             assert_ui(FOCUS, bg, &format!("FOCUS ring on {name}"));
             assert_ui(ACCENT, bg, &format!("ACCENT active icon on {name}"));
         }
+        assert_ui(GRAPH_CARD_BORDER_HOVER, NODE, "hover border on node");
         assert_text(DISABLED, PANEL, "DISABLED on PANEL");
         assert_text(DISABLED, DISABLED_FILL, "DISABLED on DISABLED_FILL");
     }
 
     #[test]
     fn ink_swatches_match_the_draw_palette() {
+        for (color, name) in INK_SWATCHES {
+            for dark in [true, false] {
+                let ground = resolve_for(GRAPH, dark);
+                assert!(
+                    contrast_ratio(color, ground) >= 3.0,
+                    "{name} ink, dark={dark}"
+                );
+            }
+            assert!(contrast_ratio(0x000000, color) >= 4.5, "swatch checkmark");
+        }
         assert_eq!(
             INK_SWATCHES,
             [
-                (0xA99BFF, "Iris"),
-                (0x6FCFB3, "Jade"),
-                (0xF2F4F8, "Porcelain"),
-                (0xF0C36B, "Amber"),
-                (0xFF8D9D, "Rose"),
+                (0x7B7B7B, "Graphite"),
+                (0x148971, "Jade"),
+                (0x2F7AD0, "Blue"),
+                (0xAD6A05, "Amber"),
+                (0xCB4D65, "Rose"),
             ]
         );
     }

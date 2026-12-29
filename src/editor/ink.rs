@@ -18,9 +18,7 @@ use crate::graph::{InkPoint, Stroke};
 
 /// Selectable pen colours (opaque RGB hex, label) shown as swatches.
 ///
-/// Graphite Desk ink palette (design brief §5): every colour stays bright on
-/// the matte graphite surface and carries a non-colour cue (ring + check +
-/// name tooltip). The canonical table lives in [`aero::design::INK_SWATCHES`];
+/// The canonical table lives in [`aero::design::INK_SWATCHES`];
 /// these values choose the colour of *future* strokes only. Strokes already
 /// saved in a graph keep their persisted colour bytes untouched.
 pub const SWATCHES: [(u32, &str); 5] = d::INK_SWATCHES;
@@ -28,9 +26,8 @@ pub const SWATCHES: [(u32, &str); 5] = d::INK_SWATCHES;
 /// Selectable pen widths in graph units (width, label).
 pub const WIDTHS: [(f32, &str); 3] = [(2.0, "Fine"), (4.0, "Medium"), (8.0, "Broad")];
 
-/// Default pen colour and width when the editor first opens. Iris is the
-/// palette's default swatch for new drawings.
-pub const DEFAULT_COLOR: u32 = d::INK_IRIS;
+/// New drawings start with a neutral pen that works on either canvas.
+pub const DEFAULT_COLOR: u32 = d::INK_GRAPHITE;
 pub const DEFAULT_WIDTH: f32 = 4.0;
 
 /// Radius of the eraser footprint in *screen* pixels. It stays constant on

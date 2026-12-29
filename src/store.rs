@@ -88,6 +88,8 @@ impl ConversationLimits {
 
 const APP_DIR: &str = "aero";
 const SETTINGS_FILE: &str = "settings.json";
+const APPEARANCE_FILE: &str = "appearance.json";
+const MAX_APPEARANCE_BYTES: usize = 64;
 const WORKSPACES_DIR: &str = "workspaces";
 const CONVERSATIONS_DIR: &str = "conversations";
 const MEMORY_FILE: &str = "memory.md";
@@ -131,6 +133,16 @@ pub(crate) fn lock_file_exclusive(path: &Path) -> Result<FileLockGuard> {
             }
         }
     }
+}
+
+/// Window appearance is independent of workspace and provider preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 /// User preferences persisted in `<root>/settings.json`.
@@ -540,6 +552,24 @@ impl Store {
     pub fn with_conversation_limits(mut self, limits: ConversationLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    pub fn load_appearance(&self) -> Result<Appearance> {
+        Ok(
+            read_optional_json(&self.root.join(APPEARANCE_FILE), MAX_APPEARANCE_BYTES)?
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn save_appearance(&self, appearance: Appearance) -> Result<()> {
+        write_state_json(
+            &self.root.join(APPEARANCE_FILE),
+            &appearance,
+            MAX_APPEARANCE_BYTES,
+            "appearance",
+            "Choose System, Light or Dark.",
+        )
+        .map(|_warning| ())
     }
 
     /// Load settings. A missing file yields defaults; malformed or invalid
@@ -2390,6 +2420,26 @@ mod tests {
             }
         }
         files
+    }
+
+    #[test]
+    fn appearance_is_bounded_and_independent_of_provider_settings() {
+        let (_data, _workspace, store) = setup();
+        assert_eq!(store.load_appearance().unwrap(), Appearance::System);
+        for mode in [Appearance::Dark, Appearance::Light, Appearance::System] {
+            store.save_appearance(mode).unwrap();
+            assert_eq!(store.load_appearance().unwrap(), mode);
+        }
+        assert!(!store.root().join(SETTINGS_FILE).exists());
+        let path = store.root().join(APPEARANCE_FILE);
+        for invalid in [
+            r#""unknown""#.to_string(),
+            " ".repeat(MAX_APPEARANCE_BYTES + 1),
+        ] {
+            fs::write(&path, &invalid).unwrap();
+            assert!(store.load_appearance().is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        }
     }
 
     #[test]

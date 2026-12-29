@@ -11,7 +11,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Focusable as _, FontWeight,
     Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, px, relative, rgb,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, px, relative,
 };
 use gpui_component::{
     ActiveTheme as _, h_flex,
@@ -20,7 +20,7 @@ use gpui_component::{
     v_flex,
 };
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 use aero::recording::MAX_SECONDS;
 
 use crate::graph::NodeKind;

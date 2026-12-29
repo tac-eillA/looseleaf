@@ -1,15 +1,15 @@
 //! Context-sensitive inspector panel for the graph editor.
 //!
-//! A selection opens a dock on the right or a dismissible sheet on narrow
+//! A selection opens a floating panel or a dismissible sheet on narrow
 //! windows. The shared header names the current object and always offers Close.
 
 use std::sync::Arc;
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FontWeight, IntoElement, ObjectFit, RenderImage,
-    SharedString, Window, div, img, point, px, rgb,
+    SharedString, Window, div, img, point, px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::Input;
@@ -28,7 +28,7 @@ const BODY_INPUT_H: f32 = 204.;
 const BODY_PAD: f32 = 16.;
 
 impl Editor {
-    /// Render the inspector column (docked `width = INSPECTOR_WIDTH`) or the
+    /// Render the inspector column (floating `width = INSPECTOR_WIDTH`) or the
     /// compact overlay sheet (`sheet = true`, `width = 296`).
     pub(super) fn render_inspector(
         &mut self,
@@ -835,7 +835,7 @@ impl Editor {
                                 .flex_none()
                                 .size(px(6.0))
                                 .rounded_full()
-                                .bg(rgb(pen_color)),
+                                .bg(gpui::rgb(pen_color)),
                         )
                         .child(
                             div()
@@ -1158,10 +1158,13 @@ impl Editor {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(rgb(color))
+                        .bg(gpui::rgb(color))
+                        .when(!d::is_dark(), |dot| {
+                            dot.border_1().border_color(rgb(d::LINE))
+                        })
                         .when(selected, |dot| {
                             // Non-colour cue: dark check inside the chosen dot.
-                            dot.child(icon(UiIcon::Check, 12.0, rgb(d::ON_ACCENT)))
+                            dot.child(icon(UiIcon::Check, 12.0, gpui::black()))
                         }),
                 );
             let swatch = self.bind_control(swatch, ControlKey::Swatch(index), true, cx);
@@ -1352,10 +1355,12 @@ fn footer_bar(content_w: f32) -> Div {
 }
 
 const CONTROLS_INTRO: &str = "Click a node or wire to edit.";
-const CONTROLS_ROWS: [(&[&str], &str); 7] = [
+const CONTROLS_ROWS: [(&[&str], &str); 9] = [
     (&["B", "E", "R"], "Pen, eraser, capture"),
     (&["V"], "Select tool"),
-    (&["F"], "Fit view"),
+    (&["0"], "Fit view"),
+    (&["F"], "Focus mode"),
+    (&["Space"], "Tool wheel"),
     (&["Esc"], "Cancel or close"),
     (&["Delete"], "Delete selection or wire"),
     (&["Ctrl+Z"], "Undo"),

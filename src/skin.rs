@@ -1,4 +1,4 @@
-//! Graphite Desk control primitives for aero's UI.
+//! Shared controls and window appearance for Aero.
 //!
 //! Every surface and control here is flat: solid fills, 1px hairlines, crisp
 //! typography, and explicit rest/hover/pressed/selected/disabled states. There
@@ -11,15 +11,67 @@
 //! colour ([`TEXT`](aero::design::TEXT)) so plain `.child("text")` remains
 //! readable.
 
+use std::cell::Cell;
+
 use gpui::{
     App, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, ParentElement,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, point,
-    px, rgb, transparent_black,
+    px, transparent_black,
 };
 
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
+pub use aero::store::Appearance;
+use aero::store::Store;
+
+thread_local! {
+    static APPEARANCE: Cell<Appearance> = const { Cell::new(Appearance::System) };
+}
+
+/// Return the preference, including System even when it currently resolves to Dark.
+pub fn appearance() -> Appearance {
+    APPEARANCE.get()
+}
+
+fn resolve_dark(mode: Appearance, system: gpui::WindowAppearance) -> bool {
+    use gpui::WindowAppearance::{Dark, VibrantDark};
+    match mode {
+        Appearance::System => matches!(system, Dark | VibrantDark),
+        Appearance::Light => false,
+        Appearance::Dark => true,
+    }
+}
+
+fn apply_appearance(mode: Appearance, window: &mut Window, cx: &mut App) {
+    APPEARANCE.set(mode);
+    d::set_dark(resolve_dark(mode, window.appearance()));
+    crate::app::init_theme(cx);
+    cx.refresh_windows();
+}
+
+pub fn install_appearance(window: &mut Window, cx: &mut App) {
+    let mode = Store::open()
+        .and_then(|store| store.load_appearance())
+        .unwrap_or_else(|error| {
+            eprintln!("aero: could not load appearance, following system: {error:#}");
+            Appearance::System
+        });
+    apply_appearance(mode, window, cx);
+    window
+        .observe_window_appearance(|window, cx| {
+            if appearance() == Appearance::System {
+                apply_appearance(Appearance::System, window, cx);
+            }
+        })
+        .detach();
+}
+
+/// A storage failure still leaves the requested theme active for this session.
+pub fn set_appearance(mode: Appearance, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
+    apply_appearance(mode, window, cx);
+    Store::open()?.save_appearance(mode)
+}
 
 // ---------------------------------------------------------------------------
 // Colour helpers
@@ -37,17 +89,16 @@ fn surface_bg(hex: Option<u32>) -> Hsla {
 // Tone
 // ---------------------------------------------------------------------------
 
-/// Visual intent for [`button`] and [`icon_button`]: the six canonical
-/// Graphite Desk roles.
+/// Visual role shared by [`button`] and [`icon_button`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tone {
-    /// Single accessible iris-filled primary action.
+    /// High-contrast primary action.
     Primary,
     /// Matte raised neutral control (rest `RAISED`).
     Secondary,
     /// Transparent low-emphasis control (icon-only / tertiary actions).
     Quiet,
-    /// Latched/selected control: dark iris surface, accent border, soft text.
+    /// Latched/selected control: shaded surface with a contrasting border.
     Selected,
     /// Rose-filled destructive confirmation / active Stop.
     Destructive,
@@ -56,7 +107,7 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// Return the canonical Graphite Desk role (all variants are canonical).
+    /// Return the canonical role.
     pub const fn canonical(self) -> Tone {
         self
     }
@@ -180,10 +231,10 @@ pub(crate) fn focus_ring() -> Vec<BoxShadow> {
 /// state darkens the fill and keeps the label in place.
 ///
 /// Role mapping:
-/// * [`Tone::Primary`] — the single iris-filled primary action (`ON_ACCENT`).
+/// * [`Tone::Primary`] — the single filled primary action (`ON_ACCENT`).
 /// * [`Tone::Secondary`] — matte `RAISED` neutral button, `HOVER` on hover.
 /// * [`Tone::Quiet`] — transparent, low-emphasis control.
-/// * [`Tone::Selected`] — latched dark-iris surface + accent border + soft text.
+/// * [`Tone::Selected`] — shaded surface with a contrasting border.
 /// * [`Tone::Destructive`] — rose-filled confirm / active Stop.
 /// * [`Tone::DangerOutline`] — rose outline/text with soft rose hover.
 pub fn button(
@@ -436,6 +487,20 @@ mod tests {
     use aero::design::contrast_ratio;
     use gpui::{FontWeight, point, px};
 
+    #[test]
+    fn system_tracks_window_appearance_and_explicit_preferences_override_it() {
+        use super::{Appearance, resolve_dark};
+        use gpui::WindowAppearance::*;
+        for system in [Light, VibrantLight, Dark, VibrantDark] {
+            assert_eq!(
+                resolve_dark(Appearance::System, system),
+                matches!(system, Dark | VibrantDark)
+            );
+            assert!(resolve_dark(Appearance::Dark, system));
+            assert!(!resolve_dark(Appearance::Light, system));
+        }
+    }
+
     fn check_states(tone: Tone, parent: u32) {
         let spec = tone_spec(tone);
         let states = [
@@ -471,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_is_single_iris_fill_with_on_accent_text() {
+    fn primary_fill_uses_on_accent_text() {
         let spec = tone_spec(Tone::Primary);
         assert_eq!(spec.rest_bg, Some(d::ACCENT_FILL));
         assert_eq!(spec.hover_bg, Some(d::ACCENT_FILL_HOVER));
@@ -510,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_is_dark_iris_with_soft_text_and_accent_border() {
+    fn selected_uses_shaded_fill_and_accent_border() {
         let spec = tone_spec(Tone::Selected);
         assert_eq!(spec.rest_bg, Some(d::SELECTED));
         assert_eq!(spec.rest_border, Some(d::ACCENT_BORDER));
@@ -553,8 +618,8 @@ mod tests {
         for tone in tones {
             assert_eq!(tone.canonical(), tone);
         }
-        // Roles remain intentionally distinct: iris primary, matte neutral,
-        // latched iris, filled rose, and quiet rose outline.
+        // Roles remain intentionally distinct: strong primary, matte neutral,
+        // latched neutral, filled rose, and quiet rose outline.
         assert_ne!(
             tone_spec(Tone::Primary).rest_bg,
             tone_spec(Tone::Secondary).rest_bg

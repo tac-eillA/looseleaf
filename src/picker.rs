@@ -17,7 +17,7 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable as _, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point,
-    prelude::FluentBuilder as _, px, rgb,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, h_flex,
@@ -26,7 +26,7 @@ use gpui_component::{
     v_flex,
 };
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use crate::agent::{self, LocalConfig, Model, Source};
 use crate::icons::{UiIcon, icon};

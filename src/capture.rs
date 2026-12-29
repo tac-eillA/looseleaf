@@ -1,7 +1,7 @@
 //! Selected-area graph capture renderer.
 //!
 //! Renders only the graph content inside an axis-aligned region of graph
-//! coordinates into a real, opaque PNG: deep petrol ground, grid, glossy
+//! coordinates into an opaque PNG with the current canvas theme, grid,
 //! connection curves, node cards with live text and embedded image
 //! thumbnails, jack ports, and the pressure-sensitive freehand ink overlay.
 //!
@@ -245,6 +245,7 @@ fn rasterize_capture(
     let (_, _, exact_w, exact_h) = dimensions(scale);
 
     let view = raster::View {
+        dark: crate::design::is_dark(),
         left: left64,
         top: top64,
         scale,

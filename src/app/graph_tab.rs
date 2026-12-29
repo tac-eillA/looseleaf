@@ -12,7 +12,7 @@ use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
 
 use aero::canvases::GraphRevision;
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 use crate::agent::{self, Access, Attachment};
 use crate::editor::EditorEvent;
@@ -616,7 +616,10 @@ impl AeroApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let show_rail = self.rail_visible(window) || self.rail_dialog_open(cx);
+        let editor = self.editor.read(cx);
+        let show_rail =
+            (self.rail_visible(window) && !editor.in_focus_mode()) || self.rail_dialog_open(cx);
+        let show_controls = !editor.hide_app_controls();
         div()
             .size_full()
             .min_h_0()
@@ -630,13 +633,16 @@ impl AeroApp {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .child(self.editor.clone()),
+                    .child(self.editor.clone())
+                    .when(show_controls, |s| {
+                        s.child(self.render_canvas_corners(window, show_rail, cx))
+                    }),
             )
     }
 
     /// Keep file controls reachable at every width. The save icon carries the
     /// full state and the last exported file name even in the icon-only layout.
-    pub(super) fn render_document_header(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_document_actions(&self, cx: &mut Context<Self>) -> Div {
         let local = self.workspace.is_none();
         let error = self.graph_doc.error.is_some();
         let (save_icon, tint, mut status) = if let Some(err) = &self.graph_doc.error {
@@ -748,56 +754,23 @@ impl AeroApp {
             .flex_1()
             .min_w_0()
             .gap(px(2.))
-            .when(width >= 940., |s| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .mx(px(6.))
-                        .h(px(18.))
-                        .w(px(1.))
-                        .bg(rgb(d::LINE)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(d::TEXT))
-                        .child(title),
-                )
-            })
             .child(save_state)
             .child(div().flex_1().min_w_0())
             .child(new)
             .child(open)
             .child(export)
-            .when(width >= d::SIDEBAR_BREAKPOINT, |s| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .ml(px(8.))
-                        .h(px(18.))
-                        .w(px(1.))
-                        .bg(rgb(d::LINE)),
-                )
-            })
     }
 
-    pub(super) fn render_graph_actions(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_graph_actions(&self, cx: &mut Context<Self>) -> Div {
         let ready = !self.is_running() && !self.build_preview_pending && !self.is_action_busy();
-        let dictate = if width < d::COMPACT_WIDTH {
-            skin::icon_button("graph-dictate", UiIcon::Mic, Tone::Quiet, ready).size(px(32.))
-        } else {
-            chrome::button(
-                "graph-dictate",
-                "Dictate",
-                Some((UiIcon::Mic, false)),
-                Tone::Quiet,
-                ready,
-                34.,
-            )
-        }
+        let dictate = chrome::button(
+            "graph-dictate",
+            "Dictate",
+            Some((UiIcon::Mic, false)),
+            Tone::Quiet,
+            ready,
+            34.,
+        )
         .tooltip(chrome::hint("Dictate or type a graph request"));
         let dictate = if ready {
             with_focus(dictate, &self.focus_doc_dictate).on_click(
@@ -816,10 +789,8 @@ impl AeroApp {
         };
         let label = if self.build_preview_pending {
             "Preparing…"
-        } else if width < 900. {
-            "Build"
         } else {
-            "Build graph"
+            "Review build"
         };
         let build = chrome::button(
             "graph-build",
@@ -870,6 +841,7 @@ impl AeroApp {
             return;
         }
         match event {
+            EditorEvent::ChromeChanged => cx.notify(),
             EditorEvent::NodeLibrary(target) => self.open_library(*target, cx),
             EditorEvent::Changed => {
                 let graph = self.editor.read(cx).graph();

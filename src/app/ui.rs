@@ -1,10 +1,10 @@
-//! Shared Graphite Desk helpers for the aero shell.
+//! Shared helpers for the Aero shell.
 //!
 //! The palette lives in [`aero::design`]; [`crate::skin`] owns flat buttons,
 //! surfaces, and icon controls. This module keeps the application-level
 //! primitives used across chrome and panels: colour helpers, measured text
 //! elision, theme font accessors, the real gpui-component input, and the
-//! forced-dark Graphite Desk component theme used by inputs and tooltips.
+//! component theme used by inputs and tooltips.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use gpui_component::highlighter::HighlightTheme;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 
 /// Opaque color from a `0xRRGGBB` literal.
 pub fn color(hex: u32) -> Hsla {
@@ -131,23 +131,20 @@ pub fn lcd_input(state: &Entity<InputState>) -> Input {
         .cleanable(false)
 }
 
-/// Install the Graphite Desk dark theme into gpui-component so inputs,
-/// tooltips, scrollbars, menus, and `Root` all share the same matte palette.
-///
-/// The OS appearance is deliberately not consulted: `Theme::change` is called
-/// with [`ThemeMode::Dark`] before the custom palette is applied, then every
-/// component colour (background, input, focus ring, caret, selection,
-/// popover/tooltip, scrollbar, window border, highlight theme) is overwritten
-/// in place. Calling this again keeps dark mode and never reverts to the
-/// OS/light theme.
+/// Keep component widgets, highlighted code and custom controls in the same palette.
 pub fn apply_component_theme(cx: &mut App) {
     if !cx.has_global::<ThemeRegistry>() {
         gpui_component::init(cx);
     }
-    Theme::change(ThemeMode::Dark, None, cx);
+    let mode = if d::is_dark() {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, None, cx);
 
     let theme = Theme::global_mut(cx);
-    theme.mode = ThemeMode::Dark;
+    theme.mode = mode;
     theme.font_size = px(d::FONT_BODY);
     theme.mono_font_size = px(12.);
     theme.radius = px(d::RADIUS_CONTROL);
@@ -155,9 +152,13 @@ pub fn apply_component_theme(cx: &mut App) {
     theme.shadow = false;
     theme.transparent = transparent_black();
 
-    let mut highlight = (*HighlightTheme::default_dark()).clone();
-    highlight.name = "Graphite Desk".to_string();
-    highlight.appearance = ThemeMode::Dark;
+    let mut highlight = if d::is_dark() {
+        (*HighlightTheme::default_dark()).clone()
+    } else {
+        (*HighlightTheme::default_light()).clone()
+    };
+    highlight.name = "Aero".to_string();
+    highlight.appearance = mode;
     highlight.style.editor_background = Some(color(d::SUNKEN));
     highlight.style.editor_foreground = Some(color(d::TEXT));
     highlight.style.editor_active_line = Some(color(d::PANEL));
@@ -177,7 +178,7 @@ pub fn apply_component_theme(cx: &mut App) {
     c.selection = color_a(d::ACCENT, 0.32);
     c.muted = color(d::DISABLED_FILL);
     c.muted_foreground = color(d::PLACEHOLDER);
-    c.overlay = color_a(0x040608, 0.72);
+    c.overlay = color_a(0x000000, if d::is_dark() { 0.65 } else { 0.28 });
     c.window_border = color(d::LINE);
     c.title_bar = color(d::SHELL);
     c.title_bar_border = color(d::LINE_SUBTLE);

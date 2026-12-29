@@ -35,14 +35,14 @@ use gpui::{
     AnyElement, AnyView, App, AppContext as _, BoxShadow, ClickEvent, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable as _, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point, px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{Escape as InputEscape, Input, InputEvent, InputState};
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use gpui_component::tooltip::Tooltip;
 
-use aero::design as d;
+use aero::design::{self as d, rgb};
 use aero::workflow::{self, Prepared};
 
 use crate::agent::{Access, Model, Source};

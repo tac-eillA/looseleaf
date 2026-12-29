@@ -68,7 +68,7 @@ fn is_magenta(c: [u8; 4]) -> bool {
 }
 
 fn is_function_wire(c: [u8; 4]) -> bool {
-    // Iris kind wire at rest strength over the graphite ground.
+    // Blue function wire at rest strength over the graphite ground.
     c[2] > 135 && c[2] > c[0].saturating_add(35) && c[0] > 80 && c[1] > 70 && c[1] < c[2]
 }
 
@@ -138,8 +138,8 @@ fn sparse_region_is_a_valid_opaque_png_with_graphite_ground_and_grid() {
         }
     }
     assert!(
-        top[2] > top[1] && top[1] == top[0],
-        "charcoal ground has a slight blue tint: {top:?}"
+        top[2] == top[1] && top[1] == top[0],
+        "the canvas ground should be neutral: {top:?}"
     );
     assert!(
         top[0] < 30 && top[1] < 30 && top[2] < 40,
@@ -218,6 +218,49 @@ fn grid_tiers_are_fine_ordered_and_subtle_over_graphite() {
         sum(mid) < sum(major),
         "major tier above mid: {mid:?} vs {major:?}"
     );
+}
+
+#[test]
+fn captures_theme_the_canvas_but_keep_literal_ink() {
+    // This color also names a UI role. It must not be looked up as one.
+    let ink = d::TEXT;
+    let mut graph = Graph::new();
+    graph
+        .add_stroke(Stroke {
+            points: vec![InkPoint {
+                x: 8.0,
+                y: 8.0,
+                pressure: 1.0,
+            }],
+            color: ink,
+            width: 6.0,
+        })
+        .unwrap();
+    for dark in [false, true] {
+        let view = raster::View {
+            dark,
+            left: 0.0,
+            top: 0.0,
+            width: 16.0,
+            height: 16.0,
+            scale: 1.0,
+            zoom: 1.0,
+        };
+        let mut canvas = Pixmap::new(16, 16).unwrap();
+        raster::draw_background(&mut canvas, &view);
+        let ground = rgb(d::resolve_for(d::GRAPH, dark));
+        assert_eq!(&canvas.data()[..4], &ground);
+        raster::draw_grid(&mut canvas, &view);
+        let dot = canvas.data()[0]; // Major grid dot at the world origin.
+        assert!(if dark {
+            dot > ground[0]
+        } else {
+            dot < ground[0]
+        });
+        raster::draw_ink(&mut canvas, &graph, &view, &mut raster::Budget::default()).unwrap();
+        let center = 4 * (8 * 16 + 8);
+        assert_eq!(&canvas.data()[center..center + 4], &rgb(ink));
+    }
 }
 
 #[test]

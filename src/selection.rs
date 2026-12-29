@@ -34,7 +34,7 @@ use gpui_component::{
 };
 
 use aero::agent::{self, Access, Attachment, LocalConfig, Model, Source};
-use aero::design as d;
+use aero::design::{self as d, rgb};
 use aero::gesture::Region;
 use aero::graph::{Graph, Node, NodeId};
 use aero::proposal;
