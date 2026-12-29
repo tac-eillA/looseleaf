@@ -1,7 +1,9 @@
 //! The node library is global. A placed node is a standalone, editable copy.
 //! Agent calls are explicit and their replies are always reviewed in the form.
 mod functions;
+mod review;
 use functions::{Functions, Page};
+use review::Review;
 
 use std::collections::BTreeMap;
 use std::sync::{
@@ -78,6 +80,8 @@ fn names(text: &str) -> Vec<String> {
 
 struct Form {
     fields: [Entity<InputState>; 5],
+    initial: Option<Blueprint>,
+    review: Option<Review>,
     original: Option<NodeTemplate>,
     target: Option<NodeId>,
     confirm_delete: bool,
@@ -124,6 +128,8 @@ impl Form {
         ];
         Self {
             fields,
+            initial: seed.as_ref().map(|n| n.blueprint.clone()),
+            review: None,
             original: if saved { seed } else { None },
             target,
             confirm_delete: false,
@@ -159,6 +165,7 @@ pub(super) struct Library {
     loading: bool,
     saving: bool,
     job: Option<Arc<AtomicBool>>,
+    review: FocusHandle,
     save: FocusHandle,
     remove: FocusHandle,
     model: FocusHandle,
@@ -182,6 +189,9 @@ impl Library {
         self.scroll = ScrollHandle::new();
     }
     pub(super) fn focus(&self, app: &AeroApp, cx: &App) -> Vec<FocusHandle> {
+        if let Some(review) = self.form.as_ref().and_then(|form| form.review.as_ref()) {
+            return review.focus(app, self.job.is_some(), cx);
+        }
         if self.form.is_none() && self.functions.page != Page::Nodes {
             return self.function_focus(app, cx);
         }
@@ -193,6 +203,7 @@ impl Library {
                 }
                 handles.extend(form.fields[..4].iter().map(|f| f.focus_handle(cx)));
                 if self.job.is_none() {
+                    handles.push(self.review.clone());
                     handles.push(self.model.clone());
                 }
                 handles.push(app.focus_modal_aux.clone());
@@ -218,13 +229,16 @@ impl Library {
     }
     pub(super) fn reveal_focus(&self, focus: &FocusHandle, app: &AeroApp, cx: &App) {
         if let Some(form) = &self.form {
-            if let Some(index) = form
+            if let Some(review) = &form.review {
+                review.reveal(self, focus, cx);
+            } else if let Some(index) = form
                 .fields
                 .iter()
                 .position(|f| &f.focus_handle(cx) == focus)
             {
                 self.scroll.scroll_to_item([0, 1, 2, 2, 5][index]);
-            } else if focus == &app.focus_modal_aux || focus == &self.model {
+            } else if focus == &app.focus_modal_aux || focus == &self.model || focus == &self.review
+            {
                 self.scroll.scroll_to_item(4);
             }
         } else if self.functions.page == Page::Functions {
@@ -242,6 +256,9 @@ impl Library {
     }
 
     pub(super) fn initial(&self, app: &AeroApp, cx: &App) -> FocusHandle {
+        if self.form.as_ref().is_some_and(|form| form.review.is_some()) {
+            return app.focus_modal_cancel.clone();
+        }
         if self.functions.page == Page::Draft && self.form.is_none() {
             return self.draft_initial(cx);
         }
@@ -281,6 +298,7 @@ impl AeroApp {
                 loading: true,
                 saving: false,
                 job: None,
+                review: cx.focus_handle().tab_stop(true),
                 save: cx.focus_handle().tab_stop(true),
                 remove: cx.focus_handle().tab_stop(true),
                 model: cx.focus_handle().tab_stop(true),
@@ -380,15 +398,7 @@ impl AeroApp {
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
                 .background_spawn(async move {
-                    crate::node_generation::generate(
-                        model,
-                        local,
-                        request.title,
-                        request.description,
-                        request.blueprint.inputs,
-                        request.blueprint.outputs,
-                        signal,
-                    )
+                    crate::node_generation::generate(model, local, &request, signal)
                 })
                 .await;
             let _ = weak.update_in(cx, |app, window, cx| {
@@ -403,7 +413,7 @@ impl AeroApp {
                     return;
                 }
                 lib.job = None;
-                let Some(form) = lib.form.as_ref() else {
+                let Some(form) = lib.form.as_mut() else {
                     return;
                 };
                 if draft != form.read(cx) {
@@ -412,12 +422,16 @@ impl AeroApp {
                     );
                 } else {
                     match result {
-                        Ok(code) => {
-                            form.fields[4].update(cx, |field, cx| {
-                                field.set_value(code, window, cx);
-                                field.focus(window, cx);
-                            });
-                            lib.scroll.scroll_to_bottom();
+                        Ok(proposal) => {
+                            form.review = Some(Review::new(
+                                Some(draft.blueprint),
+                                proposal,
+                                true,
+                                window,
+                                cx,
+                            ));
+                            lib.scroll = ScrollHandle::new();
+                            app.focus_modal_cancel.focus(window);
                         }
                         Err(e) => lib.message = Some(e.to_string()),
                     }
@@ -490,7 +504,7 @@ impl AeroApp {
         let Some(form) = lib.form.as_mut() else {
             return;
         };
-        if lib.saving || lib.job.is_some() {
+        if lib.saving || lib.job.is_some() || form.review.is_some() {
             return;
         }
         if delete && !form.confirm_delete {
@@ -541,6 +555,9 @@ impl AeroApp {
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(review) = lib.form.as_ref().and_then(|form| form.review.as_ref()) {
+            return self.render_review(lib, review, max_w, max_h, cx);
+        }
         if lib.functions.page == Page::Draft && lib.form.is_none() {
             return self.render_function_draft(lib, max_w, max_h, cx);
         }
@@ -594,6 +611,20 @@ impl AeroApp {
                             .disabled(lib.saving),
                     )
             };
+            let review = with_focus(
+                button(
+                    "review-node",
+                    "Review & test",
+                    None,
+                    Tone::Secondary,
+                    !busy,
+                    30.,
+                ),
+                &lib.review,
+            )
+            .when(!busy, |b| {
+                b.on_click(cx.listener(|app, _, w, cx| app.review_draft(w, cx)))
+            });
             let generate_label = if lib.job.is_some() {
                 "Stop"
             } else if self.model.id.trim().is_empty() {
@@ -633,6 +664,8 @@ impl AeroApp {
                 ),
                 &lib.model,
             )
+            .min_w_0()
+            .flex_shrink()
             .max_w(px(170.))
             .overflow_hidden()
             .when(!busy, |b| {
@@ -657,14 +690,14 @@ impl AeroApp {
             let helper = if lib.job.is_some() {
                 "Generating a function from the name, description and pins…"
             } else {
-                "Generate sends the name, description and pins to the selected model. Set inputs in the inspector, then choose Run canvas to execute locally."
+                "Generate sends only the name, description and pins to the model. Review suggested Lua and pin changes before using them."
             };
             body = body
                 .child(div().flex_none().child(field(0,"Name",35.)))
                 .child(div().flex_none().child(field(1,"What should this node do?",77.)))
                 .child(div().flex_none().flex().gap(px(14.)).child(field(2,"Inputs",35.)).child(field(3,"Outputs",35.)))
                 .child(hint("Use up to six names per side, separated by commas. Leave a side blank for no pins."))
-                .child(div().flex_none().flex().gap(px(5.)).items_center().child(caption("LuaJIT")).child(div().flex_1()).child(model).child(generate))
+                .child(div().flex_none().flex().gap(px(5.)).items_center().child(caption("LuaJIT")).child(review).child(div().flex_1()).child(model).child(generate))
                 .child(div().flex_none().flex().flex_col().w(code_width).child(code))
                 .child(hint(helper));
             if form.target.is_none() && !busy {
@@ -767,7 +800,7 @@ impl AeroApp {
             height = 454.;
             body = self.function_browser(lib, body, cx);
             footer = footer.child(chrome::modal_note(
-                "Open a function to edit or export it. Adding it creates an independent copy.",
+                "Add a copy or link a revision. Select a linked card on the canvas to review updates.",
             ));
         } else {
             title = "Node library";

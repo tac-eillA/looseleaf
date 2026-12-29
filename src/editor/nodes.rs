@@ -507,8 +507,10 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     } else {
         (links.description(spec.list_items), d::TERTIARY)
     };
-    let label = if spec.node.blueprint.as_ref().is_some() {
+    let label = if spec.node.blueprint.is_some() {
         "LuaJIT"
+    } else if spec.node.kind == NodeKind::Function {
+        "Plan"
     } else {
         spec.node.kind.label()
     };

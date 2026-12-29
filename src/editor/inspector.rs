@@ -68,9 +68,13 @@ impl Editor {
                     (
                         glyph,
                         if node.blueprint.is_some() {
-                            "LuaJIT function"
+                            "Executable · LuaJIT"
                         } else {
-                            kind.label()
+                            match kind {
+                                crate::graph::NodeKind::Function => "Planning · Function",
+                                crate::graph::NodeKind::System => "Planning · System",
+                                crate::graph::NodeKind::Note => "Planning · Note",
+                            }
                         },
                         d::kind_color(kind),
                     )
@@ -463,7 +467,12 @@ impl Editor {
                     "Edit code and pins"
                 } else {
                     "Create reusable node"
-                });
+                })
+                .tooltip(tip(if custom {
+                    "Review Lua and pins or test a draft locally"
+                } else {
+                    "Planning nodes do not run. Add Lua and pins to make this node executable."
+                }));
             self.bind_control(button, ControlKey::ConfigureNode, true, cx)
         });
         column = if custom {
