@@ -155,6 +155,7 @@ impl Editor {
 
     pub(super) fn editing_inspector(&self, window: &Window, cx: &App) -> bool {
         self.title_input.focus_handle(cx).is_focused(window)
+            || self.prefix_input.focus_handle(cx).is_focused(window)
             || self.body_input.focus_handle(cx).is_focused(window)
             || self
                 .value_inputs

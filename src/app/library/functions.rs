@@ -245,7 +245,7 @@ enum Start {
     Canvas,
     Upstream,
     Saved(usize),
-    Import(SavedFunction),
+    Import(Box<SavedFunction>),
 }
 
 impl AeroApp {
@@ -314,6 +314,9 @@ impl AeroApp {
                     None
                 };
                 let selection = match end {
+                    Some(_) if editor.selected_nodes().len() > 1 => {
+                        Ok(editor.selected_nodes().to_vec())
+                    }
                     Some(id) => graph.function_dependencies(id),
                     None => Ok(graph.nodes().iter().map(|node| node.id).collect()),
                 };
@@ -342,7 +345,7 @@ impl AeroApp {
             }
             Start::Import(item) => {
                 imported = true;
-                item
+                *item
             }
         };
         let shortcuts = editor.shortcuts.clone();
@@ -619,7 +622,9 @@ impl AeroApp {
                 }
                 lib.saving = false;
                 match result {
-                    Some(Ok(Some(item))) => app.start_function(Start::Import(item), w, cx),
+                    Some(Ok(Some(item))) => {
+                        app.start_function(Start::Import(Box::new(item)), w, cx)
+                    }
                     Some(Ok(None)) => app.info("Function exported.", cx),
                     Some(Err(e)) => lib.message = Some(e.to_string()),
                     None => {}
@@ -697,9 +702,11 @@ impl AeroApp {
                         ),
                         &state.upstream,
                     )
-                    .tooltip(chrome::hint(
-                        "Copy the selected node and every step that feeds it.",
-                    ))
+                    .tooltip(chrome::hint(if editor.selected_nodes().len() > 1 {
+                        "Copy just the selected nodes and their internal wires."
+                    } else {
+                        "Copy the selected node and every step that feeds it."
+                    }))
                     .when(enabled, |b| {
                         b.on_click(
                             cx.listener(|app, _, w, cx| app.start_function(Start::Upstream, w, cx)),

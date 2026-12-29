@@ -14,7 +14,9 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::Input;
 
-use super::{ControlKey, button_body, flat_button, focus_style, label_line, tip, tone_fg};
+use super::{
+    ControlKey, EditorCommand, button_body, flat_button, focus_style, label_line, tip, tone_fg,
+};
 use crate::editor::ink::{self, EraseMode};
 use crate::editor::model;
 use crate::editor::{DrawTool, Editor, Selection, Tool, alpha};
@@ -52,6 +54,9 @@ impl Editor {
             }
         } else {
             match self.selection {
+                Selection::Node(_) if self.selected.len() > 1 => {
+                    (UiIcon::Graph, "Edit selection", d::ACCENT)
+                }
                 Selection::Node(id) => {
                     let node = self.graph.node(id).expect("validated selection");
                     let kind = node.kind;
@@ -105,6 +110,9 @@ impl Editor {
             (body, Some(foot))
         } else {
             match self.selection {
+                Selection::Node(_) if self.selected.len() > 1 => {
+                    (self.multi_inspector(content_w, cx), None)
+                }
                 Selection::Node(id) => {
                     let body = self.inspector_node(id, content_w, cx);
                     let foot = self.inspector_node_footer(content_w, cx);
@@ -708,6 +716,91 @@ impl Editor {
     // Overview (nothing selected)
     // ---------------------------------------------------------------------
 
+    fn edit_row(
+        &mut self,
+        actions: &[(EditorCommand, &'static str)],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use EditorCommand::*;
+        let mut row = div().flex().flex_none().w_full().gap(px(6.));
+        for &(cmd, label) in actions {
+            let active = match cmd {
+                Grid => self.grid,
+                Guides => self.guides,
+                Minimap => self.minimap,
+                _ => false,
+            };
+            let tone = if active {
+                Tone::Selected
+            } else if cmd == Delete {
+                Tone::DangerOutline
+            } else {
+                Tone::Secondary
+            };
+            let button = crate::skin::button(("selection-command", cmd as usize), label, tone)
+                .flex_1()
+                .min_w_0()
+                .px(px(4.))
+                .tooltip(tip(self.command_tip(cmd.label(), cmd)));
+            row = row.child(self.bind_control(button, ControlKey::Edit(cmd), true, cx));
+        }
+        row
+    }
+
+    fn multi_inspector(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        use EditorCommand::*;
+        let mut panel = inspector_body(width, 10.)
+            .child(label_line(
+                format!("{} nodes selected", self.selected.len()),
+                13.,
+                d::SECONDARY,
+            ))
+            .child(self.edit_row(
+                &[(Copy, "Copy"), (Duplicate, "Duplicate"), (Delete, "Delete")],
+                cx,
+            ))
+            .child(self.edit_row(
+                &[
+                    (Group, "Group"),
+                    (Ungroup, "Ungroup"),
+                    (Collapse, "Fold / open"),
+                ],
+                cx,
+            ))
+            .child(field_label("Align horizontally and vertically"))
+            .child(self.edit_row(&[(Left, "Left"), (CenterX, "Center"), (Right, "Right")], cx))
+            .child(self.edit_row(&[(Top, "Top"), (CenterY, "Middle"), (Bottom, "Bottom")], cx));
+        if self.selected.len() > 2 {
+            panel = panel
+                .child(field_label("Distribute spacing"))
+                .child(self.edit_row(
+                    &[(DistributeX, "Horizontal"), (DistributeY, "Vertical")],
+                    cx,
+                ));
+        }
+        let apply = crate::skin::button("prefix-titles", "Apply", Tone::Secondary);
+        panel
+            .child(self.edit_row(
+                &[(Auto, "Auto-layout"), (Grid, "Grid"), (Guides, "Guides")],
+                cx,
+            ))
+            .child(field_label("Add a prefix to all selected titles"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.prefix_input)),
+                    )
+                    .child(self.bind_control(apply, ControlKey::Prefix, true, cx)),
+            )
+            .into_any_element()
+    }
+
     fn inspector_overview(
         &mut self,
         content_w: f32,
@@ -958,8 +1051,25 @@ impl Editor {
         // One concise pointer row covers wheel zoom and empty-canvas panning.
         guide = guide.child(text_lines(&controls.footer_lines));
 
+        use EditorCommand::*;
         inspector_body(content_w, 12.0)
             .child(stats)
+            .child(field_label("Arrange and navigate"))
+            .child(self.edit_row(
+                &[(Auto, "Auto-layout"), (Grid, "Grid"), (Guides, "Guides")],
+                cx,
+            ))
+            .child(self.edit_row(&[(Minimap, "Minimap"), (Bookmark, "Save view")], cx))
+            .when(!self.graph.bookmarks().is_empty(), |panel| {
+                panel.child(self.edit_row(
+                    &[
+                        (PreviousBookmark, "Previous"),
+                        (NextBookmark, "Next"),
+                        (RemoveBookmark, "Remove"),
+                    ],
+                    cx,
+                ))
+            })
             .children(sketch_card)
             .child(instruction_card)
             .child(field_label("Controls"))
@@ -1380,11 +1490,11 @@ const CONTROLS_INTRO: &str = "Click a node or wire to edit.";
 const CONTROLS_ROWS: [(&[&str], &str); 9] = [
     (&["B", "E", "R"], "Pen, eraser, capture"),
     (&["V"], "Select tool"),
-    (&["0"], "Fit view"),
-    (&["F"], "Focus mode"),
+    (&["Shift"], "Click to add or remove a node"),
+    (&["Shift"], "Drag a box to add nodes"),
     (&["Space"], "Tool wheel"),
     (&["Esc"], "Cancel or close"),
-    (&["Delete"], "Delete selection or wire"),
+    (&["F1"], "Help and custom shortcuts"),
     (&["Ctrl+Z"], "Undo"),
     (&["Ctrl+Shift+Z"], "Redo"),
 ];

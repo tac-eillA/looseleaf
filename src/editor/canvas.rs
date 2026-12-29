@@ -276,7 +276,7 @@ fn paint_grid(
     window: &mut Window,
 ) {
     let zoom = viewport.zoom;
-    let mut cell = 26.0_f32;
+    let mut cell = super::arrange::GRID;
     let mut stride = 1_i64;
     while cell * zoom < 15.0 && stride < 16 {
         cell *= 2.0;

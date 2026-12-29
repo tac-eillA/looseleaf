@@ -254,7 +254,9 @@ impl Editor {
             if !event.is_held {
                 self.toggle_tool_wheel(window, cx);
             }
-        } else if !self.wheel.is_open() || key.eq_ignore_ascii_case("f") {
+        } else if !self.wheel.is_open()
+            || self.shortcuts.resolve(&event.keystroke) == Some(EditorCommand::Focus)
+        {
             return false;
         } else if matches!(key, "left" | "up" | "right" | "down" | "tab") {
             let current = self.wheel.cursor.unwrap_or_else(|| {

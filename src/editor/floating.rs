@@ -127,12 +127,12 @@ impl Editor {
 
     pub(super) fn focus_button(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let help = if self.focus_mode {
-            "Show controls  ·  F"
+            "Show controls"
         } else {
-            "Focus mode  ·  F"
+            "Focus mode"
         };
-        let button =
-            skin::icon_button("canvas-focus", UiIcon::Eye, Tone::Quiet, true).tooltip(tip(help));
+        let button = skin::icon_button("canvas-focus", UiIcon::Eye, Tone::Quiet, true)
+            .tooltip(tip(self.command_tip(help, EditorCommand::Focus)));
         self.bind_control(button, ControlKey::ToggleFocus, true, cx)
     }
 

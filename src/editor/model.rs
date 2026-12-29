@@ -72,12 +72,41 @@ pub fn edge_position(node: &Node, side: PortSide, name: Option<&str>) -> (f32, f
     pin_position(node, side, pin)
 }
 
-/// World-space bounds of everything the canvas draws: node cards plus the
-/// pressure-scaled ink strokes. Used by Fit so the whole sketch stays in view.
+/// Placement must reserve space for cards even when their frame is folded.
 pub fn graph_bounds(graph: &Graph) -> WorldBounds {
+    bounds_with_ink(graph, node_rect)
+}
+
+/// Fit and navigation follow the visible cards and leave room for frame headers.
+pub(super) fn visible_bounds(graph: &Graph) -> WorldBounds {
+    if graph.frames().is_empty() {
+        return graph_bounds(graph);
+    }
+    let folded = super::editing::folded_rects(graph);
+    let grouped: HashSet<_> = graph
+        .frames()
+        .iter()
+        .filter(|f| !f.collapsed)
+        .flat_map(|f| f.nodes.iter())
+        .collect();
+    bounds_with_ink(graph, |node| {
+        if let Some(rect) = folded.get(&node.id) {
+            return *rect;
+        }
+        let mut rect = node_rect(node);
+        if grouped.contains(&node.id) {
+            // Screen-space header and rim at the smallest fit zoom.
+            rect.y -= 40. / super::geometry::MIN_ZOOM;
+            rect.h += 58. / super::geometry::MIN_ZOOM;
+        }
+        rect
+    })
+}
+
+fn bounds_with_ink(graph: &Graph, card: impl Fn(&Node) -> WorldRect) -> WorldBounds {
     let mut bounds = WorldBounds::default();
     for node in graph.nodes() {
-        bounds.include(&node_rect(node));
+        bounds.include(&card(node));
     }
     for stroke in graph.strokes() {
         let half = if stroke.width.is_finite() {

@@ -24,21 +24,27 @@
 //!   cancels a pending wire, an active drag, or clears the selection
 //! * `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` (or `Ctrl+Y`) undo and redo (one step
 //!   per committed stroke, erase gesture or clear)
-//! * arrow keys nudge the selected node (`Shift` for single world units)
+//! * Shift-click toggles cards, Shift-drag adds cards intersecting the box
+//! * arrow keys nudge the selection (`Shift` for single world units)
 
+mod arrange;
 mod canvas;
+mod editing;
 mod floating;
 mod geometry;
 mod ink;
 mod inspector;
 mod model;
+mod navigation;
 mod nodes;
 mod reading_example;
 mod region;
 mod run;
+mod shortcuts;
 mod theme;
 mod wheel;
 
+pub(crate) use shortcuts::{EditorCommand, Shortcuts};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -97,6 +103,10 @@ pub(super) fn tip(
 pub(super) enum ControlKey {
     Run,
     InspectorRun,
+    Edit(EditorCommand),
+    Prefix,
+    DismissTutorial,
+    SelectionDetails,
     ShowPlan,
     ToggleInspector,
     ToggleFocus,
@@ -282,6 +292,9 @@ struct Wiring {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
+    Box {
+        start_local: (f32, f32),
+    },
     Pan {
         start_local: (f32, f32),
         start_pan: (f32, f32),
@@ -330,6 +343,7 @@ fn advance_node_drag(
     local: (f32, f32),
     zoom: f32,
     now: Instant,
+    selected: &[NodeId],
 ) -> NodeDragOutcome {
     let Some(Drag::Node {
         id,
@@ -346,7 +360,7 @@ fn advance_node_drag(
     let zoom = zoom.max(0.01);
     let dx = (local.0 - start_local.0) / zoom;
     let dy = (local.1 - start_local.1) / zoom;
-    let (nx, ny) = clamp_world_pos(orig_x + dx, orig_y + dy);
+    let (nx, ny) = (orig_x + dx, orig_y + dy);
     let Some(node) = graph.node(id) else {
         *drag = None;
         history.cancel_drag_snapshot();
@@ -364,12 +378,11 @@ fn advance_node_drag(
     }
     let mut outcome = NodeDragOutcome::default();
     if position_changed {
-        let edit = NodeEdit {
-            x: Some(nx),
-            y: Some(ny),
-            ..Default::default()
-        };
-        match graph.edit_node(id, edit) {
+        // Always derive every position from the press snapshot. Repeated
+        // snapped moves must not accumulate rounding error or shear a group.
+        let source = history.pending_drag.as_ref().expect("movement started");
+        let positions = editing::translated(source, selected, nx - orig_x, ny - orig_y);
+        match graph.move_nodes(&positions) {
             Ok(()) => {
                 let emit_changed = !notified
                     || notified_at.is_none_or(|at| {
@@ -390,7 +403,7 @@ fn advance_node_drag(
             }
             Err(err) => {
                 *drag = None;
-                history.cancel_drag_snapshot();
+                history.commit_drag_snapshot();
                 outcome.error = Some(err.to_string());
             }
         }
@@ -446,24 +459,14 @@ fn cancel_node_drag_state(
     graph: &mut Graph,
     history: &mut History,
 ) -> Option<NodeDragFinish> {
-    let Some(Drag::Node {
-        id,
-        orig_x,
-        orig_y,
-        moved,
-        ..
-    }) = *drag
-    else {
+    let Some(Drag::Node { id, moved, .. }) = *drag else {
         return None;
     };
     *drag = None;
     if moved {
-        let edit = NodeEdit {
-            x: Some(orig_x),
-            y: Some(orig_y),
-            ..Default::default()
-        };
-        let _ = graph.edit_node(id, edit);
+        if let Some(before) = history.pending_drag.take() {
+            *graph = before;
+        }
         // Drop only the deferred pre-drag snapshot: undo, redo, and any
         // capacity eviction they underwent stay exactly as before the drag.
         history.cancel_drag_snapshot();
@@ -679,7 +682,19 @@ pub struct Editor {
     canvas_size: (f32, f32),
     focus_handle: FocusHandle,
 
+    // The primary item drives the single-card inspector. Keep the full
+    // ordered membership for group operations and Shift toggling.
     selection: Selection,
+    selected: Vec<NodeId>,
+    pub(crate) shortcuts: Shortcuts,
+    prefix_input: Entity<InputState>,
+    grid: bool,
+    guides: bool,
+    axes: [Option<f32>; 2],
+    folded: HashMap<NodeId, geometry::WorldRect>,
+    minimap: bool,
+    bookmark: Option<usize>,
+    tutorial: Option<navigation::Lesson>,
     hovered_edge: Option<EdgeId>,
     hovered_port: Option<(NodeId, PortSide, usize)>,
     wiring: Option<Wiring>,
@@ -764,6 +779,10 @@ impl Editor {
         self.focus_handle.clone()
     }
 
+    pub(crate) fn selected_nodes(&self) -> &[NodeId] {
+        &self.selected
+    }
+
     pub(crate) fn selected_node(&self) -> Option<NodeId> {
         match self.selection {
             Selection::Node(id) if self.graph.node(id).is_some() => Some(id),
@@ -830,6 +849,16 @@ impl Editor {
             canvas_size: (0.0, 0.0),
             focus_handle,
             selection: Selection::None,
+            selected: Vec::new(),
+            shortcuts: Shortcuts::default(),
+            prefix_input: cx.new(|cx| InputState::new(window, cx).placeholder("Title prefix")),
+            grid: false,
+            guides: false,
+            axes: [None; 2],
+            folded: HashMap::new(),
+            minimap: false,
+            bookmark: None,
+            tutorial: None,
             hovered_edge: None,
             hovered_port: None,
             wiring: None,
@@ -880,7 +909,12 @@ impl Editor {
 
     /// Jump from the sidebar to a node without changing the saved graph.
     pub(crate) fn reveal_node(&mut self, id: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rect) = self.graph.node(id).map(model::node_rect) else {
+        let Some(rect) = self
+            .folded
+            .get(&id)
+            .copied()
+            .or_else(|| self.graph.node(id).map(model::node_rect))
+        else {
             return;
         };
         self.exit_draw(window, cx);
@@ -958,6 +992,13 @@ impl Editor {
             cx.notify();
         }
         match key {
+            ControlKey::Edit(command) => self.command(command, window, cx),
+            ControlKey::Prefix => self.prefix_titles(window, cx),
+            ControlKey::DismissTutorial => {
+                self.tutorial = None;
+                window.focus(&self.focus_handle);
+                cx.notify();
+            }
             ControlKey::ToggleFocus => self.toggle_focus_mode(window, cx),
             ControlKey::ToggleAdd => {
                 self.add_menu = !self.add_menu;
@@ -988,7 +1029,9 @@ impl Editor {
                 }
             }
             ControlKey::Run | ControlKey::InspectorRun => self.toggle_run(window, cx),
-            ControlKey::ToggleInspector => self.toggle_inspector(window, cx),
+            ControlKey::ToggleInspector | ControlKey::SelectionDetails => {
+                self.toggle_inspector(window, cx)
+            }
             ControlKey::SheetClose => self.close_inspector(window, cx),
             ControlKey::Library | ControlKey::EmptyLibrary | ControlKey::ConfigureNode => {
                 self.exit_draw(window, cx);
@@ -1221,7 +1264,7 @@ impl Editor {
         self.auto_fit = true;
         if self.canvas_size.0 > 1.0 && self.canvas_size.1 > 1.0 {
             self.viewport = Viewport::fit(
-                &model::graph_bounds(&self.graph),
+                &model::visible_bounds(&self.graph),
                 self.canvas_size.0,
                 self.canvas_size.1,
             );
@@ -1276,7 +1319,7 @@ impl Editor {
         let reach = port_hit_radius(zoom) + 1.0;
         let mut best: Option<(f32, NodeId, PortSide, usize)> = None;
         for node in self.graph.nodes() {
-            if !model::visual_kind(node.kind).has_ports() {
+            if self.folded.contains_key(&node.id) || !model::visual_kind(node.kind).has_ports() {
                 continue;
             }
             for side in [PortSide::Input, PortSide::Output] {
@@ -1300,15 +1343,39 @@ impl Editor {
             .nodes()
             .iter()
             .rev()
-            .find(|node| model::node_rect(node).contains(wx, wy))
+            .find(|node| {
+                self.folded
+                    .get(&node.id)
+                    .copied()
+                    .unwrap_or_else(|| model::node_rect(node))
+                    .contains(wx, wy)
+            })
             .map(|node| node.id)
     }
 
     fn wire_points_for(&self, edge: &Edge) -> Option<Vec<(f32, f32)>> {
         let from = self.graph.node(edge.from)?;
         let to = self.graph.node(edge.to)?;
-        let start = model::edge_position(from, PortSide::Output, edge.output.as_deref());
-        let end = model::edge_position(to, PortSide::Input, edge.input.as_deref());
+        let a = self.folded.get(&edge.from);
+        let b = self.folded.get(&edge.to);
+        if a.is_some()
+            && a == b
+            && self.graph.frames().iter().any(|frame| {
+                frame.collapsed
+                    && frame.nodes.contains(&edge.from)
+                    && frame.nodes.contains(&edge.to)
+            })
+        {
+            return None;
+        }
+        let start = a.map_or_else(
+            || model::edge_position(from, PortSide::Output, edge.output.as_deref()),
+            |r| r.port(PortSide::Output),
+        );
+        let end = b.map_or_else(
+            || model::edge_position(to, PortSide::Input, edge.input.as_deref()),
+            |r| r.port(PortSide::Input),
+        );
         Some(wire_points(start, end, &self.viewport))
     }
 
@@ -1355,7 +1422,7 @@ impl Editor {
         }
         self.canvas_size = size;
         if self.needs_fit || self.auto_fit {
-            self.viewport = Viewport::fit(&model::graph_bounds(&self.graph), size.0, size.1);
+            self.viewport = Viewport::fit(&model::visible_bounds(&self.graph), size.0, size.1);
             self.needs_fit = false;
             cx.notify();
             return true;
@@ -1364,13 +1431,17 @@ impl Editor {
     }
 
     fn set_selection(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selection == selection {
+        if self.selection == selection && self.selected.len() <= 1 {
             return;
         }
         // Selecting a node/wire or clearing the selection dismisses any
         // pending capture marquee/taps.
         self.region_state.cancel();
         self.selection = selection;
+        self.selected.clear();
+        if let Selection::Node(id) = selection {
+            self.selected.push(id);
+        }
         if selection == Selection::None {
             self.floating_inspector_open = false;
         }
@@ -1404,6 +1475,17 @@ impl Editor {
         self.ink_rev = self.ink_rev.wrapping_add(1);
         self.inspector_error = None;
         self.selection = self.valid_selection();
+        let present: std::collections::HashSet<_> =
+            self.graph.nodes().iter().map(|n| n.id).collect();
+        self.selected.retain(|id| present.contains(id));
+        if self.selection == Selection::None {
+            self.selected.clear();
+        }
+        if self.selection == Selection::None && self.tool == Tool::Select {
+            self.floating_inspector_open = false;
+            self.compact_inspector_open = false;
+        }
+        self.bookmark = self.bookmark.filter(|i| *i < self.graph.bookmarks().len());
         self.prune_thumbnails();
         self.invalidate_thumbnail_discovery();
         self.sync_inputs(window, cx);
@@ -1449,6 +1531,7 @@ impl Editor {
             return false;
         };
         if finished.emit_changed {
+            self.lesson_moved();
             cx.emit(EditorEvent::Changed);
         }
         cx.notify();
@@ -1463,7 +1546,7 @@ impl Editor {
             return false;
         }
         self.viewport = Viewport::fit(
-            &model::graph_bounds(&self.graph),
+            &model::visible_bounds(&self.graph),
             self.canvas_size.0,
             self.canvas_size.1,
         );
@@ -1944,6 +2027,10 @@ impl Editor {
         if self.ink_gesture.is_some() {
             self.finish_ink_gesture(true, cx);
         }
+        if matches!(self.drag, Some(Drag::Box { .. })) {
+            self.drag = None;
+            cx.notify();
+        }
         // A drag whose release was lost while focus was elsewhere must keep
         // its tracked position and commit once rather than stay half-open.
         self.commit_active_node_drag(cx);
@@ -2268,6 +2355,7 @@ impl Editor {
                 let wires = removed.removed_edges.len();
                 if self.selection == Selection::Node(node_id) {
                     self.selection = Selection::None;
+                    self.selected.clear();
                 }
                 self.selection = self.valid_selection();
                 if self.wiring.is_some_and(|w| w.from == node_id) {
@@ -2347,24 +2435,17 @@ impl Editor {
         let Selection::Node(id) = self.selection else {
             return;
         };
-        let Some(node) = self.graph.node(id) else {
-            return;
-        };
-        let (nx, ny) = clamp_world_pos(node.x + dx, node.y + dy);
-        if (nx - node.x).abs() < 1e-4 && (ny - node.y).abs() < 1e-4 {
+        if self.drag.is_some() {
             return;
         }
         self.region_state.cancel();
         let coalesce = Some(Coalesce::Nudge(id));
         let snapshot = (!self.history.coalesces_with(coalesce)).then(|| self.graph.clone());
-        let edit = NodeEdit {
-            x: Some(nx),
-            y: Some(ny),
-            ..Default::default()
-        };
-        match self.apply_node_edit(id, edit) {
+        let positions = editing::translated(&self.graph, &self.selected, dx, dy);
+        match self.graph.move_nodes(&positions) {
             Ok(()) => {
                 self.history.record_optional(snapshot, coalesce);
+                self.lesson_moved();
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             }
@@ -2378,6 +2459,10 @@ impl Editor {
     }
 
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            self.cancel_drag(window, cx);
+            return;
+        }
         let Some((previous, fit)) = self.history.step_undo(self.graph.clone()) else {
             cx.emit(EditorEvent::Message("Nothing to undo.".to_string()));
             return;
@@ -2397,6 +2482,9 @@ impl Editor {
     }
 
     fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            return;
+        }
         let Some((next, fit)) = self.history.step_redo(self.graph.clone()) else {
             cx.emit(EditorEvent::Message("Nothing to redo.".to_string()));
             return;
@@ -2448,7 +2536,7 @@ impl Editor {
             return;
         }
         self.viewport = Viewport::fit(
-            &model::graph_bounds(&self.graph),
+            &model::visible_bounds(&self.graph),
             self.canvas_size.0,
             self.canvas_size.1,
         );
@@ -2463,7 +2551,7 @@ impl Editor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.wheel.is_open() {
+        if self.wheel.is_open() || self.drag.is_some() {
             cx.stop_propagation();
             return;
         }
@@ -2942,6 +3030,13 @@ impl Editor {
             self.cancel_wiring(cx);
             return;
         }
+        if event.modifiers.shift {
+            self.hovered_edge = None;
+            self.floating_inspector_open = false;
+            self.drag = Some(Drag::Box { start_local: local });
+            cx.notify();
+            return;
+        }
         if let Some(edge_id) = self.edge_at(local) {
             self.drag = None;
             self.hovered_edge = Some(edge_id);
@@ -3033,7 +3128,16 @@ impl Editor {
         self.pointer_local = Some(local);
         self.hovered_edge = None;
         self.hovered_port = None;
-        self.set_selection(Selection::Node(node_id), window, cx);
+        if event.modifiers.shift {
+            self.toggle_selected(node_id, window, cx);
+            return;
+        }
+        if !self.selected.contains(&node_id)
+            || event.click_count >= 2 && !self.folded.contains_key(&node_id)
+        {
+            self.set_selection(Selection::Node(node_id), window, cx);
+        }
+        self.axes = [None; 2];
         self.drag = Some(Drag::Node {
             id: node_id,
             start_local: local,
@@ -3109,6 +3213,12 @@ impl Editor {
         if let Some(drag) = self.drag {
             let draw_mode_pan = self.tool == Tool::Draw && matches!(drag, Drag::Pan { .. });
             match drag {
+                Drag::Box { .. } => {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        self.drag = None;
+                    }
+                    cx.notify();
+                }
                 Drag::Pan {
                     start_local,
                     start_pan,
@@ -3139,7 +3249,39 @@ impl Editor {
                         cx.notify();
                     }
                 }
-                Drag::Node { .. } => {
+                Drag::Node {
+                    id,
+                    start_local,
+                    orig_x,
+                    orig_y,
+                    moved,
+                    ..
+                } => {
+                    if !moved && dist(start_local, local) < 2. {
+                        return;
+                    }
+                    let zoom = self.viewport.zoom;
+                    let target = (
+                        orig_x + (local.0 - start_local.0) / zoom,
+                        orig_y + (local.1 - start_local.1) / zoom,
+                    );
+                    let (snapped, axes) = arrange::snap(
+                        &self.graph,
+                        &self.selected,
+                        id,
+                        target,
+                        zoom,
+                        self.grid,
+                        self.guides,
+                    );
+                    if self.axes != axes {
+                        self.axes = axes;
+                        cx.notify();
+                    }
+                    let local = (
+                        start_local.0 + (snapped.0 - orig_x) * zoom,
+                        start_local.1 + (snapped.1 - orig_y) * zoom,
+                    );
                     let outcome = advance_node_drag(
                         &mut self.drag,
                         &mut self.graph,
@@ -3147,6 +3289,7 @@ impl Editor {
                         local,
                         self.viewport.zoom,
                         Instant::now(),
+                        &self.selected,
                     );
                     if let Some(err) = outcome.error {
                         cx.emit(EditorEvent::Message(format!(
@@ -3240,7 +3383,7 @@ impl Editor {
     fn on_window_mouse_up(
         &mut self,
         event: &MouseUpEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Finish the precise Capture drag on primary release.
@@ -3285,9 +3428,17 @@ impl Editor {
         if event.button != MouseButton::Left && event.button != MouseButton::Middle {
             return;
         }
+        if let Some(Drag::Box { start_local }) = self.drag {
+            self.drag = None;
+            if let Some(end) = self.to_local(event.position) {
+                self.select_box(start_local, end, window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if let Some(Drag::Node { moved, .. }) = self.drag {
             // A drag must never resize the stage under the pointer.
-            if !moved {
+            if !moved && self.selected.len() <= 1 && self.tutorial.is_none() {
                 self.show_inspector(window);
             }
             self.commit_active_node_drag(cx);
@@ -3478,6 +3629,11 @@ impl Editor {
             cx.notify();
             return;
         }
+        if matches!(self.drag, Some(Drag::Box { .. })) {
+            self.drag = None;
+            cx.notify();
+            return;
+        }
         let Some(Drag::Pan {
             start_pan, moved, ..
         }) = self.drag.take()
@@ -3524,6 +3680,8 @@ impl Editor {
             // active stroke/drag/marquee/wire above, Esc closes the sheet
             // first and hands focus safely to the clear canvas.
             self.close_compact_inspector_to_canvas(window, cx);
+        } else if self.tutorial.take().is_some() {
+            cx.notify();
         } else if self.focus_mode {
             self.toggle_focus_mode(window, cx);
         } else if self.tool == Tool::Draw {
@@ -3575,10 +3733,19 @@ impl Editor {
         let modifiers = event.keystroke.modifiers;
         let secondary = modifiers.secondary();
 
-        if self.function_draft && matches!(key, "b" | "e" | "r" | "B" | "E" | "R") {
+        if self.function_draft && !secondary && matches!(key, "b" | "e" | "r" | "B" | "E" | "R") {
             return;
         }
-        if secondary && key.eq_ignore_ascii_case("z") {
+        if let Some(command) = self.shortcuts.resolve(&event.keystroke) {
+            if self.wheel.is_open() && command != EditorCommand::Focus {
+                cx.stop_propagation();
+                return;
+            }
+            cx.stop_propagation();
+            if !event.is_held {
+                self.command(command, window, cx);
+            }
+        } else if secondary && key.eq_ignore_ascii_case("z") {
             cx.stop_propagation();
             if modifiers.shift {
                 self.redo(window, cx);
@@ -3609,9 +3776,6 @@ impl Editor {
             // Select/Move → leave Draw mode.
             cx.stop_propagation();
             self.exit_draw(window, cx);
-        } else if key == "delete" || key == "backspace" {
-            cx.stop_propagation();
-            self.delete_selection(window, cx);
         } else if key == "escape" {
             cx.stop_propagation();
             self.handle_escape(window, cx);
@@ -3621,14 +3785,6 @@ impl Editor {
         } else if key == "-" || key == "_" || key == "minus" {
             cx.stop_propagation();
             self.zoom_by(1.0 / ZOOM_STEP, cx);
-        } else if !modifiers.alt && key.eq_ignore_ascii_case("f") {
-            cx.stop_propagation();
-            if !event.is_held {
-                self.toggle_focus_mode(window, cx);
-            }
-        } else if key == "0" {
-            cx.stop_propagation();
-            self.fit_view(cx);
         } else if matches!(key, "left" | "right" | "up" | "down") {
             let step = if modifiers.shift { 1.0 } else { 8.0 };
             cx.stop_propagation();
@@ -3806,12 +3962,7 @@ impl Editor {
                 ControlKey::ZoomIn,
                 "Zoom in  ·  +",
             ),
-            (
-                "aero-fit-view",
-                UiIcon::Fit,
-                ControlKey::Fit,
-                "Fit canvas  ·  0",
-            ),
+            ("aero-fit-view", UiIcon::Fit, ControlKey::Fit, "Fit canvas"),
         ] {
             if key == ControlKey::ZoomIn && !tiny && !single_row {
                 zoom = zoom.child(
@@ -3824,6 +3975,11 @@ impl Editor {
                         .child(format!("{:.0}%", self.viewport.zoom * 100.)),
                 );
             }
+            let help = if key == ControlKey::Fit {
+                self.command_tip("Fit canvas", EditorCommand::Fit)
+            } else {
+                help.to_string()
+            };
             let button = skin::icon_button(id, glyph, Tone::Quiet, true).tooltip(tip(help));
             zoom = zoom.child(self.bind_control(button, key, true, cx));
         }
@@ -4186,7 +4342,7 @@ impl Editor {
         // very first painted frame already shows the whole graph.
         if self.needs_fit && self.canvas_size.0 > 1.0 {
             self.viewport = Viewport::fit(
-                &model::graph_bounds(&self.graph),
+                &model::visible_bounds(&self.graph),
                 self.canvas_size.0,
                 self.canvas_size.1,
             );
@@ -4200,10 +4356,8 @@ impl Editor {
         let viewport = self.viewport;
         let zoom = viewport.zoom;
         let canvas_size = self.canvas_size;
-        let selected_node = match self.selection {
-            Selection::Node(id) => Some(id),
-            _ => None,
-        };
+        let selected: std::collections::HashSet<_> = self.selected.iter().copied().collect();
+        self.folded = editing::folded_rects(&self.graph);
         let selected_edge = match self.selection {
             Selection::Edge(id) => Some(id),
             _ => None,
@@ -4260,7 +4414,7 @@ impl Editor {
 
         // Node cards + their jack ports, in graph order so later nodes cover
         // earlier ones when cards overlap.
-        let mut layer_elements: Vec<AnyElement> = Vec::new();
+        let mut layer_elements = self.render_frames(cx);
         {
             let Self {
                 graph,
@@ -4270,6 +4424,9 @@ impl Editor {
                 ..
             } = self;
             for (index, node) in graph.nodes().iter().enumerate() {
+                if self.folded.contains_key(&node.id) {
+                    continue;
+                }
                 let rect = model::node_rect(node);
                 let (sx, sy, sw, sh) = viewport.rect_screen(&rect);
                 // Skip cards comfortably outside the visible surface.
@@ -4289,7 +4446,7 @@ impl Editor {
                     .first()
                     .and_then(|id| graph.image(*id))
                     .and_then(|image| thumbnails.peek_image(image));
-                let is_selected = selected_node == Some(node.id);
+                let is_selected = selected.contains(&node.id);
                 let is_dragging = dragging_node == Some(node.id);
                 layer_elements.push(nodes::render_node_card(
                     nodes::CardSpec {
@@ -4407,7 +4564,18 @@ impl Editor {
             };
             (base, draft)
         };
-        let marquee_visual = if let Some(marquee) = self.region_state.marquee() {
+        let marquee_visual = if let Some(Drag::Box {
+            start_local: (x, y),
+        }) = self.drag
+        {
+            self.pointer_local.map(|(u, v)| canvas::MarqueeVisual {
+                left: x.min(u),
+                top: y.min(v),
+                right: x.max(u),
+                bottom: y.max(v),
+                active: false,
+            })
+        } else if let Some(marquee) = self.region_state.marquee() {
             let (left, top) = viewport.world_to_screen(marquee.region.left, marquee.region.top);
             let (right, bottom) =
                 viewport.world_to_screen(marquee.region.right, marquee.region.bottom);
@@ -4570,6 +4738,7 @@ impl Editor {
             .child(surface)
             .children(layer_elements)
             .child(ink_overlay)
+            .children(self.guide_lines())
             .children(self.render_marquee_bar(cx))
             .children(cut_badge)
             .children(self.render_wiring_banner(cx))
@@ -4606,7 +4775,8 @@ impl Render for Editor {
             .overflow_hidden()
             .child(self.render_canvas(cx))
             .when(!self.chrome_hidden(), |s| {
-                s.child(self.render_toolbar(cx))
+                s.children(self.render_navigation(cx))
+                    .child(self.render_toolbar(cx))
                     .when(self.wiring.is_none(), |s| {
                         s.child(self.render_view_controls(cx))
                     })
@@ -5146,7 +5316,8 @@ mod tests {
 
         for step in 1..=125 {
             let local = (step as f32 * 2.0, step as f32 * 0.5);
-            let outcome = advance_node_drag(&mut drag, &mut graph, &mut history, local, 1.0, now);
+            let outcome =
+                advance_node_drag(&mut drag, &mut graph, &mut history, local, 1.0, now, &[id]);
             assert!(outcome.error.is_none());
             assert!(outcome.position_changed);
             assert_eq!(
@@ -5239,6 +5410,7 @@ mod tests {
                 (step as f32 * 2.0, 0.0),
                 1.0,
                 now,
+                &[id],
             );
             if outcome.emit_changed {
                 emissions.push(step);
@@ -5291,6 +5463,7 @@ mod tests {
                 (step as f32, 0.0),
                 1.0,
                 now,
+                &[id],
             );
             assert!(outcome.position_changed);
         }
@@ -5358,6 +5531,7 @@ mod tests {
                 (step as f32 * 3.0, 0.0),
                 1.0,
                 now,
+                &[id],
             );
             assert!(outcome.position_changed);
         }
@@ -5417,6 +5591,7 @@ mod tests {
                 (step as f32 * 4.0, 0.0),
                 1.0,
                 now,
+                &[id],
             );
             assert!(outcome.position_changed);
         }
@@ -5449,6 +5624,7 @@ mod tests {
                 (step as f32 * 5.0, 0.0),
                 1.0,
                 now,
+                &[id],
             );
         }
         let finish = finish_node_drag_state(&mut drag, &mut history).unwrap();
