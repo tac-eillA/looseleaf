@@ -355,6 +355,22 @@ macro_rules! bounded_sequence {
 }
 
 bounded_sequence!(
+    BoundedLinks,
+    BoundedLinksVisitor,
+    super::FunctionLink,
+    super::functions::MAX_DEPTH,
+    "nested functions",
+    "depth",
+    "place an editable copy to remove links"
+);
+
+pub(super) fn deserialize_links<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<super::FunctionLink>, D::Error> {
+    Ok(BoundedLinks::deserialize(deserializer)?.0)
+}
+
+bounded_sequence!(
     BoundedNodes,
     BoundedNodesVisitor,
     Node,

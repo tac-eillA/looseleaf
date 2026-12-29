@@ -8,6 +8,10 @@ use anyhow::{Result, ensure};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+mod links;
+pub use links::FunctionLink;
+pub(super) const MAX_DEPTH: usize = 16;
+
 pub(crate) fn prerequisites(
     end: NodeId,
     incoming: &HashMap<NodeId, Vec<NodeId>>,
@@ -187,9 +191,13 @@ impl Graph {
             }
         }
         let mut ids = HashMap::new();
+        let mut instances = HashMap::new();
         for source in function.nodes() {
             let mut node = source.clone();
             node.id = Uuid::new_v4();
+            for link in &mut node.links {
+                link.instance = *instances.entry(link.instance).or_insert_with(Uuid::new_v4);
+            }
             ids.insert(source.id, node.id);
             node.x = (f64::from(source.x) + dx) as f32;
             node.y = (f64::from(source.y) + dy) as f32;

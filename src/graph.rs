@@ -41,6 +41,7 @@ use crate::disk;
 mod blueprint;
 pub(crate) mod functions;
 pub use blueprint::Blueprint;
+pub use functions::FunctionLink;
 mod budget;
 #[cfg(test)]
 mod budget_tests;
@@ -204,6 +205,13 @@ pub struct Node {
         deserialize_with = "de::deserialize_input_values"
     )]
     pub input_values: BTreeMap<String, String>,
+    /// Pinned, self-contained function ancestry, outermost first.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de::deserialize_links"
+    )]
+    pub links: Vec<FunctionLink>,
 }
 
 impl Node {
@@ -1419,6 +1427,7 @@ impl Graph {
             image_ids: Vec::new(),
             blueprint: None,
             input_values: BTreeMap::new(),
+            links: Vec::new(),
         };
         let added = budget::array_added_element_delta(self.nodes.len(), budget::node_len(&node));
         let new_len = budget::check_encoded_change(self.encoded_len, 0, added, "add node")?;
@@ -2067,6 +2076,7 @@ impl Graph {
         check_graph_json_size("graph JSON", budget::graph_encoded_len(self))?;
 
         ink::validate_strokes(&self.strokes)?;
+        self.validate_links()?;
 
         let mut node_ids = HashMap::with_capacity(self.nodes.len());
         for (index, node) in self.nodes.iter().enumerate() {

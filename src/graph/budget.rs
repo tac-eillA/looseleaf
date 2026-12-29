@@ -148,15 +148,23 @@ fn input_values_field_len(values: &BTreeMap<String, String>) -> usize {
 }
 
 pub(super) fn node_len(node: &Node) -> usize {
-    node_fields_len(
-        node.id,
-        node.kind,
-        &node.title,
-        &node.body,
-        node.x,
-        node.y,
-        &node.image_ids,
-    ) + blueprint_field_len(&node.blueprint)
+    let mut links = ByteCounter(0);
+    if !node.links.is_empty() {
+        links.0 += r#","links":"#.len();
+        serde_json::to_writer(&mut links, &node.links)
+            .expect("writing link identities to a byte counter cannot fail");
+    }
+    links.0
+        + node_fields_len(
+            node.id,
+            node.kind,
+            &node.title,
+            &node.body,
+            node.x,
+            node.y,
+            &node.image_ids,
+        )
+        + blueprint_field_len(&node.blueprint)
         + input_values_field_len(&node.input_values)
 }
 
@@ -360,8 +368,12 @@ pub(super) fn pretty_overhead(graph: &Graph) -> usize {
     for node in &graph.nodes {
         overhead += object_pretty_overhead(
             2,
-            7 + usize::from(node.blueprint.is_some()) + usize::from(!node.input_values.is_empty()),
+            7 + usize::from(node.blueprint.is_some())
+                + usize::from(!node.input_values.is_empty())
+                + usize::from(!node.links.is_empty()),
         );
+        overhead += array_pretty_overhead(3, node.links.len());
+        overhead += node.links.len() * object_pretty_overhead(4, 4);
         overhead += object_pretty_overhead(3, node.input_values.len());
         if let Some(blueprint) = &node.blueprint {
             overhead += object_pretty_overhead(3, 3);
