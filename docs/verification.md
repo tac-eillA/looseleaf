@@ -36,8 +36,40 @@ automatic layout, minimap navigation and saved views after restart. Pass
 command search and tour replay before opening an existing profile. It then
 checks appearance, focus, the tool wheel, drawing and capture, canvas
 persistence, reading-plan wiring, isolated function authoring, placement
-and undo. A fake Pi supplies proposals. Real LuaJIT workers add 4 and 6,
+and undo. A fake Pi proposes Lua and a changed output pin. The test reviews the
+proposal, starts a separate sandbox test, accepts it and then saves the
+definition. Real LuaJIT workers add 4 and 6,
 then pass 10 to both inputs of a second node to produce 20.
+
+### Workflow development checks
+
+Each command creates a separate disposable workspace and Xvfb display.
+The debugger check also uses ImageMagick 7 and Tesseract with English data
+to read the on-screen results. See [native prerequisites](../tests/native_ui/README.md).
+
+```sh
+export AERO_NATIVE_UI_SMOKE=1
+python3 tests/native_ui/run_debugger.py --binary target/release/aero
+python3 tests/native_ui/run_functions.py --binary target/release/aero
+python3 tests/native_ui/run_projects.py --binary target/release/aero
+```
+
+- **Debugger** steps through two LuaJIT workers at wide and narrow sizes,
+  pauses at a breakpoint, compares completed runs and checks an offline fixture.
+- **Functions** tests a draft, nests a pinned dependency, cancels a version
+  update and applies it. Undo must restore the original graph exactly.
+- **Projects** snapshots a canvas, saves a variable profile, restores a copy,
+  restarts and publishes a backup containing both canvases. It searches for
+  the original and selects it after resizing. The sync destination is a
+  temporary local folder set in the fixture while Aero is closed.
+
+For a manual transfer check use two disposable folders. Export a backup,
+review it in the second workspace and cancel once. Import again and choose
+**Add copies**. Check images, ink, wires and code, then verify both original
+canvases still exist. On each OS check the native folder and file pickers.
+Use **Images → Detach**, undo and verify a shared image remains on both cards.
+
+### Additional manual checks
 
 For manual editor checks, start the editor tutorial in Help and follow the
 prompts. Try a frame header drag and a bulk title prefix at wide and narrow

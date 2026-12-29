@@ -163,6 +163,21 @@ fixture offline. It also checks that the saved graph stayed unchanged and
 that no provider generated anything. If a label check fails, compare the
 PNG and recognized text in the artifacts directory.
 
+## Function and project regressions
+
+The following checks use the same opt-in, display and private environment as
+the main smoke suite. Both support `--artifacts` and use disposable data.
+
+```sh
+AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_functions.py --binary target/release/aero
+AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_projects.py --binary target/release/aero
+```
+
+The first exercises linked placement, a nested draft, review, cancellation,
+update and exact undo. The second exercises snapshot recovery, profile
+persistence, explicit publishing to a local fixture directory and search
+across a window resize. Neither needs an account or a running sync service.
+
 ## Failure handling
 
 Every wait is bounded. On failure the script stops the app and Xvfb, keeps the
