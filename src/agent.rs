@@ -1,7 +1,7 @@
 //! Shared model API, provider discovery, and the child-process runner used by
 //! every Aero agent adapter.
 //!
-//! Adapters live in `src/agent/{pi,opencode,codex}.rs` and only need the types
+//! Adapters live in `src/agent/{pi,opencode,codex,claude}.rs` and only need the types
 //! and helpers exported here. All process execution goes through
 //! [`RunContext::stream`] (for interactive runs) or [`capture`] (for bounded
 //! discovery calls); neither uses a shell or interpolates arguments.
@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod claude;
 mod codex;
 pub(crate) mod host;
 mod opencode;
@@ -67,9 +68,37 @@ const REDACTED: &str = "[REDACTED]";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Local,
-    OpenCode,
-    OpenAI,
     Pi,
+    OpenCode,
+    Codex,
+    ClaudeCode,
+}
+
+impl Source {
+    /// Compatibility with Aero clients that used the account provider name.
+    #[allow(non_upper_case_globals)]
+    pub const OpenAI: Source = Self::Codex;
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Local => "Local endpoint",
+            Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
+            Self::Codex => "Codex",
+            Self::ClaudeCode => "Claude Code",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "local" => Some(Self::Local),
+            "pi" => Some(Self::Pi),
+            "opencode" | "open-code" => Some(Self::OpenCode),
+            "openai" | "open-ai" | "codex" => Some(Self::Codex),
+            "claude" | "claudecode" | "claude-code" => Some(Self::ClaudeCode),
+            _ => None,
+        }
+    }
 }
 
 /// Permission profile for a run.
@@ -80,6 +109,20 @@ pub enum Source {
 pub enum Access {
     Ask,
     Build,
+}
+
+/// A proposal receives no workspace tools, regardless of the original
+/// request's access setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunMode {
+    Access(Access),
+    Proposal,
+}
+
+impl RunMode {
+    fn is_proposal(self) -> bool {
+        matches!(self, Self::Proposal)
+    }
 }
 
 /// A selectable model returned by discovery and passed back in a [`Request`].
@@ -201,7 +244,8 @@ fn discover_with_cancel(
     let models = match source {
         Source::Local | Source::Pi => pi::discover_cancellable(source, local, cancel),
         Source::OpenCode => opencode::discover_cancellable(source, local, cancel),
-        Source::OpenAI => codex::discover_cancellable(source, local, cancel),
+        Source::Codex => codex::discover_cancellable(source, local, cancel),
+        Source::ClaudeCode => claude::discover(cancel),
     }?;
     if cancel.is_some_and(CancellationHandle::is_cancelled) {
         return Err(cancelled_error());
@@ -296,7 +340,11 @@ fn validate_proposal_request(request: &Request) -> Result<ProposalPreparation> {
             opencode::validate_proposal(request)?;
             Ok(ProposalPreparation::default())
         }
-        Source::OpenAI => Ok(ProposalPreparation {
+        Source::ClaudeCode => {
+            claude::validate_proposal(request)?;
+            Ok(ProposalPreparation::default())
+        }
+        Source::Codex => Ok(ProposalPreparation {
             codex_home: codex::validate_proposal(request)?,
         }),
     }
@@ -932,9 +980,20 @@ pub(crate) fn capture_with_cancel(
 }
 
 fn capture_with_control(
+    command: Command,
+    timeout: Duration,
+    control: Option<Arc<ProcessControl>>,
+) -> Result<String> {
+    capture_probe(command, timeout, control, None)
+}
+
+/// Some CLIs expose model discovery only through a fixed initialization
+/// message on stdin. An already prepared file keeps probe I/O nonblocking.
+fn capture_probe(
     mut command: Command,
     timeout: Duration,
     control: Option<Arc<ProcessControl>>,
+    input: Option<fs::File>,
 ) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let secrets = normalize_secrets(collect_command_secrets(&command));
@@ -945,6 +1004,9 @@ fn capture_with_control(
         return Err(cancelled_error());
     }
     configure_child_stdio(&mut command, false);
+    if let Some(input) = input {
+        command.stdin(input);
+    }
 
     let mut active = match ActiveChild::spawn(command, control.clone()) {
         Ok(active) => active,
@@ -1172,7 +1234,8 @@ fn route_run(request: &Request, ctx: &RunContext) -> Result<()> {
     match request.model.source {
         Source::Local | Source::Pi => pi::run(request, ctx),
         Source::OpenCode => opencode::run(request, ctx),
-        Source::OpenAI => codex::run(request, ctx),
+        Source::Codex => codex::run(request, ctx),
+        Source::ClaudeCode => claude::run(request, ctx, RunMode::Access(request.access)),
     }
 }
 
@@ -1184,7 +1247,8 @@ fn route_proposal(
     match request.model.source {
         Source::Local | Source::Pi => pi::run_proposal(request, ctx),
         Source::OpenCode => opencode::run_proposal(request, ctx),
-        Source::OpenAI => codex::run_proposal(request, ctx, codex_home),
+        Source::Codex => codex::run_proposal(request, ctx, codex_home),
+        Source::ClaudeCode => claude::run(request, ctx, RunMode::Proposal),
     }
 }
 
@@ -4022,7 +4086,7 @@ mod tests {
         );
 
         let mut invalid_model = sample_request(dir.path().to_path_buf());
-        invalid_model.model.source = Source::OpenAI;
+        invalid_model.model.source = Source::Codex;
         invalid_model.model.id = "bad model id".to_string();
         let error = start_proposal(invalid_model)
             .err()

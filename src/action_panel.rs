@@ -258,12 +258,7 @@ struct PreviewImage {
 
 /// Short display name for a model's source, matching the rest of aero.
 fn source_title(source: &Source) -> &'static str {
-    match source {
-        Source::Local => "Local endpoint",
-        Source::OpenCode => "OpenCode",
-        Source::OpenAI => "OpenAI",
-        Source::Pi => "Pi",
-    }
+    source.title()
 }
 
 /// Display label for a model, falling back from label to id to source default.
@@ -351,8 +346,8 @@ fn transcript_note(has_inputs: bool) -> String {
 
 /// Source- and access-specific tool permission note.
 ///
-/// Build notes match the adapters: Pi/Local and OpenCode run shell commands
-/// with the user's privileges and no OS sandbox; Codex uses Codex's
+/// Pi/Local, OpenCode and Claude Code can run build commands as the user
+/// without an OS sandbox. Codex uses its
 /// `workspace-write` sandbox and never pauses for approval. Ask runs
 /// read-only with no shell and no file writes.
 fn tools_note(access: Access, source: Source, has_images: bool) -> String {
@@ -364,7 +359,10 @@ fn tools_note(access: Access, source: Source, has_images: bool) -> String {
             Source::OpenCode => {
                 "Ask (read-only): OpenCode's read-only agent denies shell and mutating tools — no shell commands and no file writes. Only read-only workspace inspection is allowed.".to_string()
             }
-            Source::OpenAI => {
+            Source::ClaudeCode => {
+                "Ask (read-only) gives Claude Code only Read, Glob and Grep. It can inspect files with no shell commands and no file writes.".to_string()
+            }
+            Source::Codex => {
                 "Ask (read-only): Codex runs with read-only sandboxing — no shell commands and no file writes. The workflow cannot create, edit or delete files or change state.".to_string()
             }
         },
@@ -381,7 +379,10 @@ fn tools_note(access: Access, source: Source, has_images: bool) -> String {
             Source::OpenCode => {
                 "OpenCode Build agent enabled with auto-approve and full tool permissions. Commands run with your user privileges in the workspace working directory — NOT a sandbox. No per-tool approval is requested.".to_string()
             }
-            Source::OpenAI => {
+            Source::ClaudeCode => {
+                "Claude Code can read and edit files and run shell commands with your user privileges. Build runs without an OS sandbox or per-tool approval prompts. Review the prompt before running.".to_string()
+            }
+            Source::Codex => {
                 "Codex runs with workspace-write sandboxing and never pauses for approval. It can still run commands and change files inside the trusted workspace — review the prompt before running.".to_string()
             }
         },
@@ -2536,7 +2537,7 @@ mod tests {
         let opencode_with_images = tools_note(Access::Build, Source::OpenCode, true);
         assert!(!opencode_with_images.contains("Image note"));
 
-        let codex = tools_note(Access::Build, Source::OpenAI, true);
+        let codex = tools_note(Access::Build, Source::Codex, true);
         assert!(codex.contains("Codex"), "{codex}");
         assert!(codex.contains("workspace-write"), "{codex}");
         assert!(codex.contains("never pauses for approval"), "{codex}");
@@ -2544,7 +2545,20 @@ mod tests {
         assert!(!codex.contains("NOT a sandbox"), "{codex}");
         assert!(!codex.contains("Image note"), "{codex}");
 
-        for source in [Source::Pi, Source::Local, Source::OpenCode, Source::OpenAI] {
+        let claude = tools_note(Access::Build, Source::ClaudeCode, true);
+        assert!(claude.contains("Claude Code"));
+        assert!(claude.contains("shell commands"));
+        assert!(claude.contains("without an OS sandbox"));
+        assert!(claude.contains("per-tool approval"));
+        assert!(tools_note(Access::Ask, Source::ClaudeCode, false).contains("Read, Glob and Grep"));
+
+        for source in [
+            Source::Pi,
+            Source::Local,
+            Source::OpenCode,
+            Source::Codex,
+            Source::ClaudeCode,
+        ] {
             let ask = tools_note(Access::Ask, source, true);
             assert!(ask.contains("read-only"), "{source:?}: {ask}");
             assert!(ask.contains("no shell"), "{source:?}: {ask}");
@@ -2595,7 +2609,8 @@ mod tests {
             model_display_label(&model(Source::Pi, "", "")),
             "Pi default"
         );
-        assert_eq!(source_title(&Source::OpenAI), "OpenAI");
+        assert_eq!(source_title(&Source::Codex), "Codex");
+        assert_eq!(source_title(&Source::ClaudeCode), "Claude Code");
         assert_eq!(source_title(&Source::Local), "Local endpoint");
 
         let with_prefix = inclusion_note("abc");

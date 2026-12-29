@@ -2250,12 +2250,7 @@ fn format_bytes(bytes: usize) -> String {
 }
 
 fn source_title(source: &Source) -> &'static str {
-    match source {
-        Source::Local => "Local endpoint",
-        Source::OpenCode => "OpenCode",
-        Source::OpenAI => "OpenAI",
-        Source::Pi => "Pi",
-    }
+    source.title()
 }
 
 fn model_display_label(model: &Model) -> String {
@@ -2903,7 +2898,7 @@ mod tests {
             ModelReadiness::Ready
         );
         assert_eq!(
-            model_readiness(&test_model(Source::OpenAI, "gpt-5", "GPT-5")),
+            model_readiness(&test_model(Source::Codex, "gpt-5", "GPT-5")),
             ModelReadiness::Ready
         );
         assert_eq!(

@@ -399,7 +399,8 @@ pub fn model_label(model: &Model) -> String {
         Source::Local => "Local endpoint default",
         Source::Pi => "Pi default",
         Source::OpenCode => "OpenCode default",
-        Source::OpenAI => "ChatGPT default",
+        Source::Codex => "ChatGPT default",
+        Source::ClaudeCode => "Claude Code default",
     }
     .to_string()
 }
@@ -718,11 +719,16 @@ mod tests {
         };
         assert_eq!(model_label(&model), "loom/qwen");
         let default = Model {
-            source: Source::OpenAI,
+            source: Source::Codex,
             id: String::new(),
             label: String::new(),
         };
         assert_eq!(model_label(&default), "ChatGPT default");
+        let claude = Model {
+            source: Source::ClaudeCode,
+            ..default
+        };
+        assert_eq!(model_label(&claude), "Claude Code default");
     }
 
     #[test]

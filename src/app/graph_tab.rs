@@ -459,7 +459,10 @@ pub(super) fn build_tools_note(source: &agent::Source) -> &'static str {
         agent::Source::OpenCode => {
             "OpenCode Build agent enabled with auto-approve and full tool permissions. Commands run with your user privileges in the workspace working directory — NOT a sandbox. No per-tool approval is requested."
         }
-        agent::Source::OpenAI => {
+        agent::Source::ClaudeCode => {
+            "Claude Code can read and edit files and run shell commands with your user privileges. Build runs without an OS sandbox or per-tool approval prompts. Review the brief before building."
+        }
+        agent::Source::Codex => {
             "Codex runs with workspace-write sandboxing and never pauses for approval. It can still run commands and change files inside the trusted workspace — review the brief before building."
         }
     }

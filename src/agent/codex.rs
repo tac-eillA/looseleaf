@@ -228,7 +228,7 @@ fn discover_with_cancel(
     cli: &CodexCli,
     cancel: Option<&CancellationHandle>,
 ) -> Result<Vec<Model>> {
-    if !matches!(source, Source::OpenAI) {
+    if !matches!(source, Source::Codex) {
         bail!("The Codex adapter only discovers models for the OpenAI source.");
     }
     let _ = local;
@@ -284,7 +284,7 @@ pub(super) fn validate_proposal(request: &Request) -> Result<Option<PathBuf>> {
 }
 
 fn validate_proposal_request(request: &Request) -> Result<()> {
-    if !matches!(request.model.source, Source::OpenAI) {
+    if !matches!(request.model.source, Source::Codex) {
         bail!("The Codex proposal path only supports OpenAI/ChatGPT models.");
     }
     normalize_model_id(&request.model.id)?;
@@ -519,7 +519,7 @@ fn is_blocked_env_name(name: &str) -> bool {
 
 fn default_model() -> Model {
     Model {
-        source: Source::OpenAI,
+        source: Source::Codex,
         id: DEFAULT_MODEL_ID.to_string(),
         label: "Default".to_string(),
     }
@@ -1068,7 +1068,7 @@ fn parse_models_catalog(value: &Value) -> Vec<Model> {
 
     rows.into_iter()
         .map(|(_, id, label)| Model {
-            source: Source::OpenAI,
+            source: Source::Codex,
             id,
             label,
         })
@@ -2415,7 +2415,7 @@ mod tests {
     fn sample_request(access: Access, model_id: &str) -> Request {
         Request {
             model: Model {
-                source: Source::OpenAI,
+                source: Source::Codex,
                 id: model_id.to_string(),
                 label: "Model".to_string(),
             },
@@ -2495,7 +2495,7 @@ mod tests {
         assert_eq!(ids, vec!["first-model", "second-model", "no-priority"]);
         assert_eq!(models[0].label, "first-model");
         assert_eq!(models[1].label, "Second Model");
-        assert!(matches!(models[0].source, Source::OpenAI));
+        assert!(matches!(models[0].source, Source::Codex));
     }
 
     #[test]
@@ -3709,7 +3709,7 @@ esac
             ) -> Request {
                 Request {
                     model: Model {
-                        source: Source::OpenAI,
+                        source: Source::Codex,
                         id: model_id.to_string(),
                         label: "Model".to_string(),
                     },
@@ -3763,7 +3763,7 @@ esac
                 base_url: String::new(),
                 key_env: String::new(),
             };
-            let models = discover_with(Source::OpenAI, &local, &harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &harness.cli).unwrap();
             let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
             assert_eq!(ids, vec!["default", "gpt-6-codex"]);
 
@@ -3871,7 +3871,7 @@ esac
                     base_url: String::new(),
                     key_env: String::new(),
                 };
-                let error = discover_with(Source::OpenAI, &local, &harness.cli).unwrap_err();
+                let error = discover_with(Source::Codex, &local, &harness.cli).unwrap_err();
                 let message = format!("{error:#}");
                 assert!(
                     message.contains("ChatGPT subscription login required")
@@ -3919,7 +3919,7 @@ esac
                 base_url: String::new(),
                 key_env: String::new(),
             };
-            let models = discover_with(Source::OpenAI, &local, &harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &harness.cli).unwrap();
             let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
             assert_eq!(ids, vec!["default", "cached-codex"]);
             assert_eq!(std::fs::read_to_string(&cache_path).unwrap(), cache_content);
@@ -3970,7 +3970,7 @@ esac
             write_file(&target, cache_content);
             let cache_path = harness.codex_home.join("models_cache.json");
             symlink(&target, &cache_path).unwrap();
-            let models = discover_with(Source::OpenAI, &local, &harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &harness.cli).unwrap();
             let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
             assert_eq!(ids, vec!["default"], "symlinked cache must be ignored");
             assert_eq!(std::fs::read_to_string(&target).unwrap(), cache_content);
@@ -3983,7 +3983,7 @@ esac
             let fifo_path = fifo_harness.codex_home.join("models_cache.json");
             make_cache_fifo(&fifo_path);
             let started = Instant::now();
-            let models = discover_with(Source::OpenAI, &local, &fifo_harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &fifo_harness.cli).unwrap();
             assert!(
                 started.elapsed() < Duration::from_secs(2),
                 "FIFO cache read stalled discovery: {:?}",
@@ -4007,7 +4007,7 @@ esac
             let target_len = usize::try_from(MAX_MODELS_CACHE_BYTES).unwrap() + 1;
             huge.push_str(&" ".repeat(target_len.saturating_sub(huge.len())));
             write_file(&huge_path, &huge);
-            let models = discover_with(Source::OpenAI, &local, &huge_harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &huge_harness.cli).unwrap();
             let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
             assert_eq!(ids, vec!["default"], "oversized cache must be ignored");
             huge_harness.assert_no_leaks();
@@ -4017,7 +4017,7 @@ esac
             dir_harness.set_models("", 1);
             let dir_path = dir_harness.codex_home.join("models_cache.json");
             std::fs::create_dir(&dir_path).unwrap();
-            let models = discover_with(Source::OpenAI, &local, &dir_harness.cli).unwrap();
+            let models = discover_with(Source::Codex, &local, &dir_harness.cli).unwrap();
             assert_eq!(models.len(), 1);
             dir_harness.assert_no_leaks();
 
@@ -4439,7 +4439,7 @@ esac
             let cli = CodexCli::isolated(program, root.join("codex"), env);
             let request = Request {
                 model: Model {
-                    source: Source::OpenAI,
+                    source: Source::Codex,
                     id: "default".to_string(),
                     label: "Default".to_string(),
                 },

@@ -14,8 +14,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-    EventEmitter, Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Stateful,
+    EventEmitter, FocusHandle, Focusable as _, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point,
     prelude::FluentBuilder as _, px, rgb,
 };
@@ -77,10 +77,9 @@ struct SourceInfo {
     failure: &'static str,
 }
 
-const SOURCE_COUNT: usize = 4;
+const SOURCE_COUNT: usize = 5;
 
-/// Display order in the source rail: Local endpoint, configured Pi registry,
-/// OpenCode, then ChatGPT through Codex.
+/// The wide provider rail and narrow tabs share this order and focus handles.
 const SOURCES: [SourceInfo; SOURCE_COUNT] = [
     SourceInfo {
         source: Source::Local,
@@ -110,13 +109,22 @@ const SOURCES: [SourceInfo; SOURCE_COUNT] = [
         failure: "OpenCode could not list models. Check that it is installed and signed in, then press Refresh, or enter a custom model ID below.",
     },
     SourceInfo {
-        source: Source::OpenAI,
+        source: Source::Codex,
         kicker: "CODEX / CHATGPT",
-        title: "ChatGPT via Codex",
+        title: "Codex",
         route: "Codex default + catalog",
         guidance: "Use your Codex sign-in. Choose the default to let Codex pick the model for your account.",
         empty: "Codex returned no models. Check your Codex setup and run codex login if needed, then press Refresh, or enter a custom model ID below.",
         failure: "Codex could not provide its model list. Check that the Codex CLI is installed and signed in with codex login, then press Refresh, or enter a custom model ID below.",
+    },
+    SourceInfo {
+        source: Source::ClaudeCode,
+        kicker: "CLAUDE CODE",
+        title: "Claude Code",
+        route: "Claude CLI sign-in",
+        guidance: "Sign in with claude auth login and press Refresh. Choose Default to use your CLI settings or enter a model ID such as sonnet.",
+        empty: "Claude Code returned no models. Check your CLI setup and press Refresh or enter a custom model ID below.",
+        failure: "Check that Claude Code is installed and signed in with claude auth login, then press Refresh.",
     },
 ];
 
@@ -125,7 +133,18 @@ fn source_index(source: Source) -> usize {
         Source::Local => 0,
         Source::Pi => 1,
         Source::OpenCode => 2,
-        Source::OpenAI => 3,
+        Source::Codex => 3,
+        Source::ClaudeCode => 4,
+    }
+}
+
+fn provider_neighbor(current: usize, key: &str) -> Option<usize> {
+    match key {
+        "up" | "left" => Some((current + SOURCE_COUNT - 1) % SOURCE_COUNT),
+        "down" | "right" => Some((current + 1) % SOURCE_COUNT),
+        "home" => Some(0),
+        "end" => Some(SOURCE_COUNT - 1),
+        _ => None,
     }
 }
 
@@ -191,7 +210,8 @@ fn model_label(model: &Model) -> &str {
             Source::Local => "Local endpoint default",
             Source::Pi => "Pi default",
             Source::OpenCode => "OpenCode default",
-            Source::OpenAI => "ChatGPT default",
+            Source::Codex => "ChatGPT default",
+            Source::ClaudeCode => "Claude Code default",
         }
     }
 }
@@ -335,7 +355,9 @@ fn custom_id_state(source: Source, raw: &str) -> CustomIdState {
                 )
             }
         }
-        Source::Local | Source::OpenAI => CustomIdState::Valid(trimmed.to_string()),
+        Source::Local | Source::Codex | Source::ClaudeCode => {
+            CustomIdState::Valid(trimmed.to_string())
+        }
     }
 }
 
@@ -641,6 +663,7 @@ pub struct Picker {
     discovery_cancel: Option<agent::CancellationHandle>,
     list_scroll: ScrollHandle,
     source_scroll: ScrollHandle,
+    source_focus: [FocusHandle; SOURCE_COUNT],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -703,6 +726,7 @@ impl Picker {
             discovery_cancel: None,
             list_scroll: ScrollHandle::new(),
             source_scroll: ScrollHandle::new(),
+            source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             _subscriptions: Vec::new(),
         };
 
@@ -866,8 +890,7 @@ impl Picker {
         } else {
             // Other sources do not depend on the Local endpoint fields. Pass the
             // validated settings when available, otherwise the last valid ones
-            // (never the invalid mid-edit input); adapters ignore `local` for
-            // Pi, OpenCode, and Codex discovery.
+            // (never the invalid mid-edit input). Other adapters ignore it.
             check
                 .config()
                 .unwrap_or_else(|| self.last_valid_local.clone())
@@ -1049,6 +1072,29 @@ impl Picker {
             )
     }
 
+    /// Moving focus does not launch a CLI probe. Click, Enter or Space
+    /// activates the focused provider in either layout.
+    fn source_button(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        row.track_focus(&self.source_focus[index])
+            .focus(|s| s.border_color(solid(d::FOCUS)).shadow(skin::focus_ring()))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !event.keystroke.modifiers.modified()
+                    && let Some(next) = provider_neighbor(index, &event.keystroke.key)
+                {
+                    this.source_focus[next].focus(window);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.choose_source(SOURCES[index].source, window, cx);
+            }))
+    }
+
     /// Keep the source switcher visible above the model list when the
     /// navigation column would squeeze the search and endpoint fields.
     fn render_source_tabs(&self, cx: &mut Context<Self>) -> Div {
@@ -1058,23 +1104,22 @@ impl Picker {
             .gap(px(4.))
             .children(SOURCES.iter().enumerate().map(|(index, info)| {
                 let source = info.source;
-                let label = match source {
-                    Source::Local => "Local via Pi",
-                    Source::Pi => "Pi",
-                    Source::OpenCode => "OpenCode",
-                    Source::OpenAI => "Codex",
+                let label = if source == Source::Local {
+                    info.title
+                } else {
+                    source.title()
                 };
                 let tone = if self.source == source {
                     Tone::Selected
                 } else {
                     Tone::Quiet
                 };
-                skin::button(("picker-source", index), label, tone)
-                    .flex_1()
-                    .px(px(6.))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.choose_source(source, window, cx);
-                    }))
+                // Distribute spare width after accounting for each label.
+                // Long names stay readable even at the minimum window width.
+                let button = skin::button(("picker-source", index), label, tone)
+                    .flex_grow()
+                    .px(px(6.));
+                self.source_button(button, index, cx)
             }))
     }
 
@@ -1088,6 +1133,7 @@ impl Picker {
 
             let base = div()
                 .id(("picker-source", index))
+                .flex_shrink_0()
                 .relative()
                 .w_full()
                 .h(px(56.))
@@ -1111,10 +1157,7 @@ impl Picker {
                     .hover(|style| style.bg(solid(d::HOVER)).border_color(solid(d::LINE)))
             };
 
-            row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.choose_source(source, window, cx);
-            }))
-            .child(
+            self.source_button(row, index, cx).child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
@@ -2613,7 +2656,7 @@ mod tests {
     fn normalize_models_dedupes_and_repairs_metadata() {
         let input = vec![
             model(Source::Pi, " loom/70b ", ""),
-            model(Source::OpenAI, "loom/70b", "Duplicate"),
+            model(Source::Codex, "loom/70b", "Duplicate"),
             model(Source::Pi, "   ", "No ID"),
             model(Source::Pi, "default", "Default"),
         ];
@@ -2631,7 +2674,7 @@ mod tests {
         let models = vec![
             model(Source::Pi, "loom/local-70b", "Loom Local 70B"),
             model(Source::Pi, "default", "Default"),
-            model(Source::OpenAI, "gpt-5-codex", "GPT-5 Codex"),
+            model(Source::Codex, "gpt-5-codex", "GPT-5 Codex"),
         ];
         let ids = |query: &str| -> Vec<String> {
             matching_models(&models, query)
@@ -2653,7 +2696,7 @@ mod tests {
     fn model_identity_uses_source_and_id_not_label() {
         let a = model(Source::Pi, "same-id", "Label A");
         let b = model(Source::Pi, "same-id", "Label B");
-        let c = model(Source::OpenAI, "same-id", "Label A");
+        let c = model(Source::Codex, "same-id", "Label A");
         let d = model(Source::Pi, "other-id", "Label A");
         assert!(same_model(&a, &b));
         assert!(!same_model(&a, &c));
@@ -2668,7 +2711,7 @@ mod tests {
             Some(current.clone())
         );
         assert_eq!(selectable_current_for(&current, Source::Local), None);
-        assert_eq!(selectable_current_for(&current, Source::OpenAI), None);
+        assert_eq!(selectable_current_for(&current, Source::Codex), None);
         assert_eq!(selectable_current_for(&current, Source::OpenCode), None);
 
         let placeholder = model(Source::Pi, "", "");
@@ -2711,7 +2754,7 @@ mod tests {
         assert_eq!(model_label(&model(Source::Pi, "id", "  ")), "id");
         assert_eq!(model_label(&model(Source::Pi, "", "")), "Pi default");
         assert_eq!(
-            model_label(&model(Source::OpenAI, "  ", "")),
+            model_label(&model(Source::Codex, "  ", "")),
             "ChatGPT default"
         );
     }
@@ -2758,15 +2801,21 @@ mod tests {
             CustomIdState::Valid("openrouter/anthropic/claude#high".to_string())
         );
         assert_eq!(
-            custom_id_state(Source::OpenAI, "gpt-5-codex"),
+            custom_id_state(Source::Codex, "gpt-5-codex"),
             CustomIdState::Valid("gpt-5-codex".to_string())
         );
+        for id in ["default", "sonnet", "opus", "claude-sonnet-custom"] {
+            assert_eq!(
+                custom_id_state(Source::ClaudeCode, id),
+                CustomIdState::Valid(id.to_owned())
+            );
+        }
         assert_eq!(custom_id_state(Source::Local, "   "), CustomIdState::Empty);
     }
 
     #[test]
     fn custom_model_ids_reject_common_invalid_values_for_every_source() {
-        for source in [Source::Local, Source::Pi, Source::OpenCode, Source::OpenAI] {
+        for source in SOURCES.map(|info| info.source) {
             for bad in ["-flag", "bad id", "bad\tid", "bad\nid", "\u{0007}bad"] {
                 match custom_id_state(source, bad) {
                     CustomIdState::Invalid(message) => {
@@ -2785,11 +2834,11 @@ mod tests {
             );
         }
         assert_eq!(
-            custom_id_state(Source::OpenAI, "-flag"),
+            custom_id_state(Source::Codex, "-flag"),
             CustomIdState::Invalid("Model ID must not start with '-'.")
         );
         assert_eq!(
-            custom_id_state(Source::OpenAI, "bad id"),
+            custom_id_state(Source::Codex, "bad id"),
             CustomIdState::Invalid("Model ID must not contain whitespace or control characters.")
         );
         let max_len = "a".repeat(MAX_MODEL_ID_BYTES);
@@ -2870,7 +2919,12 @@ mod tests {
         let invalid =
             LocalCheck::with_lookup("localhost:11434/v1", "sk-secret", "", synthetic_lookup);
         assert!(local_config_for_apply(Source::Local, &invalid, &last_valid).is_none());
-        for source in [Source::Pi, Source::OpenCode, Source::OpenAI] {
+        for source in [
+            Source::Pi,
+            Source::OpenCode,
+            Source::Codex,
+            Source::ClaudeCode,
+        ] {
             assert_eq!(
                 local_config_for_apply(source, &invalid, &last_valid),
                 Some(last_valid.clone())
@@ -2892,22 +2946,73 @@ mod tests {
         assert!(!apply_is_enabled(Source::Local, false, true));
         assert!(apply_is_enabled(Source::Local, true, true));
         assert!(!apply_is_enabled(Source::Local, true, false));
-        for source in [Source::Pi, Source::OpenCode, Source::OpenAI] {
+        for source in [
+            Source::Pi,
+            Source::OpenCode,
+            Source::Codex,
+            Source::ClaudeCode,
+        ] {
             assert!(apply_is_enabled(source, false, true));
             assert!(!apply_is_enabled(source, false, false));
         }
     }
 
     #[test]
+    fn both_layouts_reach_claude_code_and_wrap_without_activation() {
+        let last = source_index(Source::ClaudeCode);
+        for key in ["down", "right"] {
+            assert_eq!(
+                provider_neighbor(source_index(Source::Codex), key),
+                Some(last)
+            );
+            assert_eq!(provider_neighbor(last, key), Some(0));
+        }
+        for key in ["up", "left"] {
+            assert_eq!(provider_neighbor(0, key), Some(last));
+        }
+        assert_eq!(provider_neighbor(0, "end"), Some(last));
+        assert_eq!(provider_neighbor(last, "home"), Some(0));
+        for key in ["enter", "space", "tab"] {
+            assert_eq!(provider_neighbor(last, key), None);
+        }
+    }
+
+    #[test]
+    fn claude_code_selection_is_distinct_from_other_harnesses() {
+        let current = model(Source::ClaudeCode, "default", "Default");
+        let codex = model(Source::Codex, "default", "Default");
+        assert!(!same_model(&current, &codex));
+        assert!(selectable_current_for(&current, Source::ClaudeCode).is_some());
+        assert!(selectable_current_for(&current, Source::Codex).is_none());
+        assert_eq!(
+            model_label(&model(Source::ClaudeCode, "", "")),
+            "Claude Code default"
+        );
+    }
+
+    #[test]
     fn source_order_and_info_cover_every_source() {
         assert_eq!(
-            SOURCES.map(|info| info.source),
-            [Source::Local, Source::Pi, Source::OpenCode, Source::OpenAI]
+            SOURCES.map(|info| info.title),
+            [
+                "Local via Pi",
+                "Configured Pi models",
+                "OpenCode",
+                "Codex",
+                "Claude Code"
+            ]
         );
-        for (index, source) in [Source::Local, Source::Pi, Source::OpenCode, Source::OpenAI]
-            .into_iter()
-            .enumerate()
-        {
+        assert_eq!(
+            SOURCES.map(|info| info.source),
+            [
+                Source::Local,
+                Source::Pi,
+                Source::OpenCode,
+                Source::Codex,
+                Source::ClaudeCode
+            ]
+        );
+        for (index, source) in SOURCES.map(|info| info.source).into_iter().enumerate() {
             assert_eq!(source_index(source), index);
             assert_eq!(info_for(source).source, source);
             let info = info_for(source);

@@ -47,19 +47,14 @@ pub fn source_key(source: &Source) -> &'static str {
     match source {
         Source::Local => "local",
         Source::OpenCode => "opencode",
-        Source::OpenAI => "openai",
+        Source::Codex => "codex",
+        Source::ClaudeCode => "claude-code",
         Source::Pi => "pi",
     }
 }
 
 pub fn source_from_key(key: &str) -> Option<Source> {
-    match key.trim().to_ascii_lowercase().as_str() {
-        "local" => Some(Source::Local),
-        "opencode" | "open-code" => Some(Source::OpenCode),
-        "openai" | "open-ai" => Some(Source::OpenAI),
-        "pi" => Some(Source::Pi),
-        _ => None,
-    }
+    Source::from_key(key)
 }
 
 /// The model used before the user has persisted a choice. Pi's own configured
@@ -1441,6 +1436,48 @@ pub fn verify_rescue_copy_bytes(path: &Path, expected_json: &str) -> Result<(), 
 mod tests {
     use super::*;
     use crate::graph::Graph;
+
+    #[test]
+    fn harnesses_round_trip_and_legacy_codex_settings_still_work() {
+        for source in [
+            Source::Local,
+            Source::Pi,
+            Source::OpenCode,
+            Source::Codex,
+            Source::ClaudeCode,
+        ] {
+            assert_eq!(source_from_key(source_key(&source)), Some(source));
+        }
+        for key in ["codex", "openai", " Open-AI "] {
+            let settings = Settings {
+                source: key.into(),
+                model: "default".into(),
+                ..Default::default()
+            };
+            let model = model_from_settings(&settings).unwrap();
+            assert_eq!(model.source, Source::Codex);
+            assert_eq!(model.id, "default");
+            assert_eq!(source_key(&model.source), "codex");
+        }
+        assert_eq!(source_from_key("unknown"), None);
+    }
+
+    #[test]
+    fn claude_code_settings_restore_aliases_and_save_one_canonical_key() {
+        for key in ["claude", "claude-code", " ClaudeCode "] {
+            for id in ["default", "sonnet", "claude-custom"] {
+                let settings = Settings {
+                    source: key.into(),
+                    model: id.into(),
+                    ..Default::default()
+                };
+                let model = model_from_settings(&settings).unwrap();
+                assert_eq!(model.source, Source::ClaudeCode);
+                assert_eq!(model.id, id);
+                assert_eq!(source_key(&model.source), "claude-code");
+            }
+        }
+    }
 
     #[test]
     fn rescue_copy_file_matches_exact_export_and_rejects_prior_revision() {

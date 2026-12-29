@@ -273,12 +273,7 @@ impl ComposerMode {
 
 /// Public, non-sensitive description of the selected model source.
 pub fn source_title(source: &agent::Source) -> &'static str {
-    match source {
-        agent::Source::Local => "Local endpoint",
-        agent::Source::OpenCode => "OpenCode",
-        agent::Source::OpenAI => "OpenAI",
-        agent::Source::Pi => "Pi",
-    }
+    source.title()
 }
 
 pub fn model_display_label(model: &agent::Model) -> String {

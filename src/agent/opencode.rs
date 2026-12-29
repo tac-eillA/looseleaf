@@ -2928,7 +2928,7 @@ mod tests {
             base_url: String::new(),
             key_env: String::new(),
         };
-        for source in [Source::Local, Source::OpenAI, Source::Pi] {
+        for source in [Source::Local, Source::Codex, Source::Pi] {
             let err = discover(source, &local).unwrap_err();
             assert!(err.to_string().contains("only discovers models"));
         }
