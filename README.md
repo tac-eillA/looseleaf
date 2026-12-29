@@ -1,5 +1,7 @@
 # Aero
 
+NOTE THIS IS SLOP NOONE SHOULD BE USING THIS AND IS PURELY A TEST OF MODELS
+
 Aero is an experimental Rust and GPUI desktop canvas. Connect LuaJIT functions,
 sketch a workflow or review a coding agent’s instructions before it edits a
 project. The canvas and local execution work without an account.
