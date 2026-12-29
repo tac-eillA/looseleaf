@@ -23,8 +23,10 @@ use std::{
 mod claude;
 mod codex;
 pub(crate) mod host;
+pub mod monitor;
 mod opencode;
 mod pi;
+mod usage;
 
 /// Exercise an installed CLI's argument parser without a model turn, login
 /// or access to the normal profile. Only used in opt-in compatibility tests.
@@ -423,12 +425,14 @@ fn spawn_run_with_control(
         RunKind::Ordinary | RunKind::SupervisedBuild(_) => EventLimits::ordinary(),
         RunKind::Proposal { .. } => EventLimits::proposal(),
     };
-    let shared = Arc::new(Shared::new_with_control_and_limits(
-        tx,
-        collect_request_secrets(&request),
-        control,
-        limits,
+    let mut shared =
+        Shared::new_with_control_and_limits(tx, collect_request_secrets(&request), control, limits);
+    shared.ticket = Some(monitor::Ticket::start(
+        request.model.source,
+        request.access,
+        limits.proposal,
     ));
+    let shared = Arc::new(shared);
     let worker_shared = Arc::clone(&shared);
     let worker_done = Arc::new(AtomicBool::new(false));
     let worker_done_flag = Arc::clone(&worker_done);
@@ -892,6 +896,9 @@ impl RunContext {
                 }
                 match line_rx.recv_timeout(recv_wait) {
                     Ok(StdoutMsg::Line(line)) => {
+                        if let Some(ticket) = &self.shared.ticket {
+                            ticket.line(&line);
+                        }
                         if let Err(err) = on_line(&line) {
                             callback_error = Some(err);
                             break;
@@ -1776,6 +1783,7 @@ struct EmitState {
 }
 
 struct Shared {
+    ticket: Option<monitor::Ticket>,
     tx: Sender<Event>,
     control: Arc<ProcessControl>,
     limits: EventLimits,
@@ -1805,6 +1813,7 @@ impl Shared {
             tx,
             control,
             limits,
+            ticket: None,
             emit_lock: Mutex::new(EmitState::default()),
             cleanup: Mutex::new(CleanupState {
                 run_alive: true,
@@ -1879,6 +1888,9 @@ impl Shared {
                 state.error_emitted = true;
                 // The event channel is unbounded, so sends never block and
                 // keeping them under the emit lock preserves terminal order.
+                if let Some(ticket) = &self.ticket {
+                    ticket.finish(true, false);
+                }
                 let _ = self.tx.send(Event::Error(message));
                 let _ = self.tx.send(Event::Done);
                 true
@@ -1888,6 +1900,9 @@ impl Shared {
                 }
                 state.events = next_events;
                 state.bytes = next_bytes;
+                if let Some(ticket) = &self.ticket {
+                    ticket.event(&event);
+                }
                 let _ = self.tx.send(event);
                 false
             }
@@ -1906,6 +1921,9 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !state.done_emitted {
             state.done_emitted = true;
+            if let Some(ticket) = &self.ticket {
+                ticket.finish(state.error_emitted, self.cancelled());
+            }
             let _ = self.tx.send(Event::Done);
         }
     }

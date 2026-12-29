@@ -10,6 +10,8 @@ pub mod gesture;
 pub mod graph;
 pub mod icons;
 pub mod store;
+pub mod supervision_git;
+pub mod updates;
 
 pub mod canvases;
 pub mod capture;
