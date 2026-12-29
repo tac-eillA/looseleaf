@@ -71,30 +71,51 @@ pub(super) fn invoke(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    let bytes = exchange(
+        command,
+        input,
+        MAX_REPLY,
+        cancel,
+        deadline.min(Instant::now() + NODE_TIMEOUT),
+    )?;
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid LuaJIT worker response.".to_string())?
+}
+
+/// Only piped stdin and stdout carry payloads. Always reap on timeout or
+/// cancellation, including when a pipe would block on a large payload.
+pub(crate) fn exchange(
+    mut command: Command,
+    input: Vec<u8>,
+    max_reply: usize,
+    cancel: &AtomicBool,
+    until: Instant,
+) -> Result<Vec<u8>, String> {
+    if cancel.load(Ordering::Acquire) || Instant::now() >= until {
+        return Err("Run cancelled or expired.".into());
+    }
+    let input = zeroize::Zeroizing::new(input);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let until = deadline.min(Instant::now() + NODE_TIMEOUT);
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Couldn’t start LuaJIT: {e}"))?;
+        .map_err(|e| format!("Couldn’t start worker: {e}"))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     // Drain output concurrently. Either pipe can exceed the OS pipe buffer.
-    let io =
-        thread::Builder::new()
-            .name("lua-pipes".into())
-            .spawn(move || -> std::io::Result<_> {
-                stdin.write_all(&input)?;
-                drop(stdin);
-                let mut bytes = Vec::new();
-                stdout
-                    .take((MAX_REPLY + 1) as u64)
-                    .read_to_end(&mut bytes)?;
-                Ok(bytes)
-            });
+    let io = thread::Builder::new()
+        .name("aero-worker-pipes".into())
+        .spawn(move || -> std::io::Result<_> {
+            stdin.write_all(&input)?;
+            drop(stdin);
+            let mut bytes = Vec::new();
+            stdout
+                .take((max_reply + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        });
     let io = match io {
         Ok(io) => io,
         Err(e) => {
@@ -108,13 +129,14 @@ pub(super) fn invoke(
             break Err("Run cancelled.".into());
         }
         if Instant::now() >= until {
-            break Err("Node timed out. Check loops and large operations.".into());
+            break Err("Worker timed out. Check loops and large operations.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break Ok(()),
             Ok(Some(_)) => {
                 break Err(
-                    "LuaJIT worker stopped unexpectedly. Check the function and input size.".into(),
+                    "Isolated worker stopped unexpectedly. Check the function and input size."
+                        .into(),
                 );
             }
             Ok(None) => thread::sleep(Duration::from_millis(5)),
@@ -128,10 +150,10 @@ pub(super) fn invoke(
     let bytes = io.join();
     status?;
     let bytes = bytes
-        .map_err(|_| "LuaJIT worker communication failed.")?
+        .map_err(|_| "Worker communication failed.")?
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_REPLY {
-        return Err("Node returned too much data.".into());
+    if bytes.len() > max_reply {
+        return Err("Worker returned too much data.".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Invalid LuaJIT worker response.".to_string())?
+    Ok(bytes)
 }

@@ -469,7 +469,7 @@ pub fn open_private_file_if_exists(path: &Path) -> io::Result<Option<fs::File>> 
 
 /// Open (or create) a managed lock file with the same private-file validation
 /// and historical Unix mode tightening as state files.
-pub(crate) fn open_private_lock_file(path: &Path) -> io::Result<fs::File> {
+pub fn open_private_lock_file(path: &Path) -> io::Result<fs::File> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {

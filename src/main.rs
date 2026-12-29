@@ -10,6 +10,7 @@ use aero::{agent, design, disk, graph, icons, store};
 
 mod action_panel;
 mod app;
+mod automation;
 mod dictate;
 mod editor;
 mod execution;
@@ -57,6 +58,10 @@ fn shutdown_runtime() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(automation::worker::ARG))
+    {
+        std::process::exit(automation::worker::main());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(execution::WORKER_ARG)) {
         std::process::exit(execution::worker_main());
     }

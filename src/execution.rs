@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::graph::{Blueprint, Edge, Graph, Node, NodeId};
-pub(crate) use worker::{WORKER_ARG, worker_main};
+pub(crate) use worker::{WORKER_ARG, exchange, worker_main};
 
 pub(crate) type Values = BTreeMap<String, Value>;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -205,10 +205,30 @@ pub(crate) fn test_offline(graph: &Graph, cancel: &AtomicBool) -> anyhow::Result
 }
 
 pub(crate) fn run(graph: &Graph, cancel: &AtomicBool, request: Request) -> anyhow::Result<Report> {
+    run_until(graph, cancel, request, Instant::now() + RUN_TIMEOUT)
+}
+
+/// Automation can impose a tighter outer budget without changing the Lua VM.
+pub(crate) fn run_until(
+    graph: &Graph,
+    cancel: &AtomicBool,
+    request: Request,
+    until: Instant,
+) -> anyhow::Result<Report> {
     let dir = aero::private_temp::private_tempdir("aero-run-")?;
     let binary = std::env::current_exe()?;
     advance(graph, cancel, request, |_, definition, inputs, deadline| {
-        worker::invoke(&binary, dir.path(), definition, inputs, cancel, deadline)
+        if Instant::now() >= until {
+            return Err("Workflow deadline reached.".into());
+        }
+        worker::invoke(
+            &binary,
+            dir.path(),
+            definition,
+            inputs,
+            cancel,
+            deadline.min(until),
+        )
     })
 }
 
