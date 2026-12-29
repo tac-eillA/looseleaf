@@ -58,6 +58,13 @@ sudo apt-get install -y \
   xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
+For optional [automation](docs/user-guide.md#automation) tray controls, use
+a desktop with StatusNotifierItem and DBusMenu support. Notifications need
+a desktop notification service. Mail and browser handoff need a configured
+default handler and a launcher such as `xdg-open`. Install `espeak-ng` or
+`espeak` for optional [local playback](docs/user-guide.md#use-voice-tools).
+The canvas, job controls and voice editor work without these helpers.
+
 If the renderer fails to start, check `vulkaninfo --summary` from
 `vulkan-tools`. Mesa’s lavapipe provides a software fallback.
 

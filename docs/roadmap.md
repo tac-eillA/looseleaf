@@ -48,18 +48,27 @@ and explicit approval for agent actions. Test changes against the
   sync uses explicit publish and receive actions. Private profiles, chats,
   library records and permissions stay local.
 
-## 4. Real-world automation
+## 4. Real-world automation — implemented
 
-- Introduce scoped workflow permissions and secure credential references.
-  Keep secrets out of graphs, exports and logs. Keep Lua sandboxed.
-- Add native file, HTTP, RSS, JSON, CSV and database operations, followed
-  by GitHub, mail, calendar and application integrations. Support branches,
-  conditions, loops, retries and delays with execution limits.
-- Add scheduled, file, webhook and shortcut triggers, background jobs,
-  tray controls, restart recovery and notifications for tasks and errors.
-- Extend speech with push-to-talk, chat and node dictation, voice navigation,
-  input selection, noise suppression, silence detection, vocabulary, model
-  removal and optional local speech output. Preserve user review and approval.
+- [Automation](user-guide.md#automation) adds one private JSON recipe per
+  workspace canvas. Review fixed operations, both branches, credential
+  references and a trigger before approving. Tokens last for one approval.
+  A recipe can use the existing offline LuaJIT branch runner. Loading a
+  project, saving a recipe and restarting never grant access.
+- Bounded operations cover file reads and new files, HTTPS GET and POST,
+  RSS and Atom, JSON, CSV, SQLite snapshots, GitHub issue lists, mail
+  drafts, calendar files and browser handoff. Conditions, loops, retries
+  and delays share time, step and data limits.
+- [Background jobs](user-guide.md#triggers-and-background-jobs) run while
+  Aero is open. Use interval, file, loopback webhook or F9 triggers. Stop
+  and revoke from the app or a supported tray. Notifications are optional.
+  Recovery exposes interrupted work for review without replaying it.
+- [Voice tools](user-guide.md#use-voice-tools) add F8 push-to-talk, reviewed
+  chat and node dictation, navigation, microphone selection, noise filtering,
+  silence detection, vocabulary, verified download removal and local playback.
+- Linux verification uses a private display, a test desktop bus and disposable
+  files and audio. Live services, physical devices and native macOS and
+  Windows behavior remain [manual checks](verification.md#automation-and-voice).
 
 ## 5. Agent supervision
 

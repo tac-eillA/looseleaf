@@ -21,6 +21,9 @@ Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
   Run one branch, step through nodes or capture a fixture for offline tests.
 - **[Manage a project](docs/user-guide.md#project-tools).** Open **Home →
   Project tools** to save a snapshot, restore a copy or switch input profiles.
+- **[Automate a task](docs/user-guide.md#automation).** Open a workspace,
+  search for **Automation** and review the offline CSV example. Use a LuaJIT
+  branch to transform data before writing a new file or calling an integration.
 - **Plan an hour of reading.** Add **Daily reading plan** from the library.
   **Fetch & run** reads Hacker News and arXiv, then ranks papers locally.
   Edit the planner’s minutes to change the schedule.

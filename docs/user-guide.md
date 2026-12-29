@@ -1,6 +1,6 @@
 # Using Aero
 
-[Canvas](#canvas-controls) · [Arrange](#organize-a-canvas) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Project tools](#project-tools) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
+[Canvas](#canvas-controls) · [Arrange](#organize-a-canvas) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Project tools](#project-tools) · [Automation](#automation) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
 
 ## First launch and Home
 
@@ -432,6 +432,159 @@ to the selected model. Editing it invalidates an earlier preview. **Append**
 preserves the current graph. **Replace** discards it and keeps only the
 proposed nodes and wires. Check the choice before pressing **Apply**.
 You can undo the change.
+
+### Use voice tools
+
+In **Dictate**, hold **F8** to talk and release to transcribe. Open **Voice
+tools** and check the transcript. Use **Add to chat draft** to append it to
+the open workspace conversation. You still need to press Send. Select a
+card before opening Dictate to append text to its description in one
+undoable edit. These actions leave Lua source and pin values alone.
+
+For navigation, say or type `open chat`, `open canvas`, `fit canvas`,
+`next node`, `previous node` or `show` followed by a unique card title.
+Check the destination and press its button to go there. Speech cannot
+approve a job, send a prompt or start a build.
+
+- Leave the input blank for the default microphone. On Linux, enter
+  `pipewire:12`, `pulse:desk.mic` or `alsa:hw:2,0` with your own device
+  identifier. On macOS and Windows, enter the exact device name.
+- Noise suppression filters low frequencies and attenuates quiet background
+  sound. Silence detection stops a take after two quiet seconds following
+  audible input. Leave both off to record without those adjustments.
+- Vocabulary accepts up to 64 lines such as `arrow = Aero`. The longest
+  whole phrase wins. These corrections apply locally after recognition.
+  Choose **Save voice options** to keep these settings on this device.
+- **Read aloud** sends up to 4,096 bytes of reviewed text to local speech
+  synthesis. Linux needs `espeak-ng` or `espeak`. macOS uses `say` and
+  Windows uses System.Speech. **Stop playback** interrupts it.
+- **Remove download… → Confirm removal** checks the selected model before
+  deleting Aero’s downloaded copy. Packaged and custom models stay in place.
+
+## Automation
+
+Open a workspace and choose **Automation** from `Ctrl/Cmd+K` or Settings.
+Each canvas has one local JSON recipe. Try the starter recipe with
+**Review access → Approve & run**. It parses two CSV rows and selects the
+first name, `Reading`. **Back to draft** cancels the review. **Save recipe**
+validates and stores the draft without granting access. **Examples** replaces
+the draft in the editor. Save your work before switching canvases or quitting.
+
+![Aero’s Automation editor with the offline CSV recipe](automation.png)
+
+### Pass data through a workflow
+
+Each step receives the previous result, starting with the optional `input`.
+For a local file example, make an **Aero Data** folder in the workspace.
+Put a file named `sessions.csv` there with the header `name,minutes` and a
+second line `Reading,15`. Review and run this recipe once.
+
+```json
+{
+  "steps": [
+    {"call": {"op": "read_file", "path": "sessions.csv"}},
+    {"call": {"op": "parse_csv"}},
+    {"pick": "/0/name"},
+    {"call": {"op": "create_file", "path": "first.txt"}}
+  ]
+}
+```
+
+Open `first.txt` to see the name. A second run refuses to replace the file.
+Use `pick` with a JSON pointer to extract a field. The empty pointer selects
+the entire value. A missing selection stops the job.
+
+To run LuaJIT in the middle, put `${automation}` in an unwired input on the
+canvas. Choose **Examples → Run a canvas branch** and select an output.
+Use the resulting `canvas` step in your recipe. It contains the node ID and
+output name. The reviewed graph and its prerequisites run offline with
+their saved inputs and the previous result as the only variable. Profile
+values and automatic public feed requests are disabled here. Later edits
+do not change an already armed job.
+
+### Choose an operation
+
+Put the operation and its fixed settings inside a `call` step. Files must be
+under **Aero Data**, including any existing subfolders. Use ordinary ASCII
+names with letters, numbers, spaces, dots, underscores and hyphens. Hidden
+names, links, devices and parent paths are rejected.
+
+| Operation | Settings and result |
+| --- | --- |
+| `read_file`, `create_file` | `path` names a UTF-8 file. Create writes text or encodes a JSON value in a new .txt, .md, .json, .csv, .xml or .ics file. |
+| `parse_json`, `format_json` | Convert text to a JSON value or a value to compact JSON text. |
+| `parse_csv`, `format_csv` | Convert CSV with a header to records or matching records to CSV. Use up to 512 rows and 64 columns. Formatting rejects formula-like cells. |
+| `sqlite_rows` | `path` names a standalone SQLite snapshot up to 8 MiB. Read up to 100 rows from one ordinary `table`. No arbitrary SQL or blobs. |
+| `http_get`, `http_post` | `url` is a fixed public HTTPS endpoint. POST sends the current value as JSON. Successful requests return `status` and text `body`. With a bearer credential only the status is returned. |
+| `rss` | `url` points to RSS or Atom. Returns up to 50 entries with title, link and date. |
+| `github_issues` | Set `owner` and `repo`. Returns issue numbers and titles among the first 20 open results, excluding pull requests. |
+| `mail_draft` | Set one `to` address. Pass text or an object with `body` and optional `subject`. Aero asks the default mail app to open a draft. Review it there before sending. |
+| `calendar_event` | Set a new .ics `path`. Pass `summary`, RFC 3339 `start` and `end`, and optional `description`. Import the file into your calendar separately. |
+| `open_browser` | Ask the default browser to open the approved HTTPS `url`. Its own account and redirect settings apply. |
+
+Use a plain HTTPS domain and path without a port, query, fragment, escapes or
+embedded credentials. Programmatic requests reject private addresses and
+redirects. To use a bearer token, add a reference such as
+`"credential": "issues"` to an HTTP or GitHub operation. Supply its value in
+the masked field during review. Check every destination using the name.
+Tokens expire with the approval. Never put tokens in the recipe, graph,
+profile, URLs or files processed by a job.
+
+### Conditions, repetition and retries
+
+Each of these objects can go in `steps`. **Review access** lists both sides
+of a condition even when only one will run.
+
+```json
+{
+  "input": {"ready": true},
+  "steps": [
+    {"branch": {
+      "pointer": "/ready", "equals": true,
+      "then": [{"repeat": {"times": 2, "steps": [{"delay_ms": 250}]}}],
+      "otherwise": [{"delay_ms": 1000}]
+    }},
+    {"retry": {
+      "attempts": 3, "wait_ms": 500,
+      "steps": [{"call": {"op": "read_file", "path": "sessions.csv"}}]
+    }}
+  ]
+}
+```
+
+A condition compares JSON values exactly. A missing field follows
+`otherwise`, which can be omitted. Repeat passes each result to the next
+iteration. A retry starts from the original block input and permits only
+read-only steps. Use 1–16 repetitions, 2–4 attempts, up to 5 seconds between
+attempts and up to 30 seconds per delay. A job allows 64 expanded steps,
+six levels of nesting, 64 KiB per value and 60 seconds total.
+
+### Triggers and background jobs
+
+Omit `trigger` to run once. Otherwise set one of the following objects as
+the top-level `trigger` and choose **Review access → Approve & arm**.
+
+| Trigger | What starts the job |
+| --- | --- |
+| `{"kind":"schedule","seconds":3600}` | Each interval after arming, from 10 seconds to 7 days. |
+| `{"kind":"file","path":"sessions.csv"}` | Creation, a metadata change or removal of this file under **Aero Data**. |
+| `{"kind":"shortcut"}` | **F9** in the active Aero canvas, chat or Automation page. |
+| `{"kind":"webhook","port":8025,"credential":"local-hook"}` | An empty HTTP/1.1 POST to `http://127.0.0.1:8025/aero`. Use that exact host and port and an Authorization bearer header with a dedicated 16–256 character token. Request contents never enter the recipe. |
+
+Jobs run one at a time while Aero is open. Close the page or minimize the
+window to keep working. Signals can coalesce or be dropped while busy,
+paused or within two seconds of completion. Use **Pause triggers** to
+suspend new starts. **Stop & revoke** cancels the job and releases access.
+The tray offers the same controls on supported desktops. Set `"notify": true`
+for generic desktop success and error notifications. Desktop services may
+be unavailable. Reopen Automation to inspect the latest result or error.
+
+An approval ends at the first failed job, after 100 runs or 30 days, or
+when you stop, switch canvases or quit. Restarting leaves triggers off.
+If a job was interrupted, inspect the destination before reviewing again.
+Actions already taken cannot be undone by stopping. The recipe and status
+are private to this device. Results remain in memory unless you copy them
+or a step writes or sends them. See [automation security](security.md#automation).
 
 ## Project tools
 

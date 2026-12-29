@@ -35,6 +35,54 @@ data into the existing worker limits. LuaJIT has no network access. Feed data
 and results stay in memory. Treat titles and destinations as untrusted.
 Article and discussion links open in the browser only when selected.
 
+## Automation
+
+A [recipe](user-guide.md#automation) is separate from a graph, a pinned
+agent action and the portable project format. The private workspace directory
+holds one `automation-<canvas-id>.json` journal per saved recipe. It contains
+the recipe text, including literal inputs and credential **names**, and a
+status. Protect that directory. Ordinary text is not scanned for sensitive
+information. Review the data and both branches before approving a run.
+
+- One approval binds a fixed recipe, workspace, optional graph snapshot and
+  trigger. Inputs cannot choose a new host, path, table, recipient or
+  credential reference. Loop counts, retry limits and destinations are
+  validated before approval. A workflow cannot run an agent or grant Build
+  access. LuaJIT retains its regular worker restrictions.
+- A credential name contains 1–48 ASCII letters, digits, underscores or
+  hyphens. Supply up to eight values in the masked review fields. Use a
+  dedicated webhook token and narrowly scoped provider tokens. There is no
+  persistent key store. Credentials are held for one approval and go only to
+  the corresponding listener or operation. Values are excluded from graph
+  inputs, journals, exports, program arguments and logs. Clearing the panel
+  cannot remove an original token from your system clipboard or undo a
+  request. Anyone with access to process memory may be able to read it.
+- Native operations run individually in short-lived workers with bounded
+  pipes, a private working directory and a 12-second deadline. A worker
+  receives one operation and the minimum selected credential over stdin.
+  Desktop launchers receive selected session variables. These are application
+  restrictions, not an OS sandbox against malicious local programs.
+- File actions open ordinary paths beneath the existing **Aero Data**
+  directory without following links. Creation is exclusive. SQLite reads a
+  bounded in-memory snapshot. No workflow-supplied SQL or shell commands
+  are accepted. A crash may leave a partial file.
+- Programmatic requests use HTTPS on port 443 with no proxy or redirects.
+  The resolver checks the addresses used by the connection. Authenticated
+  HTTP returns only the status. GitHub returns normalized issue data.
+  Treat data from files, the network and Lua as untrusted. A later POST,
+  mail draft or file step can disclose earlier results. Browser and mail
+  requests leave the worker boundary and use the user's desktop handlers.
+- Webhooks listen only on IPv4 loopback while armed. The request needs a
+  matching Host, bearer token and empty POST to `/aero`. The listener rejects
+  browser Origin headers, accepts at most four current clients and limits
+  headers to 4 KiB and five seconds. A webhook is a signal only. It cannot
+  supply a recipe or input. Do not expose this listener through a proxy.
+- The journal records a running state before work begins. A failed run
+  disarms the trigger. A restart never retries or rearms a job. Check for
+  partial effects before trying again. The optional desktop notification
+  only reports success or failure. **Copy JSON** puts the actual result on
+  the system clipboard.
+
 ## Agent permissions
 
 Use a trusted workspace and review each request. Ask is read-only. Each Build
@@ -117,7 +165,11 @@ functions and Save As copies may contain private text, source and images.
   Live hypotheses stay separate from the editable transcript. Only
   **Generate graph** sends the reviewed text to the selected graph model.
   Microphone recordings stop at three minutes. The built-in engines read
-  local audio and keep one model in memory between takes. Explicit model
+  local audio and keep one model in memory between takes. Saved voice options
+  include input names and vocabulary in plain text. Read aloud uses a local
+  system tool. An approved dictation can become part of a card description
+  or a chat draft. Check it before sharing the graph or sending the draft.
+  Explicit model
   downloads use HTTPS and check [size and SHA-256](../SETUP.md#offline-local-speech)
   before installation. Choosing Whisper CLI runs a separate local executable.
   Only set the CLI and model overrides to files you trust.

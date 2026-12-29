@@ -69,6 +69,41 @@ review it in the second workspace and cancel once. Import again and choose
 canvases still exist. On each OS check the native folder and file pickers.
 Use **Images → Detach**, undo and verify a shared image remains on both cards.
 
+### Automation and voice
+
+Use a stable release build. Both scripts use the same private environment
+as the debugger suite, including ImageMagick 7 and Tesseract. Automation
+also needs `xclip`. The Linux tray test starts its own desktop fixtures with
+`dbus-run-session`. Run the Cargo command in the project Nix shell on NixOS.
+
+```sh
+export AERO_NATIVE_UI_SMOKE=1
+python3 tests/native_ui/run_automation.py --binary target/release/aero
+python3 tests/native_ui/run_voice.py --binary target/release/aero
+cargo test --locked --bin aero private_tray_session -- --ignored --nocapture
+```
+
+- **Automation** checks multiline editing, save, review, cancel, explicit
+  approval, pause, background F9 and revocation. A disposable CSV file
+  feeds two real sandboxed LuaJIT workers and a new JSON file must contain
+  42. After an interrupted session the saved recipe must stay disarmed.
+- **Voice** substitutes synthetic PCM and private recorder, recognizer and
+  speech helper executables. It checks F8, input choice, vocabulary,
+  playback via stdin, appending a description, exact undo, navigation at
+  520 × 420, stopping on silence and an unsent chat draft.
+- **Tray** starts a disposable watcher and notification service. It checks
+  registration, the menu event and a generic failure notification. The
+  regular Rust suite also covers loopback webhook authentication, file
+  containment, cancellation, offline data formats, resolver and response
+  policy, a fake desktop launcher and failed worker redaction.
+
+On a physical desktop, check microphone access and device names, a local
+speech model, the selected speaker, the real tray menu and notification
+permissions. Use a disposable workspace and test account for separately
+authorized checks of public HTTPS, RSS, GitHub and mail or browser handoff.
+Review a generated .ics file before importing it. Verify on macOS and
+Windows with native builds. Packaging fixtures cannot test these paths.
+
 ### Additional manual checks
 
 For manual editor checks, start the editor tutorial in Help and follow the

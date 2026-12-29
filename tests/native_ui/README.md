@@ -178,6 +178,24 @@ update and exact undo. The second exercises snapshot recovery, profile
 persistence, explicit publishing to a local fixture directory and search
 across a window resize. Neither needs an account or a running sync service.
 
+## Automation and voice regressions
+
+Both checks use the debugger OCR tools. Automation also needs `xclip` on
+the test runner’s PATH for pasting a JSON recipe on the private display.
+
+```sh
+export AERO_NATIVE_UI_SMOKE=1
+python3 tests/native_ui/run_automation.py --binary target/release/aero
+python3 tests/native_ui/run_voice.py --binary target/release/aero
+```
+
+Automation reads a temporary CSV, checks the Lua sandbox in a running
+branch, writes one new result and verifies approval, keyboard and restart
+behavior. Voice uses synthetic PCM, a fake Whisper CLI and a local playback
+stub. It checks node undo, navigation and chat drafting without sending
+text to a provider. Both accept `--artifacts DIR`. Compare the PNG files
+and OCR output if a visible label changes.
+
 ## Failure handling
 
 Every wait is bounded. On failure the script stops the app and Xvfb, keeps the
