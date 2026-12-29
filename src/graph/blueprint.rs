@@ -249,6 +249,127 @@ mod tests {
     }
 
     #[test]
+    fn instance_literals_survive_wiring_and_stay_out_of_prompts() {
+        use crate::{agent::Access, graph::Node, workflow};
+        use std::collections::BTreeMap;
+        let mut graph = Graph::new();
+        let source = add(&mut graph, "First");
+        let target = add(&mut graph, "Second");
+        assert!(!graph.to_json().unwrap().contains("input_values"));
+        let values = BTreeMap::from([
+            ("a".into(), "private_literal\n\t\"\\😀 {{unused}}".into()),
+            ("b".into(), "x".repeat(Node::MAX_INPUT_VALUE_BYTES)),
+        ]);
+        graph
+            .edit_node(
+                target,
+                NodeEdit {
+                    input_values: Some(values.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let wire = graph.connect(source, target).unwrap();
+        assert_size(&graph);
+        assert_eq!(graph.node(target).unwrap().input_values, values);
+        assert!(graph.node(source).unwrap().input_values.is_empty());
+        assert!(
+            !graph
+                .compile()
+                .unwrap()
+                .markdown
+                .contains("private_literal")
+        );
+        let prepared =
+            workflow::prepare(&graph, Some(target), &BTreeMap::new(), Access::Ask).unwrap();
+        assert!(!prepared.prompt.contains("private_literal"));
+        graph.disconnect(wire).unwrap();
+        assert_eq!(graph.node(target).unwrap().input_values, values);
+
+        let mut updated = definition();
+        updated.inputs[1] = "renamed".into();
+        graph
+            .edit_node(
+                target,
+                NodeEdit {
+                    blueprint: Some(Some(updated)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            graph.node(target).unwrap().input_values,
+            BTreeMap::from([("a".into(), values["a"].clone())])
+        );
+        assert_size(&graph);
+        graph
+            .edit_node(
+                target,
+                NodeEdit {
+                    blueprint: Some(None),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(graph.node(target).unwrap().input_values.is_empty());
+        assert_size(&graph);
+    }
+
+    #[test]
+    fn invalid_literals_fail_atomically_and_are_bounded_on_import() {
+        use crate::graph::Node;
+        use std::collections::BTreeMap;
+        let mut graph = Graph::new();
+        let id = add(&mut graph, "Test");
+        let ordinary = graph
+            .add_node(NodeKind::Function, "Ordinary", "No ports.", 0., 0.)
+            .unwrap();
+        let saved = graph.clone();
+        for (target, key, value) in [
+            (ordinary, "a", "1".to_owned()),
+            (id, "unknown", "2".to_owned()),
+            (id, "a", "x".repeat(Node::MAX_INPUT_VALUE_BYTES + 1)),
+        ] {
+            let edit = NodeEdit {
+                title: Some("Should not change".into()),
+                input_values: Some(BTreeMap::from([(key.into(), value)])),
+                ..Default::default()
+            };
+            assert!(graph.edit_node(target, edit).is_err());
+            assert_eq!(graph, saved);
+        }
+
+        let json = serde_json::to_string(&graph).unwrap();
+        for (map, error) in [
+            (r#"{"a":"1","a":"2"}"#.to_owned(), "duplicate input value"),
+            (
+                r#"{"a":"","b":"","c":"","d":"","e":"","f":"","g":""}"#.to_owned(),
+                "too many input values",
+            ),
+            (r#"{"missing":"1"}"#.to_owned(), "no matching port"),
+            (
+                format!(
+                    r#"{{"a":"{}"}}"#,
+                    "x".repeat(Node::MAX_INPUT_VALUE_BYTES + 1)
+                ),
+                "input value limit",
+            ),
+            (
+                format!(r#"{{"{}":"1"}}"#, "x".repeat(Blueprint::MAX_PIN_LEN + 1)),
+                "port name limit",
+            ),
+        ] {
+            let invalid = json.replacen(
+                r#""blueprint":"#,
+                &format!(r#""input_values":{map},"blueprint":"#),
+                1,
+            );
+            let err = Graph::from_json(&invalid).unwrap_err().to_string();
+            assert!(err.contains(error), "{err}");
+        }
+    }
+
+    #[test]
     fn definition_limits_and_invalid_imports() {
         let mut bp = definition();
         for bad in [
