@@ -22,7 +22,7 @@ use crate::private_temp::{OwnedTempDir, private_owned_tempdir};
 // The UI renders cards at fixed world sizes (see `src/editor/geometry.rs`).
 // Keep this module's pure layout math in sync with those card metrics so
 // proposals never overlap in the editor.
-const NODE_W: f32 = 236.0;
+use crate::design::card::NODE_W;
 const FUNCTION_H: f32 = 118.0;
 const SYSTEM_H: f32 = 108.0;
 const NOTE_H: f32 = 128.0;

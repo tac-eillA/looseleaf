@@ -39,6 +39,7 @@ use uuid::Uuid;
 use crate::disk;
 
 mod blueprint;
+pub(crate) mod functions;
 pub use blueprint::Blueprint;
 mod budget;
 #[cfg(test)]

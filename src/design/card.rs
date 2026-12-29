@@ -134,6 +134,7 @@ pub fn header_columns(
 
 /// Custom cards keep the ordinary Function body and append one row per
 /// opposing pair of pins. Both the canvas and PNG renderer use these offsets.
+pub const NODE_W: f32 = 236.;
 pub const PIN_ROW: f32 = 30.;
 pub const FUNCTION_BODY: f32 = 118.;
 pub fn pin_rows(blueprint: &crate::graph::Blueprint) -> usize {

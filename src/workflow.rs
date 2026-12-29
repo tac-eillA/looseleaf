@@ -262,24 +262,7 @@ fn select_scope<'a>(graph: &'a Graph, target: Option<NodeId>) -> Result<Scope<'a
             );
         }
 
-        let mut selected_ids: HashSet<NodeId> = HashSet::from([target_id]);
-        let mut pending = vec![target_id];
-        while let Some(current) = pending.pop() {
-            if let Some(predecessors) = incoming.get(&current) {
-                for &from in predecessors {
-                    if selected_ids.insert(from) {
-                        if !node_by_id.contains_key(&from) {
-                            bail!(
-                                "cannot run workflow target {target_id}: prerequisite node {} is missing (the graph may be stale); reload it or reconnect the dependency",
-                                from
-                            );
-                        }
-                        pending.push(from);
-                    }
-                }
-            }
-        }
-
+        let selected_ids = crate::graph::functions::prerequisites(target_id, &incoming);
         let mut nodes = Vec::with_capacity(selected_ids.len());
         for node_id in &order {
             if selected_ids.contains(node_id) {

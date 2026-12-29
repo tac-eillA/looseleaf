@@ -58,7 +58,7 @@ const MAX_THUMB_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 const THUMB_MAX_EDGE: u32 = 256;
 
 // Card geometry mirrored from editor/geometry.rs (world units at zoom 1).
-pub(crate) const NODE_W: f64 = 236.0;
+pub(crate) const NODE_W: f64 = crate::design::card::NODE_W as f64;
 
 fn card_height(kind: NodeKind) -> f64 {
     match kind {
