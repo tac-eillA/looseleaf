@@ -31,6 +31,7 @@ pub struct Review {
     pub time: chrono::DateTime<chrono::Local>,
     pub changes: Vec<Change>,
     pub skipped: usize,
+    pub originals_only: bool,
     pub warning: Option<&'static str>,
     root: PathBuf,
     identity: Identity,
@@ -218,12 +219,14 @@ impl Review {
             time,
             changes: Vec::new(),
             skipped: before.skipped,
+            originals_only: false,
             warning: None,
             root: root.to_owned(),
             identity: before.root,
             stamp,
         };
         let Ok(mut after) = Tree::capture(root) else {
+            review.originals_only = true;
             review.warning =
                 Some("Final scan failed. These are the original files only. Restore is disabled.");
             for (path, image) in before.files {
