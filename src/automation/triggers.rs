@@ -34,8 +34,8 @@ impl Trigger {
         match self {
             Self::Manual | Self::Shortcut => {}
             Self::Schedule { seconds } => ensure!(
-                (10..=31_536_000).contains(seconds),
-                "Choose an interval from 10 seconds to 365 days."
+                (10..=604_800).contains(seconds),
+                "Choose an interval from 10 seconds to 7 days."
             ),
             Self::File { path } => {
                 super::operations::validate_path(path.to_str().unwrap_or_default())?;
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn schedule_skips_missed_intervals_and_drops_paused_signals() {
-        for seconds in [0, 9, 31_536_001, u32::MAX] {
+        for seconds in [0, 9, 604_801, u32::MAX] {
             assert!(Trigger::Schedule { seconds }.validate().is_err());
         }
         let mut listener = Trigger::Schedule { seconds: 60 }

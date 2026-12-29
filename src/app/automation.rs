@@ -1,0 +1,537 @@
+//! Review, run and monitor the private automation attached to this canvas.
+use super::*;
+use crate::automation::{Credentials, Job, Journal, Pending, Status, tray, triggers::Trigger};
+use crate::skin::{self, Tone};
+use gpui_component::input::Input;
+use serde_json::json;
+use ui::AeroStyled;
+use zeroize::Zeroizing;
+
+const SAMPLE: &str = r#"{
+  "input": "name,minutes\nReading,15\nSketching,10",
+  "steps": [
+    {"call": {"op": "parse_csv"}},
+    {"pick": "/0/name"}
+  ]
+}"#;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    journal: Option<Arc<Journal>>,
+    draft: Option<Entity<InputState>>,
+    pending: Option<Pending>,
+    credentials: Vec<(String, Entity<InputState>)>,
+    job: Option<Job>,
+    tray: Option<tray::Tray>,
+    pump: Option<Task<()>>,
+    examples: bool,
+    message: String,
+    output: String,
+}
+
+impl Panel {
+    pub(super) fn dismiss_review(&mut self) {
+        self.pending = None;
+        self.credentials.clear();
+        self.examples = false;
+    }
+
+    pub(super) fn stop_for_exit(&mut self) {
+        if let Some(job) = &self.job {
+            job.stop();
+            let end = Instant::now() + Duration::from_millis(400);
+            while !job.finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    fn example(&mut self, text: String, w: &mut Window, cx: &mut Context<AeroApp>) {
+        if let Some(input) = &self.draft {
+            input.update(cx, |input, cx| input.set_value(text, w, cx));
+            self.message = "Example loaded. Edit the draft and review its access.".into();
+            self.output.clear();
+            self.examples = false;
+        }
+    }
+}
+
+fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    cx: &Context<AeroApp>,
+    f: impl Fn(&mut AeroApp, &mut Window, &mut Context<AeroApp>) + 'static,
+) -> Stateful<Div> {
+    skin::button(id, label, tone)
+        .tab_index(0)
+        .on_click(cx.listener(move |app, _, w, cx| {
+            if app.hub == Some(Hub::Automation) {
+                f(app, w, cx);
+                cx.notify();
+            }
+        }))
+}
+
+fn note(text: impl Into<SharedString>) -> Div {
+    div()
+        .w_full()
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .text_color(chrome::col(d::SECONDARY))
+        .whitespace_normal()
+        .child(text.into())
+}
+
+fn row() -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .flex_none()
+        .gap(px(8.))
+}
+
+fn panel() -> Div {
+    skin::panel()
+        .w_full()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+}
+
+fn title(label: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label.into())
+}
+
+impl AeroApp {
+    pub(super) fn prepare_automation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.automation.journal.is_some() {
+            return;
+        }
+        let (Some(book), Some(workspace), Some(store)) =
+            (&self.canvas_book, &self.workspace, &self.store)
+        else {
+            return;
+        };
+        let open = store.graph_path(&workspace.path).and_then(|path| {
+            Journal::open(path.with_file_name(format!("automation-{}.json", book.active_id())))
+        });
+        let Ok((journal, saved)) = open else {
+            self.automation.message = "Could not open this recipe. Check for another open window or damaged local data. The file was left intact.".into();
+            return;
+        };
+        let (text, message) = match saved {
+            Some(record) => (record.text, record.status.recovered()),
+            None => (
+                SAMPLE.to_string(),
+                "Try this offline example or choose another starting point.",
+            ),
+        };
+        self.automation.message = message.into();
+        self.automation.journal = Some(journal);
+        self.automation.draft = Some(cx.new(|cx| {
+            InputState::new(w, cx)
+                .auto_grow(8, 8)
+                .soft_wrap(true)
+                .default_value(text)
+        }));
+    }
+
+    fn prepare_access(&mut self, save_only: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let a = &mut self.automation;
+        let (Some(field), Some(journal), Some(ws)) = (&a.draft, &a.journal, &self.workspace) else {
+            return;
+        };
+        if a.job.is_some() || a.pending.is_some() {
+            return;
+        }
+        let text = field.read(cx).value().to_string();
+        let pending = match Pending::prepare(text, self.editor.read(cx).graph(), &ws.path) {
+            Ok(p) => p,
+            Err(e) => {
+                a.message = e.to_string();
+                return;
+            }
+        };
+        if save_only {
+            a.message = if journal.save(&pending.text, Status::Saved).is_ok() {
+                Status::Saved.recovered()
+            } else {
+                "Could not save the draft. Check free space and permissions."
+            }
+            .into();
+            return;
+        }
+        a.credentials = pending
+            .review
+            .credentials
+            .iter()
+            .map(|name| {
+                (
+                    name.clone(),
+                    cx.new(|cx| {
+                        InputState::new(w, cx)
+                            .masked(true)
+                            .placeholder("Token for this approval only")
+                            .validate(|s, _| s.len() <= 4096)
+                    }),
+                )
+            })
+            .collect();
+        a.pending = Some(pending);
+        a.message.clear();
+        a.output.clear();
+        self.focus_handle.focus(w);
+    }
+
+    fn approve_access(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let a = &mut self.automation;
+        if a.job.is_some() {
+            return;
+        }
+        let (Some(pending), Some(journal)) = (a.pending.take(), a.journal.clone()) else {
+            return;
+        };
+        let secrets: Credentials = a
+            .credentials
+            .drain(..)
+            .map(|(key, field)| (key, Zeroizing::new(field.read(cx).value().to_string())))
+            .collect();
+        let job = match pending.approve(journal, secrets) {
+            Ok(job) => job,
+            Err(err) => {
+                a.message = format!("Could not start. {err}");
+                return;
+            }
+        };
+        a.job = Some(job);
+        a.message = "Starting…".into();
+        a.tray = Some(tray::Tray::start());
+        a.pump = Some(cx.spawn_in(w, async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                if !weak
+                    .update_in(cx, |app, w, cx| app.pump_automation(w, cx))
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn pump_automation(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let a = &mut self.automation;
+        let Some(job) = a.job.as_ref() else {
+            return false;
+        };
+        let mut show = false;
+        if let Some(action) = a.tray.as_ref().and_then(|tray| tray.poll()) {
+            match action {
+                tray::Action::Show => show = true,
+                tray::Action::Pause => job.pause(true),
+                tray::Action::Resume => job.pause(false),
+                tray::Action::Cancel => job.stop(),
+            }
+            cx.notify();
+        }
+        let done = job.finished();
+        if let Some(progress) = job.progress() {
+            a.message = progress.message;
+            a.output = progress.output;
+            cx.notify();
+        }
+        if done {
+            a.job = None;
+            a.tray = None;
+            self.activity.record(
+                BannerKind::Info,
+                "Automation stopped. Open Automation to see the result.",
+            );
+            cx.notify();
+        }
+        if show {
+            cx.activate(true);
+            w.activate_window();
+            if !matches!(self.hub, Some(Hub::Automation | Hub::Setup)) {
+                self.open_hub(Hub::Automation, w, cx);
+            }
+        }
+        !done
+    }
+
+    pub(super) fn automation_key(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "f9"
+            && !event.keystroke.modifiers.modified()
+            && !event.is_held
+            && w.is_window_active()
+            && self.hub.is_none_or(|p| p == Hub::Automation)
+            && self.modal.is_none()
+            && !self.rail_dialog_open(cx)
+            && matches!(self.view, MainView::Tab(_))
+            && let Some(job) = &self.automation.job
+            && job.shortcut
+        {
+            job.fire();
+            cx.stop_propagation();
+        }
+    }
+
+    pub(super) fn render_automation(&self, cx: &Context<Self>) -> AnyElement {
+        let a = &self.automation;
+        let mut body = div().w_full().flex().flex_col().gap(px(12.));
+        let mut page = "job-editor";
+        let mut content = panel();
+        if let Some(book) = &self.canvas_book {
+            body = body.child(
+                row()
+                    .child(title(book.active().name.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        skin::button("job-projects", "Project tools", Tone::Quiet).on_click(
+                            cx.listener(|app, _, w, cx| app.open_hub(Hub::Projects, w, cx)),
+                        ),
+                    ),
+            );
+        }
+        if !a.message.is_empty() {
+            body = body.child(note(a.message.clone()));
+        }
+        if self.workspace.is_none() {
+            content = content
+                .child(note("Open a workspace for private, per-canvas automation."))
+                .child(row().child(button(
+                    "job-workspace",
+                    "Open workspace",
+                    Tone::Primary,
+                    cx,
+                    |app, w, cx| app.run_hub_action(HubAction::Workspace, w, cx),
+                )));
+        } else if let Some(pending) = &a.pending {
+            page = "job-review";
+            let once = matches!(pending.trigger(), Trigger::Manual);
+            content = content
+                .child(title("Review access"))
+                .child(note(format!(
+                    "{}  ·  up to {} steps per run  ·  60 seconds",
+                    pending.trigger_label(),
+                    pending.review.limit
+                )))
+                .child(note(format!(
+                    "Files are confined to {}",
+                    pending.directory.display()
+                )));
+            if !once {
+                content = content.child(note("Arm this snapshot for up to 100 runs or 30 days. The first error, a canvas switch or closing Aero ends access."));
+            }
+            if pending.review.uses_graph {
+                content = content.child(note("The frozen branch can read its saved inputs. Later steps can send the result outside Aero. Only the automation variable is supplied."));
+            }
+            for (i, scope) in pending.review.scopes.iter().enumerate() {
+                content = content
+                    .child(note(format!("{}   {scope}", i + 1)).text_color(chrome::col(d::TEXT)));
+            }
+            if pending.notifications() {
+                content = content.child(note(
+                    "Show a desktop notification after success or failure.",
+                ));
+            }
+            for (name, input) in &a.credentials {
+                content = content
+                    .child(title(format!("Credential · {name}")))
+                    .child(Input::new(input).w_full());
+            }
+            content = content.child(note("Approval saves this recipe locally. Tokens stay in memory. Stopping cannot reverse completed actions."))
+                .child(row().child(button("job-back","Back to draft",Tone::Secondary,cx,|app,_,_| app.automation.dismiss_review()))
+                .child(button("job-approve",if once {"Approve & run"} else {"Approve & arm"},Tone::Primary,cx,Self::approve_access)));
+        } else if let Some(job) = &a.job {
+            page = "job-monitor";
+            let mut controls = row();
+            if !job.manual {
+                controls = controls.child(button(
+                    "job-pause",
+                    if job.paused() {
+                        "Resume triggers"
+                    } else {
+                        "Pause triggers"
+                    },
+                    Tone::Secondary,
+                    cx,
+                    |app, _, _| {
+                        if let Some(job) = &app.automation.job {
+                            job.pause(!job.paused());
+                        }
+                    },
+                ));
+            }
+            content = content
+                .child(title(if job.paused() {
+                    "Triggers paused"
+                } else {
+                    "Background job"
+                }))
+                .child(note(job.label.clone()))
+                .child(
+                    controls
+                        .child(button(
+                            "job-stop",
+                            "Stop & revoke",
+                            Tone::Destructive,
+                            cx,
+                            |app, _, _| {
+                                if let Some(job) = &app.automation.job {
+                                    job.stop();
+                                }
+                            },
+                        ))
+                        .child(button(
+                            "job-minimize",
+                            "Minimize",
+                            Tone::Quiet,
+                            cx,
+                            |_, w, _| w.minimize_window(),
+                        )),
+                )
+                .child(note(
+                    if a.tray.as_ref().is_some_and(tray::Tray::available) {
+                        "Tray controls available. Closing this page keeps the job active."
+                    } else {
+                        "Return here to manage the job. Closing this page keeps it active."
+                    },
+                ));
+        } else if a.examples {
+            page = "job-examples";
+            content = content.child(title("Start from an example"))
+                .child(note("Each choice replaces the draft in this editor. Check the input, file and destination before approval."))
+                .child(examples(self.editor.read(cx).graph(),cx))
+                .child(row().child(button("job-back","Back to draft",Tone::Quiet,cx,|app,_,_|app.automation.examples=false)));
+        } else if let Some(field) = &a.draft {
+            content = content.child(row().child(title("Recipe")).child(div().flex_1())
+                .child(button("job-examples","Examples",Tone::Secondary,cx,|app,_,_|app.automation.examples=true)))
+                .child(note("Use credential names only. Never paste tokens into the JSON."))
+                .child(Input::new(field).w_full().h(px(195.)).flex_none().mono(cx).text_size(px(13.)).line_height(px(20.)))
+                .child(row()
+                    .child(button("job-review","Review access",Tone::Primary,cx,|app,w,cx|app.prepare_access(false,w,cx)))
+                    .child(button("job-save","Save recipe",Tone::Secondary,cx,|app,w,cx|app.prepare_access(true,w,cx))))
+                .child(note("Use a folder named Aero Data inside this workspace for file steps. Set an unwired Lua input to ${automation} to receive the previous result."));
+        }
+        if !a.output.is_empty() {
+            let mut preview = a.output.chars().take(2048).collect::<String>();
+            if preview.len() < a.output.len() {
+                preview.push('…');
+            }
+            body = body.child(
+                panel()
+                    .child(
+                        row()
+                            .child(title("Latest result"))
+                            .child(div().flex_1())
+                            .child(button(
+                                "job-copy",
+                                "Copy JSON",
+                                Tone::Quiet,
+                                cx,
+                                |app, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        app.automation.output.clone(),
+                                    ))
+                                },
+                            ))
+                            .child(button(
+                                "job-clear",
+                                "Clear",
+                                Tone::Quiet,
+                                cx,
+                                |app, _, _| app.automation.output.clear(),
+                            )),
+                    )
+                    .child(note(preview).mono(cx)),
+            );
+        }
+        hub::content_page(
+            page,
+            "Automation",
+            "Review each run or authorize a temporary trigger. Recipes stay out of project exports.",
+            body.child(content),
+        )
+    }
+}
+
+fn examples(graph: &Graph, cx: &Context<AeroApp>) -> Div {
+    let mut choices = row();
+    for (index,(label,value)) in [
+        ("Read CSV",serde_json::from_str(SAMPLE).unwrap()),
+        ("File → JSON",json!({"steps":[{"call":{"op":"read_file","path":"input.json"}},{"call":{"op":"parse_json"}}]})),
+        ("Save file",json!({"input":"Hello","steps":[{"call":{"op":"create_file","path":"hello.txt"}}]})),
+        ("SQLite → CSV",json!({"steps":[{"call":{"op":"sqlite_rows","path":"data.db","table":"items"}},{"call":{"op":"format_csv"}}]})),
+        ("RSS",json!({"steps":[{"call":{"op":"rss","url":"https://example.org/feed.xml"}}]})),
+        ("HTTPS",json!({"steps":[{"call":{"op":"http_get","url":"https://example.org/data"}}]})),
+        ("GitHub",json!({"steps":[{"call":{"op":"github_issues","owner":"example","repo":"demo","credential":"issues"}}]})),
+        ("Mail draft",json!({"input":{"subject":"Update","body":"Ready for review"},"steps":[{"call":{"op":"mail_draft","to":"team@example.org"}}]})),
+        ("Calendar",json!({"input":{"summary":"Review","start":"2027-01-04T10:00:00Z","end":"2027-01-04T10:30:00Z"},"steps":[{"call":{"op":"calendar_event","path":"review.ics"}}]})),
+        ("Browser",json!({"steps":[{"call":{"op":"open_browser","url":"https://example.org"}}]})),
+        ("Condition & loop",json!({"input":true,"steps":[{"branch":{"pointer":"","equals":true,"then":[{"repeat":{"times":3,"steps":[{"delay_ms":250}]}}],"otherwise":[{"call":{"op":"format_json"}}]}}]})),
+        ("Watch file",json!({"trigger":{"kind":"file","path":"notes.txt"},"steps":[{"retry":{"attempts":3,"wait_ms":250,"steps":[{"call":{"op":"read_file","path":"notes.txt"}}]}}]})),
+        ("Schedule",json!({"trigger":{"kind":"schedule","seconds":60},"notify":true,"steps":[{"delay_ms":100}]})),
+        ("Webhook",json!({"trigger":{"kind":"webhook","port":8025,"credential":"local-hook"},"steps":[{"delay_ms":100}]})),
+        ("F9 shortcut",json!({"trigger":{"kind":"shortcut"},"input":{"ready":true},"steps":[{"pick":"/ready"}]})),
+    ].into_iter().enumerate() {
+        choices = choices.child(button(("job-example",index),label,Tone::Secondary,cx,move|app,w,cx|
+            app.automation.example(serde_json::to_string_pretty(&value).unwrap(),w,cx)));
+    }
+    let mut list = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(choices)
+        .child(title("Run a canvas branch"));
+    let mut branches = row();
+    let mut count = 0;
+    for (i, (node, output)) in graph
+        .nodes()
+        .iter()
+        .filter_map(|n| n.blueprint.as_ref().map(|b| (n, b)))
+        .flat_map(|(n, b)| b.outputs.iter().map(move |o| (n, o)))
+        .take(32)
+        .enumerate()
+    {
+        let text = serde_json::to_string_pretty(
+            &json!({"input":1,"steps":[{"canvas":{"node":node.id,"output":output}}]}),
+        )
+        .unwrap();
+        let label = format!(
+            "{} · {}",
+            node.title.chars().take(32).collect::<String>(),
+            output
+        );
+        branches = branches.child(button(
+            ("job-branch", i),
+            label,
+            Tone::Secondary,
+            cx,
+            move |app, w, cx| app.automation.example(text.clone(), w, cx),
+        ));
+        count += 1;
+    }
+    list = list.child(note(if count == 0 {
+        "Add a LuaJIT function with outputs to this canvas first."
+    } else {
+        "Use one of the first 32 outputs. The branch includes its prerequisites."
+    }));
+    list.child(branches)
+}

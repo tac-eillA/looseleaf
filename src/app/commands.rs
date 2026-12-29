@@ -97,6 +97,14 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
             "",
         ),
         Entry::new(
+            A::Automation,
+            I::Code,
+            "Project",
+            "Automation",
+            "permissions credentials jobs triggers schedule webhook file http rss csv json sqlite github calendar mail",
+            "",
+        ),
+        Entry::new(
             A::Library,
             I::Box,
             "Create",
@@ -690,6 +698,7 @@ impl AeroApp {
                     ("Commands", "Mod+K"),
                     ("Settings", "Mod+,"),
                     ("Help", "F1"),
+                    ("Armed automation", "F9"),
                     ("Graph and chat", "Mod+1 / Mod+2"),
                     ("New chat", "Mod+N"),
                     ("Open graph", "Mod+O"),

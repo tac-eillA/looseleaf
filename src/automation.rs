@@ -22,7 +22,7 @@ use triggers::Trigger;
 use zeroize::Zeroizing;
 
 const MAX_RUNS: u32 = 100;
-const SESSION_LIMIT: Duration = Duration::from_secs(8 * 3600);
+const SESSION_LIMIT: Duration = Duration::from_secs(30 * 24 * 3600);
 pub type Credentials = BTreeMap<String, Zeroizing<String>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +140,7 @@ impl Pending {
             Trigger::Webhook { port, credential } => {
                 format!("POST http://127.0.0.1:{port}/aero · bearer {credential}")
             }
-            Trigger::Shortcut => "When you press F8 in Aero".into(),
+            Trigger::Shortcut => "When you press F9 in Aero".into(),
         }
     }
 

@@ -11,6 +11,7 @@ pub(super) enum Hub {
     Setup,
     Home,
     Projects,
+    Automation,
     Settings,
     Diagnostics,
     Commands,
@@ -23,6 +24,7 @@ pub(super) enum Hub {
 pub(super) enum HubAction {
     Home,
     Projects,
+    Automation,
     Resume,
     Workspace,
     Models,
@@ -55,6 +57,7 @@ impl HubAction {
         Some(match self {
             Self::Home => Hub::Home,
             Self::Projects => Hub::Projects,
+            Self::Automation => Hub::Automation,
             Self::Settings => Hub::Settings,
             Self::Diagnostics => Hub::Diagnostics,
             Self::Help => Hub::Help,
@@ -176,6 +179,7 @@ impl AeroApp {
         self.workspace_menu_open = false;
         self.narrow_rail_open = false;
         self.chat_render.close_history();
+        self.automation.dismiss_review();
         self.projects = Default::default();
         self.hub = Some(page);
         self.recorder = Default::default();
@@ -183,6 +187,7 @@ impl AeroApp {
         self.focus_handle.focus(w);
         match page {
             Hub::Projects => self.prepare_projects(w, cx),
+            Hub::Automation => self.prepare_automation(w, cx),
             Hub::Commands => self.prepare_commands(w, cx),
             Hub::Diagnostics => self.refresh_diagnostics(cx),
             _ => {}
@@ -191,6 +196,7 @@ impl AeroApp {
     }
 
     pub(super) fn close_hub(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.automation.dismiss_review();
         self.projects = Default::default();
         self.hub = None;
         self.recorder = Default::default();
@@ -355,6 +361,7 @@ impl AeroApp {
         let body = match page {
             Hub::Home => self.render_home(w, cx),
             Hub::Projects => self.render_projects(cx),
+            Hub::Automation => self.render_automation(cx),
             Hub::Setup => self.render_setup(w, cx),
             Hub::Commands => self.render_commands(w, cx),
             Hub::Help => self.render_help(w, cx),
@@ -532,12 +539,19 @@ impl AeroApp {
                 compact,
             ));
         if self.workspace.is_some() {
-            work = work.child(row(
-                "Workspace memory",
-                "Review the context included in requests for this project.",
-                link("Edit memory", HubAction::Memory),
-                compact,
-            ));
+            work = work
+                .child(row(
+                    "Automation",
+                    "Review native operations and manage background jobs for this canvas.",
+                    link("Open automation", HubAction::Automation),
+                    compact,
+                ))
+                .child(row(
+                    "Workspace memory",
+                    "Review the context included in requests for this project.",
+                    link("Edit memory", HubAction::Memory),
+                    compact,
+                ));
         } else {
             work = work.child(row(
                 "Workspace",

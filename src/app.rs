@@ -5,6 +5,7 @@
 //! UI. Panel rendering lives in sibling modules under `src/app/`.
 
 mod actions;
+mod automation;
 mod canvas_ops;
 mod canvases;
 mod chat;
@@ -287,6 +288,7 @@ pub struct AeroApp {
     hub: Option<Hub>,
     project_settings: aero::canvases::projects::ProjectSettings,
     projects: projects::Projects,
+    automation: automation::Panel,
     setup: setup::Setup,
     diagnostics: diagnostics::Diagnostics,
     commands: commands::Commands,
@@ -522,6 +524,7 @@ impl AeroApp {
             hub: None,
             project_settings: Default::default(),
             projects: Default::default(),
+            automation: Default::default(),
             setup: Default::default(),
             commands: Default::default(),
             recorder: Default::default(),
@@ -1396,10 +1399,19 @@ impl AeroApp {
         let model = self.model.clone();
         let local = self.local.clone();
         let source_graph = base_graph.clone();
-        let dictate =
-            cx.new(|cx| Dictate::new(model, local, source_graph, self.store.clone(), window, cx));
-        let sub = cx.subscribe(&dictate, |this, _dictate, event: &DictateEvent, cx| {
-            this.on_dictate_event(event, cx);
+        let selected = self.editor.read(cx).selected_node();
+        let chat = self.dictate_chat_target();
+        let dictate = cx.new(|cx| {
+            let mut panel =
+                Dictate::new(model, local, source_graph, self.store.clone(), window, cx);
+            panel.set_destinations(selected, chat.is_some());
+            panel
+        });
+        let sub = cx.subscribe(&dictate, move |this, panel, event: &DictateEvent, cx| {
+            if this.dictate.as_ref() != Some(&panel) {
+                return;
+            }
+            this.on_dictate_event(event, &chat, cx);
         });
         self.dictate = Some(dictate);
         self.dictate_sub = Some(sub);
@@ -1408,8 +1420,78 @@ impl AeroApp {
         cx.notify();
     }
 
-    fn on_dictate_event(&mut self, event: &DictateEvent, cx: &mut Context<Self>) {
+    fn dictate_chat_target(&self) -> Option<(PathBuf, ConversationId)> {
+        let workspace = self.workspace.as_ref()?;
+        Some((workspace.path.clone(), workspace.active_conv?))
+    }
+
+    fn on_dictate_event(
+        &mut self,
+        event: &DictateEvent,
+        chat: &Option<(PathBuf, ConversationId)>,
+        cx: &mut Context<Self>,
+    ) {
         match event {
+            DictateEvent::Draft(_) | DictateEvent::Navigate(_) => {
+                use crate::dictate::{Destination, append_text};
+                let Some(panel) = self.dictate.clone() else {
+                    return;
+                };
+                let (destination, draft) = match event {
+                    DictateEvent::Draft(text) => (Destination::Chat, Some(text.clone())),
+                    DictateEvent::Navigate(destination) => (*destination, None),
+                    _ => unreachable!(),
+                };
+                let chat = chat.clone();
+                self.defer_to_window(cx, move |app, window, cx| {
+                    if app.dictate.as_ref() != Some(&panel) {
+                        return;
+                    }
+                    if app.view != MainView::Dictate
+                        || app.is_canvas_op_busy()
+                        || app.modal.is_some()
+                        || app.is_running()
+                        || app.dictate_base.as_ref() != Some(app.editor.read(cx).graph())
+                        || (draft.is_some()
+                            && (chat.is_none()
+                                || app.chat_nav_pending.is_some()
+                                || app.dictate_chat_target() != chat))
+                    {
+                        panel.update(cx, |panel, cx| {
+                            panel.reject_apply(
+                                "The destination changed. Your transcript is still here.",
+                                cx,
+                            )
+                        });
+                        return;
+                    }
+                    if let Some(text) = draft {
+                        app.prompt_input.update(cx, |input, cx| {
+                            let next = append_text(&input.value(), &text);
+                            let end = gpui_component::input::Position::new(
+                                next.matches('\n').count() as u32,
+                                next.rsplit('\n').next().unwrap_or_default().chars().count() as u32,
+                            );
+                            input.set_value(next, window, cx);
+                            input.set_cursor_position(end, window, cx);
+                        });
+                    }
+                    app.close_dictate(cx);
+                    let tab = if destination == Destination::Chat {
+                        Tab::Chat
+                    } else {
+                        Tab::Graph
+                    };
+                    app.request_tab(tab, window, cx);
+                    match destination {
+                        Destination::Fit => app.editor.update(cx, |editor, cx| editor.fit_view(cx)),
+                        Destination::Show(id) => app
+                            .editor
+                            .update(cx, |editor, cx| editor.reveal_node(id, window, cx)),
+                        Destination::Chat | Destination::Canvas => {}
+                    }
+                });
+            }
             DictateEvent::ChooseModel => {
                 self.defer_to_window(cx, |app, window, cx| {
                     if app.view == MainView::Dictate && app.dictate.is_some() {
@@ -3022,7 +3104,10 @@ impl AeroApp {
     /// `false` to keep the window open (only when work could not be saved).
     fn on_close_requested(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match self.finalize_for_exit(false, cx) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.automation.stop_for_exit();
+                true
+            }
             Err(failures) => {
                 if let Some((title, message)) = failures.into_iter().next() {
                     self.show_message(window, title, message, cx);
@@ -3037,6 +3122,7 @@ impl AeroApp {
     /// independent saves and surface any failure instead of discarding data
     /// silently.
     fn on_app_quit_requested(&mut self, cx: &mut Context<Self>) {
+        self.automation.stop_for_exit();
         let result = self.finalize_for_exit(true, cx);
         // Release native tablet/input proxies while the display still exists.
         self.tablet = None;
@@ -3140,6 +3226,7 @@ impl Render for AeroApp {
             .on_action(cx.listener(Self::on_open_graph_shortcut))
             .on_action(cx.listener(Self::on_save_graph_shortcut))
             .on_action(cx.listener(Self::on_escape_action))
+            .capture_key_down(cx.listener(Self::automation_key))
             .capture_any_mouse_down({
                 let guard = Rc::clone(&self.key_guard);
                 move |_: &MouseDownEvent, _window, _cx| guard.borrow_mut().reset_pointer()

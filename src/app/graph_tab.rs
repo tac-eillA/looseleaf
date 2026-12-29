@@ -1402,6 +1402,11 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) {
         self.invalidate_build_preview();
+        // A replacement document never inherits a job or a pending grant.
+        self.automation = Default::default();
+        if self.hub == Some(super::Hub::Automation) {
+            self.hub = None;
+        }
         let shortcuts = self.editor.read(cx).shortcuts.clone();
         let editor = cx.new(|cx| {
             let mut editor = crate::editor::Editor::new(graph, window, cx);
