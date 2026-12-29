@@ -514,6 +514,12 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     } else {
         spec.node.kind.label()
     };
+    let label = match spec.node.links.first() {
+        Some(link) if w >= 150. => {
+            gpui::SharedString::from(format!("{label} · Link v{}", link.revision))
+        }
+        _ => gpui::SharedString::from(label),
+    };
     let mut footer = div()
         .w_full()
         .flex_none()

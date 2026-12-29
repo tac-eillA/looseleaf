@@ -1,9 +1,12 @@
 //! Functions are portable, editable subgraphs. Authoring uses an isolated
 //! editor so no draft event reaches the active document's autosave or history.
+mod tools;
+mod updates;
 use super::*;
 use crate::editor::{Editor, EditorEvent};
 use crate::graph::Graph;
 use crate::store::{FunctionInfo, SavedFunction};
+use updates::{Review, selected_link};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -28,6 +31,9 @@ struct Draft {
     folder: Entity<InputState>,
     tags: Entity<InputState>,
     favorite: bool,
+    tools: bool,
+    test: Option<Arc<AtomicBool>>,
+    output: Option<String>,
     imported: bool,
     confirm: Option<Confirm>,
 }
@@ -68,7 +74,15 @@ impl Draft {
 pub(super) struct Functions {
     pub(super) page: Page,
     items: Vec<SavedFunction>,
-    rows: Vec<[FocusHandle; 2]>,
+    rows: Vec<[FocusHandle; 3]>,
+    filter: Option<(Entity<InputState>, Subscription)>,
+    visible: Vec<usize>,
+    review: Option<Review>,
+    review_focus: FocusHandle,
+    detach: FocusHandle,
+    test: FocusHandle,
+    tools: FocusHandle,
+    favorite: FocusHandle,
     draft: Option<Draft>,
     pub(super) nodes_tab: FocusHandle,
     pub(super) functions_tab: FocusHandle,
@@ -88,6 +102,14 @@ impl Functions {
             page: Page::Nodes,
             items: vec![],
             rows: vec![],
+            filter: None,
+            visible: vec![],
+            review: None,
+            review_focus: focus(),
+            detach: focus(),
+            test: focus(),
+            tools: focus(),
+            favorite: focus(),
             draft: None,
             nodes_tab: focus(),
             functions_tab: focus(),
@@ -108,7 +130,40 @@ impl Functions {
             .collect();
         self.loaded = true;
         self.items = items;
+        self.refilter(cx);
         self.error = None;
+    }
+
+    fn refilter(&mut self, cx: &App) {
+        let query = self
+            .filter
+            .as_ref()
+            .map(|(field, _)| field.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        self.visible = (0..self.items.len())
+            .filter(|&i| {
+                let f = &self.items[i];
+                query.is_empty()
+                    || (query == "★" && f.info.favorite)
+                    || [&f.name, &f.description, &f.info.folder, &f.info.tags]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&query))
+            })
+            .collect();
+        self.visible.sort_by_key(|&i| !self.items[i].info.favorite);
+    }
+
+    fn link_focus(&self, editor: &Editor, handles: &mut Vec<FocusHandle>) {
+        if let Some(link) = selected_link(editor) {
+            if self
+                .items
+                .iter()
+                .any(|f| f.info.id == link.function && f.info.revision > link.revision)
+            {
+                handles.push(self.review_focus.clone());
+            }
+            handles.push(self.detach.clone());
+        }
     }
 
     pub(super) fn editing(&self) -> bool {
@@ -123,6 +178,7 @@ impl Functions {
 impl Library {
     fn page(&mut self, page: Page) {
         self.functions.page = page;
+        self.functions.review = None;
         self.form = None;
         self.message = None;
         self.scroll = ScrollHandle::new();
@@ -150,14 +206,40 @@ impl Library {
         if self.saving {
             return handles;
         }
+        if state.review.is_some() {
+            handles.extend([
+                app.focus_modal_cancel.clone(),
+                app.focus_modal_primary.clone(),
+            ]);
+            return handles;
+        }
         if state.page == Page::Draft {
             let draft = state.draft.as_ref().expect("function draft");
             handles.extend([
                 app.focus_modal_cancel.clone(),
                 draft.name.focus_handle(cx),
                 draft.description.focus_handle(cx),
-                draft.editor.read(cx).draft_focus(),
+                state.tools.clone(),
             ]);
+            if draft.tools {
+                handles.extend([
+                    draft.folder.focus_handle(cx),
+                    draft.tags.focus_handle(cx),
+                    state.favorite.clone(),
+                ]);
+                let editor = draft.editor.read(cx);
+                if editor.graph().nodes().iter().any(|n| n.blueprint.is_some()) {
+                    handles.push(state.test.clone());
+                }
+                state.link_focus(editor, &mut handles);
+                for (i, item) in state.items.iter().enumerate() {
+                    if draft.can_link(item) {
+                        handles.push(state.rows[i][2].clone());
+                    }
+                }
+            } else {
+                handles.push(draft.editor.read(cx).draft_focus());
+            }
             if draft.original.is_some() {
                 handles.push(self.remove.clone());
             }
@@ -179,7 +261,20 @@ impl Library {
                 handles.push(state.upstream.clone());
             }
             handles.push(state.import.clone());
-            handles.extend(state.rows.iter().flatten().cloned());
+            state.link_focus(editor, &mut handles);
+            if !state.items.is_empty()
+                && let Some((field, _)) = &state.filter
+            {
+                handles.push(field.focus_handle(cx));
+            }
+            for &i in &state.visible {
+                let [edit, copy, link] = state.rows[i].clone();
+                handles.push(edit);
+                if !state.items[i].info.id.is_nil() {
+                    handles.push(link);
+                }
+                handles.push(copy);
+            }
         }
         handles
     }
@@ -187,9 +282,9 @@ impl Library {
     pub(super) fn reveal_function(&self, focus: &FocusHandle) {
         let index = self
             .functions
-            .rows
+            .visible
             .iter()
-            .position(|pair| pair.contains(focus));
+            .position(|&i| self.functions.rows[i].contains(focus));
         self.scroll.scroll_to_item(index.map_or(0, |i| i + 2));
     }
 
@@ -242,7 +337,7 @@ impl Library {
                             lib.page(page);
                             app.focus_modal_primary.focus(w);
                             if page == Page::Functions {
-                                app.load_functions(cx);
+                                app.load_functions(w, cx);
                             }
                             cx.notify();
                         }
@@ -265,7 +360,7 @@ enum Start {
 impl AeroApp {
     // Loading a library validates embedded images. Defer that work until
     // the Functions tab is opened, even for a quick visit to the node form.
-    fn load_functions(&mut self, cx: &mut Context<Self>) {
+    fn load_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Modal::Library(lib)) = &mut self.modal else {
             return;
         };
@@ -276,6 +371,20 @@ impl AeroApp {
             return;
         };
         lib.functions.requested = true;
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a name, folder or tag"));
+        let events = cx.subscribe(
+            &filter,
+            |app, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change)
+                    && let Some(Modal::Library(lib)) = &mut app.modal
+                {
+                    lib.functions.refilter(cx);
+                    cx.notify();
+                }
+            },
+        );
+        lib.functions.filter = Some((filter, events));
         let id = lib.id;
         cx.spawn(async move |weak, cx| {
             let result = cx.background_spawn(async move { store.functions() }).await;
@@ -406,6 +515,8 @@ impl AeroApp {
                 EditorEvent::Changed => {
                     if let Some(draft) = lib.functions.draft.as_mut() {
                         draft.confirm = None;
+                        draft.clear_test();
+                        lib.functions.review = None;
                     }
                     lib.message = None;
                 }
@@ -435,6 +546,9 @@ impl AeroApp {
             folder: field(item.info.folder, "Folder", cx, window),
             tags: field(item.info.tags, "Tags, separated by commas", cx, window),
             favorite: item.info.favorite,
+            tools: false,
+            test: None,
+            output: None,
             original,
             imported,
             confirm: None,
@@ -453,6 +567,9 @@ impl AeroApp {
             return;
         }
         lib.page(Page::Draft);
+        if let Some(draft) = &mut lib.functions.draft {
+            draft.tools = false;
+        }
         editor.read(cx).focus_canvas(window);
         cx.notify();
     }
@@ -478,7 +595,12 @@ impl AeroApp {
             self.return_to_draft(window, cx);
             return true;
         }
-        if draft.dirty(cx) {
+        if lib.functions.review.take().is_some() {
+            lib.scroll = ScrollHandle::new();
+        } else if draft.tools {
+            draft.tools = false;
+            draft.editor.read(cx).focus_canvas(window);
+        } else if draft.dirty(cx) {
             draft.confirm = if draft.confirm == Some(Confirm::Discard) {
                 None
             } else {
@@ -494,7 +616,13 @@ impl AeroApp {
         true
     }
 
-    fn place_function(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+    fn place_function(
+        &mut self,
+        index: usize,
+        linked: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(Modal::Library(lib)) = &self.modal else {
             return;
         };
@@ -504,9 +632,21 @@ impl AeroApp {
         let Some(item) = lib.functions.items.get(index) else {
             return;
         };
-        let result = self
-            .editor
-            .update(cx, |editor, cx| editor.place_function(&item.graph, w, cx));
+        let target = lib
+            .functions
+            .editor()
+            .unwrap_or_else(|| self.editor.clone());
+        let result = target.update(cx, |editor, cx| {
+            if !linked {
+                return editor.place_function(&item.graph.independent_copy(), w, cx);
+            }
+            let next =
+                editor
+                    .graph()
+                    .insert_linked(&item.graph, item.info.id, item.info.revision)?;
+            editor.commit_placement(next, w, cx);
+            Ok(())
+        });
         self.finish_library_placement(result, w, cx);
     }
 }
@@ -661,6 +801,9 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let state = &lib.functions;
+        if state.review.is_some() {
+            return self.review_panel(lib, body, cx);
+        }
         let editor = self.editor.read(cx);
         let enabled = !lib.saving && state.loaded;
         let has_nodes = editor.graph().node_count() != 0;
@@ -757,6 +900,9 @@ impl AeroApp {
         if let Some(error) = &state.error {
             return body.child(hint(error.clone()).text_color(rgb(d::DANGER)));
         }
+        if let Some(row) = self.link_controls(lib, editor, cx) {
+            body = body.child(row);
+        }
         if state.items.is_empty() {
             return body.child(
                 div()
@@ -777,9 +923,43 @@ impl AeroApp {
                     )),
             );
         }
-        body = body.child(caption("Saved functions"));
-        for (i, (item, focus)) in state.items.iter().zip(&state.rows).enumerate() {
-            let info = summary(&item.graph);
+        if let Some((filter, _)) = &state.filter {
+            body = body.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(caption("Saved functions"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(filter).w_full().h(px(28.)).text_size(px(12.))),
+                    ),
+            );
+        }
+        if state.visible.is_empty() {
+            return body.child(hint("No matching functions."));
+        }
+        for &i in &state.visible {
+            let item = &state.items[i];
+            let focus = &state.rows[i];
+            let version = if item.info.id.is_nil() {
+                "Save to enable links".to_owned()
+            } else {
+                format!("v{}", item.info.revision)
+            };
+            let info = [
+                version,
+                item.info.folder.clone(),
+                item.info.tags.clone(),
+                summary(&item.graph),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
             let signature = if item.description.is_empty() {
                 info
             } else {
@@ -804,7 +984,14 @@ impl AeroApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(caption(item.name.clone()).truncate())
+                        .child(
+                            caption(if item.info.favorite {
+                                format!("★ {}", item.name)
+                            } else {
+                                item.name.clone()
+                            })
+                            .truncate(),
+                        )
                         .child(hint(signature).truncate()),
                 )
                 .child(icon(UiIcon::Pencil, 15., rgb(d::TERTIARY)));
@@ -818,6 +1005,29 @@ impl AeroApp {
                         .child(with_focus(open, &focus[0]).on_click(cx.listener(
                             move |app, _, w, cx| app.start_function(Start::Saved(i), w, cx),
                         )))
+                        .when(!item.info.id.is_nil(), |row| {
+                            row.child(
+                                with_focus(
+                                    button(
+                                        ("link-function", i),
+                                        "Link",
+                                        None,
+                                        Tone::Secondary,
+                                        enabled,
+                                        32.,
+                                    ),
+                                    &focus[2],
+                                )
+                                .tooltip(chrome::hint(
+                                    "Place a pinned snapshot and review future updates",
+                                ))
+                                .when(enabled, |b| {
+                                    b.on_click(cx.listener(move |app, _, w, cx| {
+                                        app.place_function(i, true, w, cx)
+                                    }))
+                                }),
+                            )
+                        })
                         .child(
                             with_focus(
                                 button(
@@ -831,9 +1041,9 @@ impl AeroApp {
                                 &focus[1],
                             )
                             .when(enabled, |b| {
-                                b.on_click(
-                                    cx.listener(move |app, _, w, cx| app.place_function(i, w, cx)),
-                                )
+                                b.on_click(cx.listener(move |app, _, w, cx| {
+                                    app.place_function(i, false, w, cx)
+                                }))
                             }),
                         ),
                 );
@@ -861,7 +1071,7 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let draft = lib.functions.draft.as_ref().expect("function draft");
-        let enabled = !lib.saving;
+        let enabled = !lib.saving && lib.functions.review.is_none();
         let compact = max_w < px(690.);
         // On a short display use the overlay's 12 px margin on both axes.
         let max_h = if max_h < px(480.) {
@@ -901,7 +1111,44 @@ impl AeroApp {
             .child(back)
             .child(caption(title))
             .child(div().flex_1())
-            .child(hint(summary(draft.editor.read(cx).graph())))
+            .when(!compact, |header| {
+                header.child(hint(summary(draft.editor.read(cx).graph())))
+            })
+            .child(
+                with_focus(
+                    button(
+                        "draft-tools-toggle",
+                        if draft.tools {
+                            "Editor"
+                        } else {
+                            "Details & test"
+                        },
+                        None,
+                        Tone::Secondary,
+                        enabled,
+                        30.,
+                    ),
+                    &lib.functions.tools,
+                )
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(|app, _, w, cx| {
+                        if let Some(Modal::Library(lib)) = &mut app.modal
+                            && let Some(draft) = &mut lib.functions.draft
+                        {
+                            draft.tools = !draft.tools;
+                            lib.scroll = ScrollHandle::new();
+                            lib.message = None;
+                            draft.confirm = None;
+                            if draft.tools {
+                                draft.folder.focus_handle(cx).focus(w);
+                            } else {
+                                draft.editor.read(cx).focus_canvas(w);
+                            }
+                            cx.notify();
+                        }
+                    }))
+                }),
+            )
             .child(close);
         let field = |input: &Entity<InputState>| {
             div().flex_1().min_w_0().child(
@@ -936,8 +1183,11 @@ impl AeroApp {
             .min_h_0()
             .overflow_hidden()
             .occlude()
-            .child(draft.editor.clone())
-            .when(!enabled, |pane| {
+            .when(draft.tools, |pane| {
+                pane.child(self.draft_tools(lib, draft, cx))
+            })
+            .when(!draft.tools, |pane| pane.child(draft.editor.clone()))
+            .when(lib.saving, |pane| {
                 pane.child(div().absolute().inset_0().occlude())
             });
         let mut footer = modal_footer();
@@ -1057,6 +1307,9 @@ impl AeroApp {
             .when_some(lib.message.as_deref().or(note), |frame, note| {
                 frame.child(
                     div()
+                        .id("function-note")
+                        .max_h(px(68.))
+                        .overflow_y_scroll()
                         .flex_none()
                         .px(px(16.))
                         .py(px(9.))
@@ -1067,7 +1320,7 @@ impl AeroApp {
                         ),
                 )
             })
-            .child(footer);
+            .when(lib.functions.review.is_none(), |frame| frame.child(footer));
         chrome::dialog_overlay("function-overlay")
             .child(frame)
             .into_any_element()

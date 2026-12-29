@@ -2251,7 +2251,12 @@ impl Editor {
 
     /// A multi-node placement is one edit, including the automatic re-fit
     /// when undoing or redoing it. Never run the newly placed nodes.
-    fn commit_placement(&mut self, next: Graph, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit_placement(
+        &mut self,
+        next: Graph,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.history.record_with_fit(self.graph.clone(), None, true);
         self.replace_graph(next);
         self.selection = Selection::None;
