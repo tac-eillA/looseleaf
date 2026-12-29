@@ -265,27 +265,54 @@ tab for individual LuaJIT templates and examples.
   pins and edit their inputs in the inspector. The draft has its own undo
   history. Changes here leave the current canvas untouched.
 
-Give the function a name and choose **Save function**. In any workspace,
-choose **Add to canvas** beside its name. Aero places an editable copy
-beside existing content, preserving relative positions, source, named pins,
-input values and attached images. Connect any free pins to the rest of the
-canvas. One undo removes the entire insertion. Editing or deleting the saved
-function leaves existing copies alone.
+Open **Details & test** to set a folder, comma-separated tags and a
+favorite. Favorites appear first. Search by name, description, folder or
+tag in **Functions**. Before saving, check **Exposed pins** for the free
+inputs and outputs of each step. Wiring two pins removes them from this
+list. The cards and pins remain accessible when you place the function.
+
+Use **Editor** to enter disposable input values in the inspector. Return
+to **Details & test** and choose **Test draft** to run executable cards
+in the local LuaJIT sandbox. Tests use draft inputs and never fetch live
+feeds or read workspace variables. Results stay in the draft. Changing
+the graph clears them.
+
+Give the function a name and choose **Save function**. Each subsequent
+save advances its revision. Open and save an older library item once to
+enable links. Choose how to use it in any workspace.
+
+- **Add to canvas** creates an independent editable copy, including nested
+  steps. It keeps the layout, Lua, named pins, input values and images.
+- **Link** places a pinned snapshot. It works offline even if the library
+  entry is later removed. Saving a new revision never changes a canvas.
+- In another draft, choose **Details & test → Link in draft** to add a
+  dependency. Functions can nest up to 16 levels and cannot include
+  themselves. Update a dependency in its parent draft and save that parent
+  before updating the parent's instances.
+
+Select a linked card and open **Library → Functions** or, inside a draft,
+**Details & test**. **Review update** shows what will change, including
+local edits that would be replaced. Check the Lua, pins and wires. Choose
+**Cancel** to keep the old version or **Apply update** to replace that
+instance. Matching cards keep their positions and existing input values.
+Aero blocks changes that would break an outside wire. Choose **Detach**
+to keep the entire instance as an independent copy. Placement, updates
+and detaching each take one undo step.
 
 ![A three-node reading workflow open in its own function draft](function-draft.png)
 
 ### Share a function
 
 Open a saved function, choose **Export…**, review the warning, then choose
-**Choose file…**. The JSON includes code, literal input values and images.
-Remove private data before sharing. You can export a draft without changing
-the library.
+**Choose file…**. The JSON includes code, literal input values, images,
+organization labels and pinned dependencies. Remove private data before
+sharing. You can export a draft without changing the library.
 
 Choose **Import…** in the Functions tab to review a file. Inspect the nodes
 and Lua source before saving or running it. Use a new name if the library
 already has that name. **Save function** adds the imported copy to the
-library. Importing, saving and placing a function never execute it. Use the
-canvas run control when you are ready to test it.
+library with a new identity. Importing, saving and placing a function never
+execute it. Use **Test draft** or a canvas run control when ready.
 
 ## Defaults, model routes and provider boundaries
 
