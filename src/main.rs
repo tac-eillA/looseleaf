@@ -18,6 +18,7 @@ mod node_generation;
 mod picker;
 mod rail;
 mod reading;
+mod routing;
 mod selection;
 mod skin;
 mod tablet;
@@ -79,6 +80,13 @@ fn main() {
         }
     };
     shutdown_runtime();
+    // Wait for sandbox and agent children to exit before swapping our executable.
+    if code == 0 && aero::updates::install_on_exit().is_err() {
+        report_error(
+            "Aero update failed",
+            "Aero could not safely replace the installed executable. Check the installation and try again.",
+        );
+    }
     if code != 0 {
         std::process::exit(code);
     }

@@ -464,6 +464,11 @@ impl AeroApp {
             .flex()
             .flex_wrap()
             .gap(px(8.))
+            .child(
+                skin::button("diagnostic-log", "Agent log", Tone::Secondary)
+                    .tab_index(0)
+                    .on_click(cx.listener(|app, _, w, cx| app.open_hub(Hub::Supervision, w, cx))),
+            )
             .child(refresh)
             .child(copy);
         let notice = "These local checks don’t run agents, contact servers or access the microphone. The report excludes paths, credentials and project content.";

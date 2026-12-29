@@ -12,6 +12,10 @@ pub(super) enum Hub {
     Home,
     Projects,
     Automation,
+    Routing,
+    Updates,
+    GitReview,
+    Supervision,
     Settings,
     Diagnostics,
     Commands,
@@ -25,6 +29,10 @@ pub(super) enum HubAction {
     Home,
     Projects,
     Automation,
+    Routing,
+    Updates,
+    GitReview,
+    Supervision,
     Resume,
     Workspace,
     Models,
@@ -58,6 +66,10 @@ impl HubAction {
             Self::Home => Hub::Home,
             Self::Projects => Hub::Projects,
             Self::Automation => Hub::Automation,
+            Self::Routing => Hub::Routing,
+            Self::Updates => Hub::Updates,
+            Self::GitReview => Hub::GitReview,
+            Self::Supervision => Hub::Supervision,
             Self::Settings => Hub::Settings,
             Self::Diagnostics => Hub::Diagnostics,
             Self::Help => Hub::Help,
@@ -188,6 +200,7 @@ impl AeroApp {
         match page {
             Hub::Projects => self.prepare_projects(w, cx),
             Hub::Automation => self.prepare_automation(w, cx),
+            Hub::GitReview => self.prepare_git_review(cx),
             Hub::Commands => self.prepare_commands(w, cx),
             Hub::Diagnostics => self.refresh_diagnostics(cx),
             _ => {}
@@ -362,6 +375,15 @@ impl AeroApp {
             Hub::Home => self.render_home(w, cx),
             Hub::Projects => self.render_projects(cx),
             Hub::Automation => self.render_automation(cx),
+            Hub::GitReview => self.render_git_review(cx),
+            Hub::Supervision => self.supervision_page(cx),
+            Hub::Updates => self.render_updates(cx),
+            Hub::Routing => content_page(
+                "role-routes",
+                "Model routing",
+                "Pin a model to a role or follow the model picker. Pins apply across workspaces.",
+                self.routing_page(cx),
+            ),
             Hub::Setup => self.render_setup(w, cx),
             Hub::Commands => self.render_commands(w, cx),
             Hub::Help => self.render_help(w, cx),
@@ -533,6 +555,12 @@ impl AeroApp {
                 compact,
             ))
             .child(row(
+                "Model routing",
+                "Choose models for individual roles, discover local servers and test inference.",
+                link("Model routing", HubAction::Routing),
+                compact,
+            ))
+            .child(row(
                 "Speech recognition",
                 "Manage local models, downloads and CPU or GPU preferences in Dictate.",
                 link("Open Dictate", HubAction::Dictate),
@@ -540,6 +568,12 @@ impl AeroApp {
             ));
         if self.workspace.is_some() {
             work = work
+                .child(row(
+                    "Git and checkpoints",
+                    "Inspect this workspace and review files changed during builds.",
+                    link("Review changes", HubAction::GitReview),
+                    compact,
+                ))
                 .child(row(
                     "Automation",
                     "Review native operations and manage background jobs for this canvas.",
@@ -589,6 +623,12 @@ impl AeroApp {
                         compact,
                     ))
                     .child(row(
+                        "Aero updates",
+                        "Check for a stable release and read the changelog.",
+                        link("Updates", HubAction::Updates),
+                        compact,
+                    ))
+                    .child(row(
                         "Keyboard shortcuts",
                         "Change canvas keys or restore their defaults.",
                         link("Edit shortcuts", HubAction::Shortcuts),
@@ -611,6 +651,14 @@ impl AeroApp {
 
     fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex().flex_col().gap(px(8.));
+        body = body.child(row(
+            "Agent tasks",
+            "Live tool events, usage and a safe session log.",
+            skin::button("activity-tasks", "Open tasks", Tone::Secondary)
+                .tab_index(0)
+                .on_click(cx.listener(|app, _, w, cx| app.open_hub(Hub::Supervision, w, cx))),
+            false,
+        ));
         if self.activity.0.is_empty() {
             body = body.child(
                 skin::well()

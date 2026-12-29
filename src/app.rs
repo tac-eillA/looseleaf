@@ -13,6 +13,7 @@ mod chrome;
 mod commands;
 mod diagnostics;
 mod dialogs;
+mod git_review;
 mod graph_tab;
 mod home;
 mod hub;
@@ -22,9 +23,12 @@ mod persist;
 mod projects;
 mod reading_plan;
 mod remap;
+mod routing;
 mod setup;
 mod state;
+mod supervision;
 mod ui;
+mod updates;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -289,6 +293,9 @@ pub struct AeroApp {
     project_settings: aero::canvases::projects::ProjectSettings,
     projects: projects::Projects,
     automation: automation::Panel,
+    git_review: git_review::GitReview,
+    routing: routing::Routing,
+    updates: updates::Updates,
     setup: setup::Setup,
     diagnostics: diagnostics::Diagnostics,
     commands: commands::Commands,
@@ -525,6 +532,9 @@ impl AeroApp {
             project_settings: Default::default(),
             projects: Default::default(),
             automation: Default::default(),
+            git_review: Default::default(),
+            routing: Default::default(),
+            updates: Default::default(),
             setup: Default::default(),
             commands: Default::default(),
             recorder: Default::default(),
@@ -847,6 +857,7 @@ impl AeroApp {
                         self.store_error = None;
                         let fresh = self.load_setup(window, cx);
                         self.load_shortcuts(&store, cx);
+                        self.load_routes(cx);
                         self.apply_loaded_settings(&settings, window, cx);
                         if fresh {
                             self.open_hub(Hub::Setup, window, cx);
@@ -1116,6 +1127,15 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if (from_dictate || self.selection.is_some())
+            && self.role_is_fixed(crate::routing::Role::Proposal)
+        {
+            self.info(
+                "Proposals have a separate model. Open Settings → Model routing to change it.",
+                cx,
+            );
+            return;
+        }
         // Recover from any stale picker entity/subscription before checking
         // whether a picker can open, so the model chip can never wedge.
         self.repair_picker_state();
@@ -1195,6 +1215,7 @@ impl AeroApp {
                     format!("Model set to {}", model_display_label(&self.model)),
                     cx,
                 );
+                let (model, local) = self.routed(crate::routing::Role::Proposal);
                 if let Some(selection) = selection_entity {
                     selection.update(cx, |selection, cx| {
                         selection.set_model(model.clone(), local.clone(), cx);
@@ -1396,8 +1417,7 @@ impl AeroApp {
             self.return_tab = tab;
         }
         let base_graph = self.editor.read(cx).graph().clone();
-        let model = self.model.clone();
-        let local = self.local.clone();
+        let (model, local) = self.routed(crate::routing::Role::Proposal);
         let source_graph = base_graph.clone();
         let selected = self.editor.read(cx).selected_node();
         let chat = self.dictate_chat_target();
@@ -1737,8 +1757,8 @@ impl AeroApp {
             self.return_tab = tab;
         }
         let base_graph = self.editor.read(cx).graph().clone();
-        let model = self.model.clone();
-        let local = self.local.clone();
+        let (model, local) = self.routed(crate::routing::Role::Proposal);
+        let readiness = selection::model_readiness(&model);
         let selection =
             cx.new(|cx| Selection::new(base_graph, region, zoom, model, local, window, cx));
         let sub = cx.subscribe(
@@ -1756,7 +1776,6 @@ impl AeroApp {
         });
         cx.notify();
 
-        let readiness = selection::model_readiness(&self.model);
         if readiness != ModelReadiness::Ready {
             self.open_picker(window, cx);
             if self.view == MainView::Picker {
@@ -2332,10 +2351,12 @@ impl AeroApp {
         self.workspace_menu_open = false;
         self.run_counter = self.run_counter.wrapping_add(1);
         let id = self.run_counter;
-        let run = agent::start(request);
+        let model = request.model.clone();
+        let run = agent::start_supervised(request, self.git_review.history.clone());
         self.run = Some(ActiveRun {
             id,
             run,
+            model,
             workspace,
             conversation,
             user_entry,
@@ -2440,6 +2461,19 @@ impl AeroApp {
         };
         self.run_task = None;
         let stopped = run.cancelled;
+        if run.mode == ComposerMode::Build
+            && !stopped
+            && !run.storage_stopped
+            && !run
+                .segments
+                .iter()
+                .any(|s| matches!(s, LiveSegment::Error(_)))
+        {
+            self.info(
+                "Build finished. Open Tasks → Git and checkpoints to review files.",
+                cx,
+            );
+        }
         let entries = run.transcript_entries(stopped);
         let workspace = run.workspace.clone();
         let conversation = run.conversation;

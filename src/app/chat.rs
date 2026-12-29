@@ -2046,8 +2046,11 @@ impl AeroApp {
         });
         let meta_natural =
             ui::text_width(window, cx, &meta_text, px(12.), FontWeight::NORMAL, false) / px(1.);
-        let (title_budget, meta_budget) =
-            toolbar_text_budgets(layout.toolbar_inner_width, badge_width, meta_natural);
+        let (title_budget, meta_budget) = toolbar_text_budgets(
+            (layout.toolbar_inner_width - 78.).max(0.),
+            badge_width,
+            meta_natural,
+        );
         let title = self.chat_render.elide_sidebar_text(
             window,
             cx,
@@ -2150,6 +2153,14 @@ impl AeroApp {
                             .line_height(px(15.))
                             .text_color(token(d::TERTIARY))
                             .child(meta),
+                    )
+                    .child(
+                        skin::button("chat-tasks", "Tasks", Tone::Quiet)
+                            .tab_index(0)
+                            .tooltip(chat_tip("Review agent tasks, tool calls and costs"))
+                            .on_click(cx.listener(|app, _, w, cx| {
+                                app.open_hub(super::Hub::Supervision, w, cx)
+                            })),
                     ),
             )
     }
@@ -3074,7 +3085,8 @@ impl AeroApp {
         let input_value = self.prompt_input.read(cx).value();
         let input_empty = input_value.is_empty();
         let has_text = !input_value.trim().is_empty();
-        let model_ready = !self.model.id.trim().is_empty();
+        let (routed_model, _) = self.routed(self.composer_mode.role());
+        let model_ready = !routed_model.id.trim().is_empty();
         let can_send = has_workspace && !running && has_text && model_ready;
         let focused = self.prompt_focused;
         let modifier = if cfg!(target_os = "macos") {
@@ -3094,6 +3106,11 @@ impl AeroApp {
             .is_some_and(|conversation| {
                 has_build_history(&conversation.name, &conversation.entries)
             });
+        let route_hint = format!(
+            "Read-only · {} · {}",
+            routed_model.source.title(),
+            model_display_label(&routed_model)
+        );
         let mode_hint = if running {
             "Chat, workspace and model are locked during this run."
         } else if mode == ComposerMode::Build {
@@ -3101,7 +3118,7 @@ impl AeroApp {
         } else if graph_build_history {
             "The next message is read-only. The earlier build had edit access."
         } else {
-            "Read-only access"
+            route_hint.as_str()
         };
         let hint = || {
             div()
@@ -3115,7 +3132,10 @@ impl AeroApp {
                 } else {
                     d::TERTIARY
                 }))
-                .child(mode_hint)
+                .when(mode == ComposerMode::Ask && !graph_build_history, |s| {
+                    s.truncate()
+                })
+                .child(mode_hint.to_owned())
         };
         let segment =
             |id: &'static str, seg_mode: ComposerMode, label: &'static str, glyph: UiIcon| {
@@ -3302,22 +3322,18 @@ impl AeroApp {
                     .min_w(px(0.))
                     .when(!layout.stacked_hint, |row| row.child(hint())),
             )
-            .when(
-                can_send
-                    && mode == ComposerMode::Ask
-                    && !graph_build_history
-                    && !layout.stacked_hint,
-                |row| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.5))
-                            .line_height(px(16.))
-                            .text_color(token(d::TERTIARY))
-                            .child(format!("{modifier}+Enter")),
-                    )
-                },
-            )
+            .when(can_send && mode == ComposerMode::Ask, |row| {
+                row.child(
+                    skin::button("chat-preview", "Context", Tone::Secondary)
+                        .tab_index(0)
+                        .tooltip(chat_tip(
+                            "Review the model, memory, history and message before sending",
+                        ))
+                        .on_click(cx.listener(|app, _, w, cx| {
+                            app.prepare_chat(ChatIntent::Preview, w, cx)
+                        })),
+                )
+            })
             .child(action_button);
 
         let card_shadow = vec![BoxShadow {
@@ -3442,7 +3458,16 @@ impl AeroApp {
     }
 
     pub(super) fn send_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal.is_some() || self.view != MainView::Tab(Tab::Chat) {
+        self.prepare_chat(ChatIntent::Send, window, cx);
+    }
+
+    pub(super) fn prepare_chat(
+        &mut self,
+        intent: ChatIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.is_some() || self.hub.is_some() || self.view != MainView::Tab(Tab::Chat) {
             return;
         }
         if self.rail_dialog_open(cx) {
@@ -3519,7 +3544,9 @@ impl AeroApp {
             self.info("Choose a workspace folder before sending a message.", cx);
             return;
         }
-        if self.model.id.trim().is_empty() {
+        let mode = self.composer_mode;
+        let (model, local) = self.routed(mode.role());
+        if model.id.trim().is_empty() {
             self.model_attention = true;
             if self.model_discovering {
                 self.info(
@@ -3579,201 +3606,6 @@ impl AeroApp {
                 return;
             }
         };
-        let ws_name = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.name.clone())
-            .unwrap_or_default();
-
-        if self.composer_mode == ComposerMode::Build {
-            // Workspace Build is never implicit: confirm the actual folder,
-            // model and command/file access before anything is dispatched.
-            let conversation_id = conv_id;
-            let pending = ConfirmKind::BuildSend {
-                workspace: ws_path,
-                workspace_name: ws_name,
-                conversation: conversation_id,
-                prompt,
-                model_label: model_display_label(&self.model),
-                source_label: source_title(&self.model.source).to_string(),
-                tools_note: super::graph_tab::build_tools_note(&self.model.source).to_string(),
-            };
-            self.modal_sub = None;
-            self.modal = Some(Modal::Confirm(ConfirmDialog { kind: pending }));
-            self.workspace_menu_open = false;
-            self.focus_handle.focus(window);
-            cx.notify();
-            return;
-        }
-
-        // Ask mode is read-only and sends directly.
-        self.dispatch_prompt(ws_path, conv_id, prompt, ComposerMode::Ask, window, cx);
-    }
-
-    /// Build the real context and dispatch a chat message. Runs only after all
-    /// validation and any required Build confirmation succeeded. The composer
-    /// text is cleared only once the run has actually started.
-    pub(super) fn dispatch_prompt(
-        &mut self,
-        ws_path: PathBuf,
-        mut conv_id: ConversationId,
-        prompt: String,
-        mode: ComposerMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.modal.is_some() {
-            self.error(
-                "A dialog is open, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.is_dictating() {
-            self.error(
-                "Dictate is open, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            return;
-        }
-        if self.is_selecting() {
-            self.error(
-                "A captured region is open, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            return;
-        }
-        if self.is_action_busy() {
-            self.error(
-                "An action is open or being prepared, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            return;
-        }
-        if let Some(block) =
-            transition_prompt_block(self.is_transition_busy(), self.is_canvas_op_busy())
-        {
-            let reason = match block {
-                TransitionPromptBlock::WorkspaceOrGraph => {
-                    "A workspace or graph change is still in progress"
-                }
-                TransitionPromptBlock::CanvasOp => "A canvas operation is still in progress",
-            };
-            self.error(
-                format!(
-                    "{reason}, so the message wasn't sent. Your draft is still in the composer."
-                ),
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.is_running() {
-            self.error(
-                "A reply is already in progress, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            return;
-        }
-        if self.chat_nav_pending.is_some() {
-            self.error(
-                "A chat change is still in progress, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.memory_save.is_some() {
-            self.error(
-                "Workspace memory is still being saved, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.chat_write.is_some() {
-            self.error(
-                "The previous reply is still being saved, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.store.is_none() {
-            self.error(
-                "Local storage is unavailable, so the message wasn't sent.",
-                cx,
-            );
-            return;
-        }
-        let Some(ws) = self.workspace.as_ref() else {
-            self.error("No workspace is open, so the message wasn't sent.", cx);
-            return;
-        };
-        if ws.path != ws_path {
-            self.error(
-                "The workspace changed, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if ws.active_conv != Some(conv_id) {
-            self.error(
-                "The chat changed, so the message wasn't sent. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if self.model.id.trim().is_empty() {
-            self.model_attention = true;
-            self.error(
-                "Choose a model before sending a message. Your draft is still in the composer.",
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        if let Err(err) = self.flush_pending(cx) {
-            self.error(
-                format!(
-                    "The previous reply still couldn't be saved ({err}), so this message was not sent. Your draft is still in the composer."
-                ),
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-        // The flush may have continued this chat into a new conversation id.
-        // Rebind to the current active chat after the successful flush while
-        // preserving the workspace stale guard and the composer draft.
-        match rebind_active_conversation(self.workspace.as_ref(), &ws_path) {
-            Ok(rebound) => conv_id = rebound,
-            Err(err) => {
-                self.error(err, cx);
-                self.focus_prompt(window, cx);
-                return;
-            }
-        }
-        let limits = self
-            .store
-            .as_ref()
-            .map(Store::conversation_limits)
-            .unwrap_or_default();
-        if !prompt_fits_turn_storage(&prompt, limits) {
-            self.error(
-                format!(
-                    "This message is too large to store safely in a local chat (the {} MiB storage budget includes JSON escaping and chat metadata). Nothing was sent; your draft is still in the composer.",
-                    (limits.max_bytes / (1024 * 1024)).max(1)
-                ),
-                cx,
-            );
-            self.focus_prompt(window, cx);
-            return;
-        }
-
         // Context = guidance + saved workspace memory + compacted history of
         // this chat only + the new prompt in full. Use the already-loaded
         // in-memory transcript instead of re-reading a potentially huge chat
@@ -3824,15 +3656,38 @@ impl AeroApp {
                 &ContextLimits::default(),
             )
         };
-        let request = agent::Request {
-            model: self.model.clone(),
-            workspace: ws_path,
-            prompt: context.render(),
-            images: Vec::new(),
-            access: mode.access(),
-            local: self.local.clone(),
+        let review = ChatReview {
+            request: agent::Request {
+                model,
+                workspace: ws_path,
+                prompt: context.render(),
+                images: Vec::new(),
+                access: mode.access(),
+                local,
+            },
+            conversation: conv_id,
+            history_count: context.history.len(),
+            omitted: context.omitted_history,
         };
-
+        match intent.permits(&review) {
+            Ok(true) => (),
+            Ok(false) => {
+                self.modal_sub = None;
+                self.modal = Some(Modal::Confirm(ConfirmDialog {
+                    kind: ConfirmKind::ChatSend(Box::new(review)),
+                }));
+                self.workspace_menu_open = false;
+                self.focus_handle.focus(window);
+                cx.notify();
+                return;
+            }
+            Err(reason) => {
+                self.error(reason, cx);
+                self.focus_prompt(window, cx);
+                return;
+            }
+        }
+        let request = review.request;
         // Start the run first; only clear the composer once dispatch succeeded
         // so a refused send preserves the draft for recovery.
         let user_entry = TranscriptEntry::user(prompt);

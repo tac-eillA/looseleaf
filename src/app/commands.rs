@@ -129,6 +129,38 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
             "",
         ),
         Entry::new(
+            A::Supervision,
+            I::History,
+            "Agent",
+            "Agent tasks",
+            "live tool calls usage tokens cost safe log troubleshoot supervision",
+            "",
+        ),
+        Entry::new(
+            A::Routing,
+            I::Model,
+            "Agent",
+            "Model routing",
+            "role pin test local inference llama ollama discover",
+            "",
+        ),
+        Entry::new(
+            A::GitReview,
+            I::History,
+            "Agent",
+            "Git and checkpoints",
+            "status branches commits diff review changes rollback restore files",
+            "",
+        ),
+        Entry::new(
+            A::Updates,
+            I::Refresh,
+            "App",
+            "Aero updates",
+            "release changelog version download install",
+            "",
+        ),
+        Entry::new(
             A::NewChat,
             I::Plus,
             "Agent",
@@ -813,6 +845,11 @@ mod tests {
         let first = |query| entries[search(&entries, query)[0]].action;
         assert_eq!(first("  dIcTaTE  "), HubAction::Dictate);
         assert_eq!(first("whisper"), HubAction::Dictate);
+        assert_eq!(first("usage"), HubAction::Supervision);
+        assert_eq!(first("safe log"), HubAction::Supervision);
+        assert_eq!(first("routing"), HubAction::Routing);
+        assert_eq!(first("checkpoint"), HubAction::GitReview);
+        assert_eq!(first("changelog"), HubAction::Updates);
         assert_eq!(first("setup"), HubAction::Setup);
         assert_eq!(first("BUILD review"), HubAction::ReviewBuild);
         assert_eq!(first("project folder"), HubAction::Workspace);

@@ -590,7 +590,8 @@ impl AeroApp {
     }
 
     fn model_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let model = if self.model.id.trim().is_empty() {
+        let active = self.run.as_ref().map_or(&self.model, |r| &r.model);
+        let model = if active.id.trim().is_empty() {
             if self.model_discovering {
                 "Finding models…"
             } else {
@@ -598,7 +599,7 @@ impl AeroApp {
             }
             .to_owned()
         } else {
-            model_display_label(&self.model)
+            model_display_label(active)
         };
         let locked = self.is_running() || self.is_dictating() || self.is_action_busy();
         with_focus_when(
@@ -626,8 +627,13 @@ impl AeroApp {
                         }))
                 })
                 .tooltip(hint(format!(
-                    "{}  ·  {model}",
-                    source_title(&self.model.source)
+                    "{}{}  ·  {model}",
+                    if self.is_running() {
+                        "Running · "
+                    } else {
+                        "Picker default · "
+                    },
+                    source_title(&active.source)
                 )))
                 .child(icon(
                     UiIcon::Model,

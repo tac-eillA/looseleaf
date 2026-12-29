@@ -997,6 +997,7 @@ pub struct ActionRunMeta {
 pub struct ActiveRun {
     pub id: u64,
     pub run: agent::Run,
+    pub model: agent::Model,
     pub workspace: PathBuf,
     pub conversation: ConversationId,
     /// The transcript entry that opens this turn.

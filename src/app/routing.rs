@@ -227,7 +227,7 @@ impl AeroApp {
             .child(row().justify_between().child("Local inference")
                 .child(button("scan-loopback", "Discover", None, Tone::Primary, idle, 30.)
                     .when(idle, |b| b.tab_index(0).on_click(cx.listener(|app, _, _, cx| app.scan_local_models(cx))))))
-            .child(note("Discover checks loopback ports 11434, 1234, 8080, 8000 and a configured loopback /v1 endpoint. Test sends “Reply with OK.” directly to that model. Neither sends credentials or workspace data. Agent requests to local models require Pi."))
+            .child(note("Discover checks local ports 11434, 1234, 8080, 8000 and your local /v1 endpoint.\nTest sends “Reply with OK.” No credentials or workspace data are sent. Real requests use Pi."))
             .when(!state.status.is_empty(), |view| view.child(note(state.status.clone())));
         let pages = state.results.len().div_ceil(PAGE_SIZE);
         if pages > 1 {
