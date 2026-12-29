@@ -46,7 +46,9 @@
 //! (for example with `ffmpeg -i in -ar 16000 -ac 1 -c:a pcm_s16le out.wav`).
 
 mod native;
+mod voice;
 pub use native::{SpeechModel, SpeechSettings};
+pub use voice::{VoicePreferences, speak};
 
 use std::env;
 use std::ffi::{OsStr, OsString};

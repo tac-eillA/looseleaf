@@ -45,6 +45,8 @@ use tempfile::TempDir;
 
 use crate::speech::{self, OwnedMarker};
 
+mod filter;
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native;
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
@@ -184,7 +186,7 @@ struct RawFileWriter {
 }
 
 impl RawFileWriter {
-    fn spawn(mut raw_file: File) -> io::Result<Self> {
+    fn spawn(mut raw_file: File, suppress_noise: bool) -> io::Result<Self> {
         let (tx, rx) = std::sync::mpsc::channel::<WriterMsg>();
         let error = Arc::new(Mutex::new(None));
         let thread_error = Arc::clone(&error);
@@ -192,9 +194,13 @@ impl RawFileWriter {
             .name("aero-capture-writer".into())
             .spawn(move || {
                 let mut failed = false;
+                let mut filter = suppress_noise.then(filter::NoiseFilter::default);
                 for msg in rx {
                     match msg {
-                        WriterMsg::Data(bytes) => {
+                        WriterMsg::Data(mut bytes) => {
+                            if let Some(filter) = &mut filter {
+                                filter.process(&mut bytes);
+                            }
                             if !failed && let Err(err) = raw_file.write_all(&bytes) {
                                 set_shared_error(
                                     &thread_error,
@@ -305,6 +311,101 @@ pub fn recorder_label() -> Option<String> {
 /// [`Recording::cancel`], or drop the value; dropping cancels and cleans up.
 pub fn start() -> Result<Recording> {
     start_with(CaptureConfig::default())
+}
+
+/// Start with a user-selected input. An unavailable explicit choice must
+/// fail closed instead of silently recording from another microphone.
+pub fn start_selected(input: &str, suppress_noise: bool) -> Result<Recording> {
+    validate_input(input)?;
+    start_with(CaptureConfig {
+        input: input.to_owned(),
+        suppress_noise,
+        ..Default::default()
+    })
+}
+
+pub fn validate_input(input: &str) -> Result<()> {
+    if input.len() > 256 || input.chars().any(char::is_control) {
+        bail!("Choose an input name of up to 256 bytes without control characters.");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if !input.is_empty() {
+        let Some((backend, source)) = input.split_once(':') else {
+            bail!("Use pipewire:name, pulse:name or alsa:hw:0,0. Leave blank for the default.");
+        };
+        let valid = match backend {
+            "pipewire" | "pulse" => {
+                !source.is_empty()
+                    && source
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._+-:@".contains(&b))
+            }
+            "alsa" => source.strip_prefix("hw:").is_some_and(|hw| {
+                (1..=3).contains(&hw.split(',').count())
+                    && hw.split(',').all(|n| n.parse::<u16>().is_ok())
+            }),
+            _ => false,
+        };
+        if !valid {
+            bail!("Use a PipeWire node name, PulseAudio source name or ALSA hardware number.");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn select_recorder(mut specs: Vec<RecorderSpec>, input: &str) -> Result<Vec<RecorderSpec>> {
+    if input.is_empty() {
+        return Ok(specs);
+    }
+    validate_input(input)?;
+    let (backend, source) = input.split_once(':').context("Missing input source")?;
+    let (program, switch) = match backend {
+        "pipewire" => ("pw-record", "--target"),
+        "pulse" => ("parec", "--device"),
+        "alsa" => ("arecord", "--device"),
+        _ => bail!("Unsupported microphone backend"),
+    };
+    specs.retain(|s| s.program.file_name().is_some_and(|n| n == program));
+    for spec in &mut specs {
+        spec.args.insert(0, format!("{switch}={source}"));
+    }
+    if specs.is_empty() {
+        bail!("Install {program} for the selected microphone or clear the input name.");
+    }
+    Ok(specs)
+}
+
+#[cfg(all(test, unix, not(target_os = "macos")))]
+#[test]
+fn input_selection_is_explicit_and_never_falls_back() {
+    let specs = ["pw-record", "parec", "arecord"]
+        .map(|program| RecorderSpec {
+            label: program.to_owned(),
+            program: PathBuf::from(program),
+            args: vec!["-".into()],
+        })
+        .to_vec();
+    for (input, backend, flag) in [
+        ("pipewire:12", "pw-record", "--target=12"),
+        ("pulse:desk.mic", "parec", "--device=desk.mic"),
+        ("alsa:hw:2,0", "arecord", "--device=hw:2,0"),
+    ] {
+        let selected = select_recorder(specs.clone(), input).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].label, backend);
+        assert_eq!(selected[0].args, [flag, "-"]);
+        assert!(select_recorder(Vec::new(), input).is_err());
+    }
+    for invalid in [
+        "pulse:",
+        "pipewire:12 --help",
+        "alsa:file:/tmp/x",
+        "alsa:hw:not-a-card",
+        "mic",
+    ] {
+        assert!(validate_input(invalid).is_err());
+    }
 }
 
 /// An owned, validated dictation clip backed by a private temporary WAV.
@@ -531,6 +632,8 @@ impl Drop for Recording {
 
 #[derive(Clone, Debug)]
 struct CaptureConfig {
+    input: String,
+    suppress_noise: bool,
     /// `None` auto-detects an available recorder on PATH.
     recorder: Option<RecorderSpec>,
     max_duration: Duration,
@@ -550,6 +653,8 @@ struct CaptureConfig {
 impl Default for CaptureConfig {
     fn default() -> Self {
         Self {
+            input: String::new(),
+            suppress_noise: false,
             recorder: None,
             max_duration: Duration::from_secs(MAX_SECONDS),
             min_duration: Duration::from_millis(250),
@@ -683,7 +788,7 @@ fn start_with(config: CaptureConfig) -> Result<Recording> {
                      PulseAudio (parec), or ALSA (arecord)"
                 );
             }
-            available
+            select_recorder(available, &config.input)?
         }
     };
     start_with_specs(specs, config)
@@ -1548,7 +1653,7 @@ fn run_capture(
     let startup_deadline = started.checked_add(config.startup_grace).unwrap_or(started);
     let pipe_cancel = Arc::new(AtomicBool::new(false));
 
-    let writer = match RawFileWriter::spawn(raw_file) {
+    let writer = match RawFileWriter::spawn(raw_file, config.suppress_noise) {
         Ok(writer) => writer,
         Err(err) => {
             let message = format!("failed to prepare private capture buffer: {err}");
@@ -2208,6 +2313,8 @@ else:
 
     fn test_config(spec: RecorderSpec) -> CaptureConfig {
         CaptureConfig {
+            input: String::new(),
+            suppress_noise: false,
             recorder: Some(spec),
             max_duration: Duration::from_secs(2),
             min_duration: Duration::from_millis(250),

@@ -569,6 +569,25 @@ impl Store {
         self
     }
 
+    pub fn load_voice_preferences(&self) -> Result<crate::speech::VoicePreferences> {
+        let options: crate::speech::VoicePreferences =
+            read_optional_json(&self.root.join("voice.json"), 32768)?.unwrap_or_default();
+        options.validate()?;
+        Ok(options)
+    }
+
+    pub fn save_voice_preferences(&self, options: &crate::speech::VoicePreferences) -> Result<()> {
+        options.validate()?;
+        write_state_json(
+            &self.root.join("voice.json"),
+            options,
+            32768,
+            "voice preferences",
+            "Shorten the vocabulary.",
+        )
+        .map(|_| ())
+    }
+
     pub fn load_speech_settings(&self) -> Result<Option<crate::speech::SpeechSettings>> {
         read_optional_json(&self.root.join("speech.json"), 4096)
     }
@@ -2405,6 +2424,30 @@ mod tests {
         let workspace = tempdir().unwrap();
         let store = Store::open_at(data.path()).unwrap();
         (data, workspace, store)
+    }
+
+    #[test]
+    fn voice_preferences_are_private_and_separate_from_model_settings() {
+        let (dir, _, store) = setup();
+        let mut options = store.load_voice_preferences().unwrap();
+        assert_eq!(options, crate::speech::VoicePreferences::default());
+        options.vocabulary = "arrow=Aero".into();
+        options.suppress_noise = true;
+        store.save_voice_preferences(&options).unwrap();
+        assert_eq!(
+            Store::open_at(dir.path())
+                .unwrap()
+                .load_voice_preferences()
+                .unwrap(),
+            options
+        );
+        assert_eq!(store.load_speech_settings().unwrap(), None);
+        options.vocabulary = "bad entry".into();
+        assert!(store.save_voice_preferences(&options).is_err());
+        assert_eq!(
+            store.load_voice_preferences().unwrap().vocabulary,
+            "arrow=Aero"
+        );
     }
 
     #[test]

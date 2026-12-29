@@ -218,13 +218,27 @@ where
     )
 }
 
-/// Open the default input device and start its stream. Must be called on the
+/// Open the chosen input device and start its stream. Must be called on the
 /// capture worker thread that will also keep the returned stream alive.
-fn open_default_input(
+fn open_input(
+    input: &str,
     stop_timeout: Duration,
 ) -> std::result::Result<(cpal::Stream, Arc<CallbackState>, u32), String> {
     let host = cpal::default_host();
-    let device = host.default_input_device().ok_or_else(|| {
+    let device = if input.is_empty() {
+        host.default_input_device()
+    } else {
+        let mut matches = host
+            .input_devices()
+            .map_err(|err| format_cpal_error("listing microphone inputs", &err))?
+            .filter(|d| d.description().is_ok_and(|desc| desc.name() == input));
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err("More than one microphone has that name. Use the system default.".into());
+        }
+        first
+    }
+    .ok_or_else(|| {
         format!(
             "no microphone input device was found. Check that a microphone is connected, \
              not disabled, and that microphone permission is granted for aero. {}",
@@ -415,7 +429,7 @@ fn run_native_capture(
     let started = shared.started;
     let max_duration = shared.max_duration;
 
-    let (stream, state, input_rate) = match open_default_input(config.stop_timeout) {
+    let (stream, state, input_rate) = match open_input(&config.input, config.stop_timeout) {
         Ok(opened) => opened,
         Err(message) => return fail_init(&init_tx, message, started, max_duration),
     };
@@ -450,7 +464,7 @@ fn run_native_capture(
         }
     };
     let max_bytes = bytes_for_duration(max_duration) as u64;
-    let writer = match RawFileWriter::spawn(raw_file) {
+    let writer = match RawFileWriter::spawn(raw_file, config.suppress_noise) {
         Ok(writer) => writer,
         Err(err) => {
             drop(stream);

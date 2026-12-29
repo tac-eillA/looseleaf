@@ -117,6 +117,42 @@ impl SpeechSettings {
         )
     }
 
+    /// Remove only a verified Aero download. Custom paths, packaged files,
+    /// symlinks and unexpected contents never become deletion candidates.
+    pub fn remove_download(self, cancel: &AtomicBool) -> Result<()> {
+        let _guard = ProvisionGuard::acquire()?;
+        check_cancel(cancel, "Model removal")?;
+        let asset = match self.model.artifact() {
+            Some(asset) => asset,
+            None => {
+                ensure!(
+                    env_nonempty(ENV_MODEL).is_none(),
+                    "Custom models cannot be removed here."
+                );
+                Artifact {
+                    filename: DEFAULT_MODEL_FILE,
+                    url: DEFAULT_MODEL_URL,
+                    bytes: DEFAULT_MODEL_BYTES,
+                    sha256: DEFAULT_MODEL_SHA256,
+                }
+            }
+        };
+        let mut cache = lock_cache(cancel)?;
+        if cache
+            .as_ref()
+            .is_some_and(|engine| engine.settings.model == self.model)
+        {
+            *cache = None;
+        }
+        asset.remove(&models_dir()?, cancel)?;
+        if self.model == SpeechModel::WhisperCli
+            && let Ok(mut cached) = verified_cache().lock()
+        {
+            *cached = None;
+        }
+        Ok(())
+    }
+
     pub fn prepare(self, cancel: &AtomicBool) -> Result<String> {
         if self.model == SpeechModel::WhisperCli {
             *lock_cache(cancel)? = None;
@@ -222,6 +258,33 @@ impl SpeechSettings {
 }
 
 impl Artifact {
+    fn remove(&self, dir: &Path, cancel: &AtomicBool) -> Result<()> {
+        ensure!(
+            dir.parent().is_some_and(crate::disk::is_owned_real_dir)
+                && crate::disk::is_owned_real_dir(dir),
+            "No managed model folder found."
+        );
+        let path = dir.join(self.filename);
+        let before =
+            fs::symlink_metadata(&path).context("No downloaded copy of this model found.")?;
+        ensure!(
+            before.is_file() && metadata_owned_by_current_user(&before) && has_single_link(&before),
+            "Only regular, privately owned model files can be removed."
+        );
+        self.verify(&path, cancel)?;
+        let after = fs::symlink_metadata(&path)?;
+        ensure!(
+            after.is_file()
+                && same_opened_file(&before, &after)
+                && before.len() == after.len()
+                && before.modified()? == after.modified()?,
+            "Model changed while checking it."
+        );
+        check_cancel(cancel, "Model removal")?;
+        fs::remove_file(&path)?;
+        Ok(())
+    }
+
     fn present(&self, path: &Path) -> Result<bool> {
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
@@ -537,6 +600,37 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn removal_checks_contents_and_leaves_other_files_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("models");
+        fs::create_dir(&dir).unwrap();
+        let asset = Artifact {
+            filename: "fixture",
+            bytes: 3,
+            url: "",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        };
+        let path = dir.join("fixture");
+        let other = root.path().join("other");
+        fs::write(&other, b"abc").unwrap();
+        let cancel = AtomicBool::new(false);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            assert!(asset.remove(&dir, &cancel).is_err());
+            fs::remove_file(&path).unwrap();
+        }
+        fs::write(&path, b"xyz").unwrap();
+        assert!(asset.remove(&dir, &cancel).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"xyz");
+        fs::write(&path, b"abc").unwrap();
+        assert!(asset.remove(&dir, &AtomicBool::new(true)).is_err());
+        asset.remove(&dir, &cancel).unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(other).unwrap(), b"abc");
     }
 
     #[test]
