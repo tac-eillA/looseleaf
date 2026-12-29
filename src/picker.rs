@@ -386,7 +386,7 @@ fn valid_opencode_custom_id(id: &str) -> bool {
 /// fragments, control characters, bad ports, malformed hosts, and endpoint
 /// suffixes such as `/models` or `/chat/completions`, so a token or accidental
 /// garbage cannot be saved as the endpoint.
-fn validate_base_url(input: &str) -> Result<String, &'static str> {
+pub(crate) fn validate_base_url(input: &str) -> Result<String, &'static str> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Base URL is required.");
