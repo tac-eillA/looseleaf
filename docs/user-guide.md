@@ -168,6 +168,41 @@ Results stay in memory and clear when you change an input, definition or wire.
 Opening a graph and generating code do not execute functions. Review code
 before running it. See [execution limits](security.md#local-execution).
 
+### Debug and test a workflow
+
+Select an executable node, scroll below **Outputs** and open **Debug & test**.
+
+- **Run branch** executes the prerequisites and the selected node. It skips
+  downstream nodes and unrelated branches. **Run node** executes only that
+  node. For wired inputs it needs upstream results from the last run.
+- **Break here** pauses a canvas or branch before the selected node.
+  **Step canvas** starts at the first executable node in dependency order.
+  **Step** advances one node. **Continue** runs to the next breakpoint or
+  the end. **End run** discards the paused run. A feed node still fetches
+  its public feed when reached. Paused time does not count toward the limit.
+- Select a completed node to inspect resolved inputs, outputs and timings.
+  Click a copy icon for full JSON. After 4 MiB of retained inputs, later
+  inputs may be unavailable for inspection or capture. A failed node shows
+  its error in the inspector.
+- Click **History off** to keep the last five runs, again for twenty and
+  again to disable and erase history. **Clear** erases entries while keeping
+  the current limit. Click an earlier run to cycle through comparisons
+  against the latest. History stores statuses, timings and fingerprints
+  for detecting output changes. It omits values and error text.
+
+Choose **Capture** after a successful run to keep the selected node’s inputs
+and expected outputs. Change the code and choose **Test offline** to check
+the new definition against those values in an isolated worker. A fixture
+test never fetches feeds or changes canvas inputs. **Copy JSON** puts the
+actual data on the system clipboard. Save it privately or edit it and use
+**Paste JSON** to replace the fixture. For example, a node with input `x`
+and output `result` can use `{"inputs":{"x":2},"expected":{"result":4}}`.
+Pasting never starts a test. Use **Forget fixture** to discard it.
+
+Each open canvas keeps one fixture, its breakpoints and optional run history
+in memory. Switching canvases or quitting clears them. Keep secrets out of
+fixtures, variables and saved inputs.
+
 ### Make a reusable node
 
 Choose **Library → New node**, or select an ordinary Function and choose

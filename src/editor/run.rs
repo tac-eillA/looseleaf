@@ -1,8 +1,11 @@
 //! Canvas execution is explicit and local. Persist the inspector's raw input
 //! text through ordinary graph edits; never serialize runtime results.
+mod debug;
+
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::execution::{self, Outcome, Report};
+use crate::execution::{self, Outcome, Report, Scope};
 use crate::graph::{Blueprint, Node};
 
 use super::*;
@@ -10,6 +13,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct CanvasRun {
     job: Option<Arc<AtomicBool>>,
+    debug: debug::Debugger,
+    variables: BTreeMap<String, String>,
     report: Option<Report>,
     plan: Option<Arc<crate::reading::Plan>>,
     previews: HashMap<NodeId, PinPreviews>,
@@ -81,6 +86,8 @@ impl CanvasRun {
         if let Some(cancel) = self.job.take() {
             cancel.store(true, Ordering::Release);
         }
+        self.debug.test_result = None;
+        self.debug.feedback = None;
         self.report = None;
         self.plan = None;
         self.previews.clear();
@@ -92,6 +99,10 @@ impl CanvasRun {
 
     pub(super) fn previews(&self, id: NodeId) -> Option<&PinPreviews> {
         self.previews.get(&id)
+    }
+
+    fn paused_at(&self) -> Option<NodeId> {
+        self.report.as_ref().and_then(Report::paused_at)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -106,6 +117,13 @@ impl Drop for CanvasRun {
 }
 
 impl Editor {
+    pub(crate) fn set_run_variables(&mut self, vars: BTreeMap<String, String>) {
+        if self.run.variables != vars {
+            self.run.clear();
+            self.run.variables = vars;
+        }
+    }
+
     pub(crate) fn reading_plan(&self) -> Option<Arc<crate::reading::Plan>> {
         self.run.plan.clone()
     }
@@ -219,12 +237,47 @@ impl Editor {
         if self.function_draft {
             return;
         }
-        let was_running = self.run.busy();
-        self.run.clear();
-        cx.notify();
-        if was_running {
+        if self.run.busy() {
+            self.run.clear();
+            cx.notify();
             return;
         }
+        self.start_run(
+            Scope::Canvas,
+            false,
+            self.run.paused_at().is_some(),
+            window,
+            cx,
+        );
+    }
+
+    fn start_run(
+        &mut self,
+        scope: Scope,
+        step: bool,
+        resume: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.function_draft || self.run.busy() {
+            return;
+        }
+        let previous = if resume || matches!(scope, Scope::Node(_)) {
+            self.run.report.take()
+        } else {
+            None
+        };
+        self.run.clear();
+        let request = execution::Request {
+            scope,
+            previous,
+            step,
+            resume,
+            breakpoints: self.run.debug.breakpoints.clone(),
+            variables: self.run.variables.clone(),
+            allow_feeds: true,
+        };
+        cx.notify();
         self.commit_active_node_drag(cx);
         self.cancel_wiring(cx);
         self.history.break_coalescing();
@@ -236,7 +289,7 @@ impl Editor {
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
                 .background_spawn(async move {
-                    execution::run(&graph, &cancel).map(|report| {
+                    execution::run(&graph, &cancel, request).map(|report| {
                         let previews = PinPreviews::collect(&graph, &report);
                         (report, previews)
                     })
@@ -256,7 +309,9 @@ impl Editor {
                     Err(error) => cx.emit(EditorEvent::Message(format!("Run stopped: {error}"))),
                     Ok((report, previews)) => {
                         this.run.previews = previews;
+                        let paused = report.paused_at();
                         let failure = report.first_failure;
+                        this.run.debug.history.record(&report);
                         this.run.plan = this.graph.nodes().iter().find_map(|node| {
                             let Outcome::Done(outputs) = report.nodes.get(&node.id)? else {
                                 return None;
@@ -265,6 +320,7 @@ impl Editor {
                         });
                         this.run.report = Some(report);
                         if this.run.plan.is_some()
+                            && paused.is_none()
                             && failure.is_none()
                             && this.selection == initial_selection
                             && this.tool == Tool::Select
@@ -273,7 +329,10 @@ impl Editor {
                         {
                             cx.emit(EditorEvent::ShowPlan);
                         }
-                        if let Some(id) = failure
+                        if paused.is_some() {
+                            this.run.debug.expanded = true;
+                        }
+                        if let Some(id) = paused.or(failure)
                             && this.selection == initial_selection
                             && this.tool == Tool::Select
                             && this.drag.is_none()
@@ -293,6 +352,7 @@ impl Editor {
     pub(super) fn run_button(&mut self, inspector: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let busy = self.run.busy();
         let online = crate::reading::needs_feeds(&self.graph);
+        let paused = self.run.paused_at().is_some();
         let tiny = !inspector && !online && self.canvas_size.0 < 430.;
         let (id, key) = if inspector {
             ("inspector-run", ControlKey::InspectorRun)
@@ -301,6 +361,11 @@ impl Editor {
         };
         let (glyph, label) = if busy {
             (UiIcon::Stop, "Stop")
+        } else if paused {
+            (
+                UiIcon::Play,
+                if online { "Fetch & resume" } else { "Continue" },
+            )
         } else if online {
             (UiIcon::Refresh, "Fetch & run")
         } else {
@@ -329,6 +394,8 @@ impl Editor {
             .focus(focus_style)
             .tooltip(tip(if busy {
                 "Stop execution"
+            } else if paused {
+                "Continue the paused workflow"
             } else if online {
                 "Fetch public Hacker News and arXiv feeds, then run the canvas locally"
             } else {
@@ -351,7 +418,14 @@ impl Editor {
             return None;
         }
         let mut bar = Self::floating_bar().child(self.run_button(false, cx));
-        if self.run.plan.is_some() {
+        if self.run.paused_at().is_some() {
+            let step = flat_button("debug-bar-step", Tone::Quiet, true)
+                .child("Step")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.start_run(Scope::Canvas, true, true, window, cx)
+                }));
+            bar = bar.child(step);
+        } else if self.run.plan.is_some() {
             let show = flat_button("show-plan", Tone::Quiet, true)
                 .child("View plan")
                 .tooltip(tip("Open the reading plan"));
@@ -373,7 +447,13 @@ impl Editor {
         Some(bar)
     }
 
-    pub(super) fn run_fields(&self, node: &Node, definition: &Blueprint, width: f32) -> Div {
+    pub(super) fn run_fields(
+        &self,
+        node: &Node,
+        definition: &Blueprint,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut rows = div()
             .flex_none()
             .w(px(width))
@@ -400,7 +480,13 @@ impl Editor {
             {
                 let output = edge.output.as_deref().unwrap_or("No output");
                 let source = model::node_name(&self.graph, edge.from);
-                let value = self.run.outcome(edge.from).and_then(|o| o.output(output));
+                let value = self
+                    .run
+                    .report
+                    .as_ref()
+                    .and_then(|report| report.inputs.get(&node.id))
+                    .and_then(|inputs| inputs.get(name))
+                    .or_else(|| self.run.outcome(edge.from).and_then(|o| o.output(output)));
                 field = field.child(
                     div()
                         .w_full()
@@ -497,6 +583,9 @@ impl Editor {
                     .child(label_line("—", 13., d::TERTIARY));
             }
             rows = rows.child(row);
+        }
+        if !self.function_draft {
+            rows = rows.child(self.debug_panel(node.id, cx));
         }
         rows
     }

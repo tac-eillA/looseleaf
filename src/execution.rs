@@ -3,7 +3,7 @@
 mod lua;
 mod worker;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::graph::{Blueprint, Edge, Graph, Node, NodeId};
 pub(crate) use worker::{WORKER_ARG, worker_main};
 
-type Values = BTreeMap<String, Value>;
+pub(crate) type Values = BTreeMap<String, Value>;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -37,6 +37,19 @@ pub(crate) struct Report {
     pub(crate) nodes: HashMap<NodeId, Outcome>,
     pub(crate) first_failure: Option<NodeId>,
     pub(crate) completed: usize,
+    pub(crate) inputs: HashMap<NodeId, Values>,
+    pub(crate) timings: HashMap<NodeId, Duration>,
+    pub(crate) elapsed: Duration,
+    pub(crate) scope: Scope,
+    input_bytes: usize,
+    output_bytes: usize,
+    queue: VecDeque<NodeId>,
+}
+
+impl Report {
+    pub(crate) fn paused_at(&self) -> Option<NodeId> {
+        self.queue.front().copied()
+    }
 }
 
 fn literal(raw: &str) -> Result<Value, String> {
@@ -61,6 +74,7 @@ fn resolve_inputs(
     definition: &Blueprint,
     incoming: &[&Edge],
     report: &Report,
+    variables: &BTreeMap<String, String>,
 ) -> Result<Values, Outcome> {
     let mut inputs = Values::new();
     for name in &definition.inputs {
@@ -74,14 +88,32 @@ fn resolve_inputs(
                 .nodes
                 .get(&edge.from)
                 .and_then(|result| result.output(output))
+                .or_else(|| {
+                    if report.scope == Scope::Node(node.id) {
+                        report.inputs.get(&node.id)?.get(name)
+                    } else {
+                        None
+                    }
+                })
             else {
                 return Err(Outcome::Blocked(format!(
-                    "“{name}” needs “{output}” from an upstream node that didn’t finish."
+                    "“{name}” needs “{output}” from an upstream node that didn’t finish. Run the branch first."
                 )));
             };
             value.clone()
         } else {
             let text = node.input_values.get(name).map_or("", String::as_str);
+            let text = match text.strip_prefix("${").and_then(|s| s.strip_suffix('}')) {
+                Some(key) if !key.is_empty() && !key.contains(['{', '}']) => variables
+                    .get(key)
+                    .ok_or_else(|| {
+                        Outcome::Failed(format!(
+                            "Input “{name}” needs a workspace variable. Check the active profile."
+                        ))
+                    })?
+                    .as_str(),
+                _ => text,
+            };
             literal(text)
                 .map_err(|message| Outcome::Failed(format!("Input “{name}” — {message}.")))?
         };
@@ -90,75 +122,214 @@ fn resolve_inputs(
     Ok(inputs)
 }
 
-pub(crate) fn run(graph: &Graph, cancel: &AtomicBool) -> anyhow::Result<Report> {
+/// Execution always needs an explicit user gesture. A branch runs the target
+/// and all of its prerequisites. A node uses the last run's upstream values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    #[default]
+    Canvas,
+    Branch(NodeId),
+    Node(NodeId),
+}
+
+#[derive(Default)]
+pub(crate) struct Request {
+    pub(crate) scope: Scope,
+    pub(crate) previous: Option<Report>,
+    pub(crate) resume: bool,
+    pub(crate) step: bool,
+    pub(crate) breakpoints: HashSet<NodeId>,
+    pub(crate) variables: BTreeMap<String, String>,
+    pub(crate) allow_feeds: bool,
+}
+
+fn schedule(graph: &Graph, scope: Scope) -> anyhow::Result<VecDeque<NodeId>> {
+    if let Scope::Branch(id) | Scope::Node(id) = scope {
+        anyhow::ensure!(
+            graph.node(id).is_some_and(|node| node.blueprint.is_some()),
+            "Choose an executable node."
+        );
+        if matches!(scope, Scope::Node(_)) {
+            return Ok(VecDeque::from([id]));
+        }
+    }
+    let executable: HashSet<_> = graph
+        .nodes()
+        .iter()
+        .filter(|n| n.blueprint.is_some())
+        .map(|n| n.id)
+        .collect();
+    let order = graph.dependency_order()?;
+    let mut needed = HashSet::new();
+    if let Scope::Branch(target) = scope {
+        needed.insert(target);
+        let mut parents: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for edge in graph.edges() {
+            parents.entry(edge.to).or_default().push(edge.from);
+        }
+        for id in order.iter().rev() {
+            if needed.contains(id)
+                && let Some(ids) = parents.get(id)
+            {
+                needed.extend(ids);
+            }
+        }
+    }
+    Ok(order
+        .into_iter()
+        .filter(|id| executable.contains(id) && (scope == Scope::Canvas || needed.contains(id)))
+        .collect())
+}
+
+/// Run an isolated definition without resolving any graph source or variable.
+/// Used by explicit proposal and fixture tests only.
+pub(crate) fn test_blueprint(
+    definition: &Blueprint,
+    inputs: &Values,
+    cancel: &AtomicBool,
+) -> anyhow::Result<Values> {
+    let dir = aero::private_temp::private_tempdir("aero-test-")?;
+    worker::invoke(
+        &std::env::current_exe()?,
+        dir.path(),
+        definition,
+        inputs,
+        cancel,
+        Instant::now() + RUN_TIMEOUT,
+    )
+    .map_err(anyhow::Error::msg)
+}
+
+pub(crate) fn test_offline(graph: &Graph, cancel: &AtomicBool) -> anyhow::Result<Report> {
+    run(graph, cancel, Request::default())
+}
+
+pub(crate) fn run(graph: &Graph, cancel: &AtomicBool, request: Request) -> anyhow::Result<Report> {
     let dir = aero::private_temp::private_tempdir("aero-run-")?;
     let binary = std::env::current_exe()?;
-    run_with(graph, cancel, |node, definition, mut inputs, deadline| {
-        if let Some(source) = crate::reading::Source::for_node(graph, node) {
-            let feed = source.fetch(cancel).map_err(|e| format!("{e:#}"))?;
-            inputs.insert("feed".to_string(), feed);
-        }
-        worker::invoke(&binary, dir.path(), definition, &inputs, cancel, deadline)
+    advance(graph, cancel, request, |_, definition, inputs, deadline| {
+        worker::invoke(&binary, dir.path(), definition, inputs, cancel, deadline)
     })
 }
 
+#[cfg(test)]
 fn run_with(
     graph: &Graph,
     cancel: &AtomicBool,
     mut evaluate: impl FnMut(&Node, &Blueprint, Values, Instant) -> Result<Values, String>,
 ) -> anyhow::Result<Report> {
-    let deadline = Instant::now() + RUN_TIMEOUT;
-    let mut report = Report::default();
-    let nodes: HashMap<_, _> = graph
-        .nodes()
-        .iter()
-        .filter(|n| n.blueprint.is_some())
-        .map(|n| (n.id, n))
-        .collect();
+    advance(
+        graph,
+        cancel,
+        Request::default(),
+        |node, definition, inputs, deadline| evaluate(node, definition, inputs.clone(), deadline),
+    )
+}
+
+fn advance(
+    graph: &Graph,
+    cancel: &AtomicBool,
+    mut request: Request,
+    mut evaluate: impl FnMut(&Node, &Blueprint, &Values, Instant) -> Result<Values, String>,
+) -> anyhow::Result<Report> {
+    let started = Instant::now();
+    let mut report = if request.resume {
+        request
+            .previous
+            .take()
+            .filter(|r| r.paused_at().is_some())
+            .ok_or_else(|| anyhow::anyhow!("No paused workflow."))?
+    } else {
+        Report {
+            queue: schedule(graph, request.scope)?,
+            scope: request.scope,
+            ..Report::default()
+        }
+    };
+    // Only active time counts. The output and time budgets survive every pause.
+    let deadline = started + RUN_TIMEOUT.saturating_sub(report.elapsed);
+    let nodes: HashMap<_, _> = graph.nodes().iter().map(|n| (n.id, n)).collect();
     let mut incoming: HashMap<NodeId, Vec<&Edge>> = HashMap::new();
     for edge in graph.edges() {
         if edge.input.is_some() {
             incoming.entry(edge.to).or_default().push(edge);
         }
     }
-    let mut remaining = MAX_RESULT_BYTES;
-    for id in graph.dependency_order()? {
-        let Some(node) = nodes.get(&id) else {
-            continue;
-        };
-        let definition = node.blueprint.as_ref().expect("filtered custom nodes");
+    let mut first = true;
+    while let Some(&id) = report.queue.front() {
         anyhow::ensure!(!cancel.load(Ordering::Acquire), "Run cancelled.");
         anyhow::ensure!(
             Instant::now() < deadline,
             "Canvas run exceeded 30 seconds. Try a smaller graph."
         );
-        let result = match resolve_inputs(
+        // Step always advances exactly one node. Resume skips the breakpoint
+        // we already stopped at, including when two breakpoints are adjacent.
+        if (!first && request.step)
+            || (!matches!(report.scope, Scope::Node(_))
+                && !(first && (request.resume || request.step))
+                && request.breakpoints.contains(&id))
+        {
+            break;
+        }
+        first = false;
+        report.queue.pop_front();
+        let node = nodes[&id];
+        let definition = node.blueprint.as_ref().expect("scheduled executable");
+        let node_start = Instant::now();
+        let prior = request.previous.as_ref().unwrap_or(&report);
+        let inputs = resolve_inputs(
             node,
             definition,
             incoming.get(&id).map_or(&[], Vec::as_slice),
-            &report,
-        ) {
+            prior,
+            &request.variables,
+        )
+        .and_then(|mut inputs| {
+            // Only an explicit literal on the graph can opt into a feed.
+            // Substituted variables, wires and offline tests cannot do so.
+            if request.allow_feeds
+                && let Some(source) = crate::reading::Source::for_node(graph, node)
+            {
+                let feed = source
+                    .fetch(cancel)
+                    .map_err(|e| Outcome::Failed(format!("{e:#}")))?;
+                inputs.insert("feed".to_string(), feed);
+            }
+            Ok(inputs)
+        });
+        let result = match inputs {
             Err(problem) => problem,
-            Ok(inputs) => match evaluate(node, definition, inputs, deadline) {
-                Ok(values) => {
-                    remaining = remaining
-                        .checked_sub(serde_json::to_vec(&values)?.len())
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "Canvas output exceeded 4 MiB. Reduce the returned data."
-                            )
-                        })?;
-                    report.completed += 1;
-                    Outcome::Done(values)
+            Ok(inputs) => {
+                let result = evaluate(node, definition, &inputs, deadline);
+                // Bound retained inspection data independently of output data.
+                // A high-fanout wire can otherwise multiply a large table by
+                // the number of consumers. Never reject a valid run for this.
+                let bytes = serde_json::to_vec(&inputs)?.len();
+                if report.input_bytes + bytes <= MAX_RESULT_BYTES {
+                    report.input_bytes += bytes;
+                    report.inputs.insert(id, inputs);
                 }
-                Err(message) => Outcome::Failed(message),
-            },
+                match result {
+                    Ok(values) => {
+                        report.output_bytes += serde_json::to_vec(&values)?.len();
+                        anyhow::ensure!(
+                            report.output_bytes <= MAX_RESULT_BYTES,
+                            "Canvas output exceeded 4 MiB. Reduce the returned data."
+                        );
+                        report.completed += 1;
+                        Outcome::Done(values)
+                    }
+                    Err(message) => Outcome::Failed(message),
+                }
+            }
         };
         if matches!(result, Outcome::Failed(_)) {
             report.first_failure.get_or_insert(id);
         }
+        report.timings.insert(id, node_start.elapsed());
         report.nodes.insert(id, result);
     }
+    report.elapsed += started.elapsed();
     anyhow::ensure!(!cancel.load(Ordering::Acquire), "Run cancelled.");
     Ok(report)
 }
@@ -200,6 +371,164 @@ mod tests {
             lua::evaluate(bp, &inputs)
         })
         .unwrap()
+    }
+
+    fn debug_run(graph: &Graph, request: Request) -> Report {
+        advance(
+            graph,
+            &AtomicBool::new(false),
+            request,
+            |_, definition, inputs, _| lua::evaluate(definition, inputs),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn debugging_distinguishes_node_and_branch_and_reuses_only_live_inputs() {
+        let mut graph = Graph::new();
+        let a = node(&mut graph, "upstream", &[], "4");
+        let b = node(&mut graph, "target", &[("value", "10")], "input.value * 2");
+        let c = node(
+            &mut graph,
+            "downstream",
+            &[("value", "")],
+            "input.value + 1",
+        );
+        let other = node(&mut graph, "unrelated", &[], "error('unreachable')");
+        graph.connect(a, b).unwrap();
+        graph.connect(b, c).unwrap();
+        let isolated = debug_run(
+            &graph,
+            Request {
+                scope: Scope::Node(b),
+                ..Default::default()
+            },
+        );
+        assert_eq!(isolated.nodes.len(), 1);
+        assert!(matches!(isolated.nodes[&b], Outcome::Blocked(_)));
+        let mut previous = debug_run(
+            &graph,
+            Request {
+                scope: Scope::Branch(b),
+                ..Default::default()
+            },
+        );
+        assert_eq!(previous.completed, 2);
+        assert!(!previous.nodes.contains_key(&c) && !previous.nodes.contains_key(&other));
+        for _ in 0..2 {
+            previous = debug_run(
+                &graph,
+                Request {
+                    scope: Scope::Node(b),
+                    previous: Some(previous),
+                    breakpoints: HashSet::from([b]),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(previous.completed, 1);
+            assert_eq!(previous.inputs[&b]["value"], json!(4));
+            assert_eq!(previous.nodes[&b].output("out"), Some(&json!(8)));
+        }
+    }
+
+    #[test]
+    fn debugging_pauses_before_breaks_steps_without_replay_and_preserves_budgets() {
+        let mut graph = Graph::new();
+        let a = node(&mut graph, "first", &[], "1");
+        let b = node(&mut graph, "second", &[("x", "")], "input.x + 1");
+        let c = node(&mut graph, "third", &[("x", "")], "input.x + 1");
+        graph.connect(a, b).unwrap();
+        graph.connect(b, c).unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let drive = |previous: Option<Report>, step| {
+            advance(
+                &graph,
+                &AtomicBool::new(false),
+                Request {
+                    resume: previous.is_some(),
+                    previous,
+                    step,
+                    breakpoints: HashSet::from([a, b]),
+                    ..Default::default()
+                },
+                |node, bp, inputs, _| {
+                    calls.borrow_mut().push(node.id);
+                    lua::evaluate(bp, inputs)
+                },
+            )
+        };
+        let report = drive(None, false).unwrap();
+        assert!(report.nodes.is_empty());
+        assert_eq!(report.paused_at(), Some(a));
+        let report = drive(Some(report), false).unwrap();
+        assert_eq!(report.paused_at(), Some(b));
+        let report = drive(Some(report), true).unwrap();
+        assert_eq!(report.paused_at(), Some(c));
+        let report = drive(Some(report), false).unwrap();
+        assert_eq!(report.paused_at(), None);
+        assert_eq!(report.completed, 3);
+        assert_eq!(report.timings.len(), 3);
+        assert_eq!(report.nodes[&c].output("out"), Some(&json!(3)));
+        assert_eq!(*calls.borrow(), vec![a, b, c]);
+        let mut report = drive(None, true).unwrap();
+        assert_eq!(report.paused_at(), Some(b));
+        report.output_bytes = MAX_RESULT_BYTES;
+        assert!(
+            drive(Some(report), true)
+                .unwrap_err()
+                .to_string()
+                .contains("4 MiB")
+        );
+        let mut report = drive(None, true).unwrap();
+        report.elapsed = RUN_TIMEOUT;
+        assert!(
+            drive(Some(report), true)
+                .unwrap_err()
+                .to_string()
+                .contains("30 seconds")
+        );
+    }
+
+    #[test]
+    fn profile_substitution_is_whole_literal_only_and_never_promotes_a_feed() {
+        let mut graph = Graph::new();
+        let id = node(
+            &mut graph,
+            "variable",
+            &[("feed", "${source}")],
+            "input.feed",
+        );
+        let label = node(
+            &mut graph,
+            "literal",
+            &[("x", "prefix ${source}")],
+            "input.x",
+        );
+        let before = graph.clone();
+        let report = debug_run(&graph, Request::default());
+        assert!(
+            matches!(&report.nodes[&id],Outcome::Failed(message) if !message.contains("source"))
+        );
+        for (value, expected) in [
+            ("@today/hacker-news", json!("@today/hacker-news")),
+            ("42", json!(42)),
+            ("${nested}", json!("${nested}")),
+        ] {
+            let report = debug_run(
+                &graph,
+                Request {
+                    variables: BTreeMap::from([("source".to_owned(), value.to_owned())]),
+                    allow_feeds: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(report.nodes[&id].output("out"), Some(&expected));
+            assert_eq!(
+                report.nodes[&label].output("out"),
+                Some(&json!("prefix ${source}"))
+            );
+        }
+        assert_eq!(graph, before);
     }
 
     fn reader_graph() -> (Graph, [NodeId; 3]) {

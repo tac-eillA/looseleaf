@@ -227,7 +227,7 @@ impl Editor {
         let run_fields = node
             .blueprint
             .as_ref()
-            .map(|bp| self.run_fields(node, bp, content_w));
+            .map(|bp| self.run_fields(node, bp, content_w, cx));
         let prerequisites = self
             .graph
             .edges()
