@@ -1,7 +1,7 @@
 //! Rendering for the Dictate panel: a restrained matte-graphite deck with
 //! three panes — capture, transcript, and a clearly labelled preview — plus
 //! a helper footer. Surfaces, buttons, and icons come from the shared
-//! Graphite Desk primitives (`aero::design`, `crate::skin`, `crate::icons`);
+//! shared UI primitives (`aero::design`, `crate::skin`, `crate::icons`);
 //! the state machine lives in `dictate.rs` and these functions only read
 //! state and wire clicks.
 
@@ -106,7 +106,7 @@ fn focus_ring(hex: u32, alpha: f32) -> Vec<BoxShadow> {
     }]
 }
 
-/// Shared Graphite Desk button with explicit disabled tokens (never an
+/// Shared button with explicit disabled tokens (never an
 /// opacity wash, never a live hover handler while disabled).
 fn action_button(
     id: impl Into<ElementId>,

@@ -1548,7 +1548,7 @@ fn wrap_measured(text: &str, max_width: f32, mut measure: impl FnMut(&str) -> f3
     lines
 }
 
-/// 11px mono keycap for control hints (matches the shared Graphite Desk kbd).
+/// 11px mono keycap for control hints (matches the shared keyboard hints).
 fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex_none()

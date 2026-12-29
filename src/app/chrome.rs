@@ -75,7 +75,7 @@ fn with_focus_when(element: Stateful<Div>, handle: &FocusHandle, enabled: bool) 
 }
 
 // ---------------------------------------------------------------------------
-// Shared presentation primitives (flat Graphite Desk language)
+// Shared presentation primitives
 // ---------------------------------------------------------------------------
 
 /// Opaque color from an `0xRRGGBB` design token.

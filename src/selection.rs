@@ -2187,7 +2187,7 @@ fn focus_ring(hex: u32, alpha: f32) -> Vec<BoxShadow> {
     }]
 }
 
-/// Shared Graphite Desk button with explicit disabled tokens (never an
+/// Shared button with explicit disabled tokens (never an
 /// opacity wash, never a live hover handler while disabled).
 fn action_button(
     id: impl Into<ElementId>,

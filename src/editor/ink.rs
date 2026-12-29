@@ -719,7 +719,7 @@ fn build_chunk_geometry(
 /// without overshoot), resampled adaptively and offset by the pressure-aware
 /// half-width. Round caps are added at both ends; a single-sample stroke
 /// becomes a round dot.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn stroke_path(
     stroke: &Stroke,
     viewport: &Viewport,

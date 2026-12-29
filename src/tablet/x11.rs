@@ -131,7 +131,7 @@ mod imp {
     }
 
     /// Whether the backend currently holds at least one installed lease.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn is_installed() -> bool {
         *leases().lock().unwrap_or_else(|poison| poison.into_inner()) > 0
     }

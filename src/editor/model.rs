@@ -123,7 +123,7 @@ pub fn node_name(graph: &Graph, id: crate::graph::NodeId) -> String {
 /// Collapse a multi-line body into a single breathable preview line. Markdown
 /// list markers are stripped so cards read like short captions rather than raw
 /// source.
-#[allow(dead_code)] // Full helper retained for tests/API parity; cards cache a bounded prefix.
+#[cfg(test)]
 pub fn preview_text(body: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     for raw in body.lines() {

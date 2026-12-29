@@ -202,12 +202,6 @@ impl CodexCli {
 /// entries come from `codex debug models`, with a read-only fallback to
 /// `$CODEX_HOME/models_cache.json`. Model ids returned here are suggestions
 /// only; any custom id can be supplied to `run`.
-#[allow(dead_code)]
-pub(super) fn discover(source: Source, local: &LocalConfig) -> Result<Vec<Model>> {
-    let cli = CodexCli::from_process()?;
-    discover_with_cancel(source, local, &cli, None)
-}
-
 pub(super) fn discover_cancellable(
     source: Source,
     local: &LocalConfig,

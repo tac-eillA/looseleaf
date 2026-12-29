@@ -1012,17 +1012,6 @@ fn http_get_text<C: CancellationSource + ?Sized>(
     }
 }
 
-#[cfg(test)]
-#[allow(dead_code)]
-fn http_get_text_blocking(
-    url: &str,
-    bearer: Option<&str>,
-    timeout: Duration,
-    cancel: Option<&CancellationHandle>,
-) -> Result<(u16, String), String> {
-    http_get_text_with_control(url, bearer, timeout, cancel, None)
-}
-
 fn http_get_text_with_control(
     url: &str,
     bearer: Option<&str>,
