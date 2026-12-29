@@ -3,7 +3,7 @@
 use super::*;
 use crate::editor::{Editor, EditorEvent};
 use crate::graph::Graph;
-use crate::store::SavedFunction;
+use crate::store::{FunctionInfo, SavedFunction};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -25,6 +25,9 @@ struct Draft {
     name: Entity<InputState>,
     description: Entity<InputState>,
     original: Option<SavedFunction>,
+    folder: Entity<InputState>,
+    tags: Entity<InputState>,
+    favorite: bool,
     imported: bool,
     confirm: Option<Confirm>,
 }
@@ -35,6 +38,16 @@ impl Draft {
             name: self.name.read(cx).value().trim().to_string(),
             description: self.description.read(cx).value().to_string(),
             graph: self.editor.read(cx).graph().clone(),
+            info: FunctionInfo {
+                folder: self.folder.read(cx).value().trim().to_owned(),
+                tags: self.tags.read(cx).value().trim().to_owned(),
+                favorite: self.favorite,
+                ..self
+                    .original
+                    .as_ref()
+                    .map(|f| f.info.clone())
+                    .unwrap_or_default()
+            },
         }
     }
 
@@ -46,6 +59,7 @@ impl Draft {
                 !draft.name.is_empty()
                     || !draft.description.is_empty()
                     || draft.graph.node_count() > 0
+                    || draft.info != FunctionInfo::default()
             }
         }
     }
@@ -301,6 +315,7 @@ impl AeroApp {
                 name: String::new(),
                 description: String::new(),
                 graph: Graph::new(),
+                info: FunctionInfo::default(),
             },
             Start::Canvas | Start::Upstream => {
                 let end = if matches!(start, Start::Upstream) {
@@ -328,6 +343,7 @@ impl AeroApp {
                             .unwrap_or_default(),
                         description: String::new(),
                         graph,
+                        info: FunctionInfo::default(),
                     },
                     Err(error) => {
                         lib.message = Some(error.to_string());
@@ -416,6 +432,9 @@ impl AeroApp {
             _events: events,
             name,
             description,
+            folder: field(item.info.folder, "Folder", cx, window),
+            tags: field(item.info.tags, "Tags, separated by commas", cx, window),
+            favorite: item.info.favorite,
             original,
             imported,
             confirm: None,

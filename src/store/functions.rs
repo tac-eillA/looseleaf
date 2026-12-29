@@ -11,11 +11,24 @@ const FUNCTION_BYTES: usize = 128 * 1024 * 1024 + 128 * 1024;
 const LIBRARY_BYTES: usize = 256 * 1024 * 1024;
 const MAX_FUNCTIONS: usize = 4096;
 
+/// An unversioned v1 library row acquires an identity on its next save.
+/// Portable imports always start a new local lineage, even on name reuse.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionInfo {
+    pub id: Uuid,
+    pub revision: u32,
+    pub folder: String,
+    pub tags: String,
+    pub favorite: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedFunction {
     pub name: String,
     pub description: String,
     pub graph: Graph,
+    pub info: FunctionInfo,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +39,8 @@ struct Document<'a> {
     description: String,
     #[serde(borrow)]
     graph: &'a RawValue,
+    #[serde(default)]
+    info: FunctionInfo,
 }
 
 impl SavedFunction {
@@ -54,6 +69,30 @@ impl SavedFunction {
             self.graph.node_count() > 0,
             "Add at least one node before saving this function."
         );
+        let info = &self.info;
+        ensure!(
+            info.id.is_nil() == (info.revision == 0),
+            "Invalid function revision."
+        );
+        ensure!(
+            info.folder.len() <= 256
+                && info.tags.len() <= 1024
+                && !info
+                    .folder
+                    .chars()
+                    .chain(info.tags.chars())
+                    .any(char::is_control),
+            "Use one line each for the folder (256 bytes) and tags (1024 bytes)."
+        );
+        ensure!(
+            !self
+                .graph
+                .nodes()
+                .iter()
+                .flat_map(|n| &n.links)
+                .any(|l| l.function == info.id),
+            "A function cannot depend on itself. Detach the nested instance first."
+        );
         self.graph.validate()
     }
 
@@ -75,6 +114,7 @@ impl SavedFunction {
             name: doc.name,
             description: doc.description,
             graph: Graph::from_json(doc.graph.get())?,
+            info: doc.info,
         };
         item.validate()?;
         Ok(item)
@@ -87,6 +127,7 @@ impl SavedFunction {
             name: &'a str,
             description: &'a str,
             graph: &'a Graph,
+            info: &'a FunctionInfo,
         }
         self.validate()?;
         let mut writer = BoundedWriter::new(FUNCTION_BYTES);
@@ -97,6 +138,7 @@ impl SavedFunction {
                 name: &self.name,
                 description: &self.description,
                 graph: &self.graph,
+                info: &self.info,
             },
         )?;
         Ok(writer.bytes)
@@ -148,6 +190,7 @@ impl<'de> Visitor<'de> for Library<'de> {
     }
     fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> std::result::Result<Self, A::Error> {
         let mut names = HashSet::new();
+        let mut ids = HashSet::new();
         while let Some(raw) = seq.next_element::<&RawValue>()? {
             if self.items.len() >= MAX_FUNCTIONS {
                 return Err(de::Error::custom(
@@ -157,6 +200,9 @@ impl<'de> Visitor<'de> for Library<'de> {
             let item = SavedFunction::decode(raw.get().as_bytes()).map_err(de::Error::custom)?;
             if !names.insert(item.name.trim().to_lowercase()) {
                 return Err(de::Error::custom("Duplicate function name."));
+            }
+            if !item.info.id.is_nil() && !ids.insert(item.info.id) {
+                return Err(de::Error::custom("Duplicate function identity."));
             }
             self.items.push(item);
             self.rows.push(raw);
@@ -195,7 +241,18 @@ impl Store {
             original.is_some() || next.is_some(),
             "No function to change."
         );
-        let encoded = next.map(SavedFunction::encode).transpose()?;
+        let mut next = next.cloned();
+        if let Some(next) = &mut next {
+            let previous = original
+                .map(|old| &old.info)
+                .filter(|info| !info.id.is_nil());
+            next.info.id = previous.map_or_else(Uuid::new_v4, |info| info.id);
+            next.info.revision = previous
+                .map_or(0, |info| info.revision)
+                .checked_add(1)
+                .ok_or_else(|| anyhow!("No further revisions are available."))?;
+        }
+        let encoded = next.as_ref().map(SavedFunction::encode).transpose()?;
         let _lock = lock_file_exclusive(&self.root.join("functions.lock"))?;
         let bytes = self.function_bytes()?;
         let Library {
@@ -221,7 +278,7 @@ impl Store {
                 items.len() < MAX_FUNCTIONS,
                 "Remove an unused function before adding more."
             );
-            items.insert(0, new.clone());
+            items.insert(0, new);
             rows.insert(0, serde_json::from_slice(encoded)?);
         }
         let mut writer = BoundedWriter::new(LIBRARY_BYTES);
@@ -246,7 +303,44 @@ mod tests {
             name: name.into(),
             description: String::new(),
             graph,
+            info: FunctionInfo::default(),
         }
+    }
+
+    #[test]
+    fn legacy_upgrade_nested_versions_import_lineages_and_stale_writes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open_at(dir.path())?;
+        let f = sample("Old");
+        let mut json: serde_json::Value = serde_json::from_slice(&f.encode()?)?;
+        json.as_object_mut().unwrap().remove("info");
+        fs::write(dir.path().join(FILE), serde_json::to_vec(&[json])?)?;
+        let legacy = store.functions()?.remove(0);
+        assert_eq!(legacy, f);
+        let mut next = f.clone();
+        next.info.folder = "Design / Review".into();
+        next.info.tags = "team, review".into();
+        next.info.favorite = true;
+        let first = store.update_function(Some(&legacy), Some(&next))?.remove(0);
+        assert_eq!(first.info.revision, 1);
+        assert!(!first.info.id.is_nil());
+        let mut renamed = first.clone();
+        renamed.name = "New".into();
+        let second = store
+            .update_function(Some(&first), Some(&renamed))?
+            .remove(0);
+        assert_eq!(second.info.id, first.info.id);
+        assert_eq!(second.info.revision, 2);
+        assert_eq!(second.info.tags, "team, review");
+        assert!(second.info.favorite);
+        assert!(store.update_function(Some(&first), Some(&renamed)).is_err());
+        let copy = store.update_function(None, Some(&first))?.remove(0);
+        assert_ne!(copy.info.id, first.info.id);
+        let mut cycle = second.clone();
+        cycle.graph = Graph::new().insert_linked(&first.graph, first.info.id, 1)?;
+        assert!(store.update_function(Some(&second), Some(&cycle)).is_err());
+        assert_eq!(store.functions()?, [copy, second]);
+        Ok(())
     }
 
     #[test]
@@ -300,8 +394,9 @@ mod tests {
         assert_eq!(json["graph"]["nodes"].as_array().unwrap().len(), 4);
         assert_eq!(SavedFunction::load_from_path(&file).unwrap(), item);
         let store = Store::open_at(dir.path().join("private")).unwrap();
-        store.update_function(None, Some(&item)).unwrap();
-        assert_eq!(store.functions().unwrap(), vec![item]);
+        let saved = store.update_function(None, Some(&item)).unwrap();
+        assert_eq!(saved[0].graph, item.graph);
+        assert_eq!(store.functions().unwrap(), saved);
     }
 
     #[test]
@@ -311,13 +406,15 @@ mod tests {
         fs::write(dir.path().join("nodes.json"), b"[]").unwrap();
         let original = sample("İ");
         assert!(store.functions().unwrap().is_empty());
-        store.update_function(None, Some(&original)).unwrap();
+        let original = store
+            .update_function(None, Some(&original))
+            .unwrap()
+            .remove(0);
         let other = Store::open_at(dir.path()).unwrap();
         let second = sample("Second");
-        assert_eq!(
-            other.update_function(None, Some(&second)).unwrap(),
-            [second.clone(), original.clone()]
-        );
+        let saved = other.update_function(None, Some(&second)).unwrap();
+        let second = saved[0].clone();
+        assert_eq!(saved, [second.clone(), original.clone()]);
         let mut changed = original.clone();
         changed.name = "i\u{307}".into();
         assert!(
@@ -332,9 +429,10 @@ mod tests {
             .graph
             .add_node(NodeKind::Note, "Loose", "", 2., 7.)
             .unwrap();
-        store
+        let changed = store
             .update_function(Some(&original), Some(&changed))
-            .unwrap();
+            .unwrap()
+            .remove(0);
         let bytes = fs::read(dir.path().join(FILE)).unwrap();
         assert!(
             other
@@ -347,9 +445,10 @@ mod tests {
         assert_eq!(fs::read(dir.path().join(FILE)).unwrap(), bytes);
         let mut renamed = changed.clone();
         renamed.name = "New".into();
-        other
+        let renamed = other
             .update_function(Some(&changed), Some(&renamed))
-            .unwrap();
+            .unwrap()
+            .remove(0);
         assert_eq!(
             store.functions().unwrap(),
             [renamed.clone(), second.clone()]
@@ -377,8 +476,11 @@ mod tests {
         });
         let mut actual = store.functions().unwrap();
         actual.sort_by(|a, b| a.name.cmp(&b.name));
-        assert_eq!(actual, items);
-        for item in &items {
+        for (saved, expected) in actual.iter().zip(&items) {
+            assert_eq!(saved.name, expected.name);
+            assert_eq!(saved.graph, expected.graph);
+        }
+        for item in &actual {
             store.update_function(Some(item), None).unwrap();
         }
         assert!(store.functions().unwrap().is_empty());
