@@ -120,7 +120,7 @@ scripts/check-linux-packaging.sh target/release/aero
 ```
 
 Linux microphone capture uses `pw-record` (PipeWire), `parec` (PulseAudio) or
-`arecord` (ALSA) from `PATH`. Local speech also needs `whisper-cli` on `PATH`
+`arecord` (ALSA) from `PATH`. Only the Whisper CLI option needs `whisper-cli` on `PATH`
 or `AERO_WHISPER_CLI`; see [`SETUP.md`](../SETUP.md#offline-local-speech).
 Runtime prerequisites for Wayland/X11, Vulkan, fonts and native file-dialog
 portals are listed under
@@ -447,11 +447,17 @@ and license URLs.
 
 ## Third-party speech runtime and licenses
 
+Cargo builds the pinned transcribe.cpp runtime with CMake. Linux builds
+need Vulkan headers, the loader and `glslc`. The executable links the Vulkan
+loader even when inference uses CPU. Native model files are separate
+[optional downloads](../SETUP.md#offline-local-speech). The bundling flags
+apply only to the external Whisper CLI and its GGML model.
+
 The packagers never download `whisper-cli` or a model. They only bundle a
 locally installed `whisper-cli` when one is found or passed explicitly, and
 `packaging/THIRD_PARTY_NOTICES.txt` (including the linked gpui, GPUI-component
 and vendored xattr notices and license texts, the Lucide and Feather icon
-notices, plus the whisper.cpp MIT license) is copied into every macOS and
+notices, the transcribe.cpp and dependency notices, plus the whisper.cpp MIT license) is copied into every macOS and
 Windows package and installed by the Linux desktop installer at
 `$PREFIX/share/doc/aero/THIRD_PARTY_NOTICES.txt`. Review that notice and the
 licenses of any bundled dylibs, DLLs or the optional Whisper model before

@@ -67,7 +67,10 @@ AERO_OPENCODE_E2E=1 cargo test --locked --lib agent::opencode::tests::real_cli_e
 # Installed argument parsers only, with empty profiles and --help
 AERO_CODEX_E2E=1 AERO_CLAUDE_E2E=1 cargo test --locked --lib accepts_each_command_plan_offline -- --ignored --nocapture
 
-# Local Whisper model and synthetic speech, with a fake Pi
+# Installed native Parakeet model with a spoken English 16 kHz mono PCM16 WAV
+AERO_NATIVE_SPEECH_WAV=/absolute/path/to/speech.wav cargo test --locked --lib native_model_recognizes_local_speech -- --ignored --nocapture
+
+# Local Whisper CLI model and synthetic speech, with a fake Pi
 AERO_SPEECH_GRAPH_E2E=1 nix-shell --run 'cargo test --locked --test speech_graph -- --ignored --nocapture'
 
 # Set DISPLAY to a private Xvfb server first
@@ -76,7 +79,19 @@ AERO_TABLET_X11_LIVE_TEST=1 cargo test --locked live_x11_hook_installs_refcounts
 
 Pi and OpenCode tests resolve the executables from absolute PATH entries or
 the [CLI overrides](../SETUP.md#coding-agents). OpenCode requires 2.5.0.
-Use the outer test above to isolate its child process. The speech test needs
+Use the outer test above to isolate its child process.
+
+The native test exercises batch recognition and Parakeet live updates.
+Set `AERO_TEST_STT_CPU=1` to force CPU or `AERO_TEST_GGUF_WHISPER=1` for
+native Whisper batch recognition. Set `AERO_TEST_INSTALL_SPEECH=1` only
+when you want to download the selected model into app data. For UI checks,
+open Dictate without a graph model, start a take and edit the transcript
+while the preview updates. Stop and confirm both the edits and speech
+remain. Cancel a second take and check that no preview text was inserted.
+Check both a wide window and 520 × 420. Choosing a graph model must return
+to the editor without running a proposal.
+
+The Whisper CLI speech test needs
 a provisioned model or `AERO_WHISPER_MODEL`. The separate ignored
 `provision_real_default_model` test downloads about 574 MB into app data.
 

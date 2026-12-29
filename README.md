@@ -20,6 +20,9 @@ On NixOS with Rust installed, use `nix-shell --run 'cargo run --locked'`.
 - **Reuse a workflow.** Select its last node and choose **+ → Library →
   Functions → From selection**. Edit the group in its own draft. Save it
   for other projects or export a portable JSON file.
+- **Dictate locally.** Open **More → Dictate** for live English previews
+  with Parakeet or multilingual speech recognition with Whisper. Review
+  the transcript before choosing **Generate graph**.
 - **Work with an agent.** Open a trusted folder, select a model under
   **More** and use **Chat** for read-only questions. Each Build needs
   separate authorization. Review the [permissions](docs/security.md#agent-permissions)

@@ -27,7 +27,7 @@ On Debian or Ubuntu without Nix, install the build packages below.
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  build-essential python3 pkg-config cmake clang perl \
+  build-essential python3 pkg-config cmake clang perl libvulkan-dev glslc \
   libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libxcb1-dev libxcb-xkb-dev
 ```
@@ -59,7 +59,7 @@ If the renderer fails to start, check `vulkaninfo --summary` from
 ### macOS
 
 Target **macOS 15 or later**. Install full Xcode and launch it once to install
-the components. GPUI compiles Metal shaders during the build. Check the
+the components. Install CMake as well. GPUI and the native speech engine compile Metal shaders during the build. Check the
 selected Xcode installation and set the deployment target in your build shell.
 
 ```sh
@@ -122,10 +122,40 @@ before sending workspace content.
 
 ## Offline local speech
 
-You can type into **Dictate** without installing speech tools. For audio,
-install `whisper-cli` from whisper.cpp and a local model. The speech engine
-runs locally. Choosing **Generate graph** sends the reviewed text to your
-selected model.
+Open **More → Dictate → Local speech**. You can type a transcript or use
+speech recognition without choosing a graph model. Select a speech model,
+then press **Download model** once if needed. You can cancel the download.
+Recordings and live previews stay local. Only **Generate graph** submits
+the reviewed transcript to your chosen graph model.
+
+| Choice | Download | When text appears |
+| --- | --- | --- |
+| Parakeet · Live English | 731 MB | Live microphone preview, final text after Stop |
+| Whisper · Multilingual | 886 MB | After Stop, with automatic language detection |
+| Whisper CLI · CPU | 574 MB | After Stop, using the [external helper](#whisper-executable-and-model) |
+
+All three can transcribe imported WAV files. Fresh installs start with
+Parakeet. Aero keeps a working Whisper CLI installation or explicit CLI
+overrides selected on upgrade. An explicit choice in the panel takes
+precedence and is saved with the device preference in `speech.json`.
+
+The first two options use the built-in transcribe.cpp engine. **Auto** can
+use Vulkan on Linux or Metal on macOS and falls back to CPU if device
+loading fails. Windows builds use CPU. Select **CPU only** to bypass GPU
+inference. The ready message shows the active backend. Aero checks and loads
+one native model on a worker and keeps it in memory between takes until
+you change the selection or quit. Parakeet and GPU Whisper run a short
+warm-up. CPU Whisper starts decoding on the first real take.
+
+For offline setup, put the exact files below in `models` under your
+[data directory](#data-directory) and press **Recheck**. Aero verifies
+their byte counts and SHA-256 digests against the [pinned artifacts](src/speech/native.rs).
+Move a damaged file aside before downloading a new copy.
+
+- `parakeet-unified-en-0.6b-Q8_0.gguf` from [Parakeet Unified English](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/tree/7e948f21b7bdbac698d3318db9d350f1096f3b6c)
+- `whisper-large-v3-turbo-Q8_0.gguf` from [Whisper large-v3-turbo](https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/tree/d222c9f621c1128299248f2ded4d8a1820519780)
+
+### Recording and import
 
 - **Linux** uses the first available recorder on `PATH` from `pw-record`
   (PipeWire), `parec` (PulseAudio) or `arecord` (ALSA). Install at least one
@@ -139,6 +169,7 @@ selected model.
 
 ### Whisper executable and model
 
+For **Whisper CLI · CPU**, install `whisper-cli` from whisper.cpp.
 Set `AERO_WHISPER_CLI` to the executable path to override discovery. Otherwise
 Aero looks in the package, the Nix build path, `PATH` and Nix profile
 or store locations. The [packaging guide](packaging/README.md) describes how

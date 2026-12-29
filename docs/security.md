@@ -91,9 +91,13 @@ functions and Save As copies may contain private text, source and images.
   User messages and assistant replies can contain secrets verbatim.
 - Captures render graph content only. A double tap inside a selection sends
   the crop to the chosen vision model. Dictation transcribes audio locally.
-  **Generate graph** sends the reviewed transcript to the selected model.
-  Microphone recordings stop at three minutes. The optional model download
-  checks the [size and SHA-256](../SETUP.md#whisper-executable-and-model).
+  Live hypotheses stay separate from the editable transcript. Only
+  **Generate graph** sends the reviewed text to the selected graph model.
+  Microphone recordings stop at three minutes. The built-in engines read
+  local audio and keep one model in memory between takes. Explicit model
+  downloads use HTTPS and check [size and SHA-256](../SETUP.md#offline-local-speech)
+  before installation. Choosing Whisper CLI runs a separate local executable.
+  Only set the CLI and model overrides to files you trust.
 
 ## Resource limits
 

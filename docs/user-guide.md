@@ -241,12 +241,21 @@ one undo step. Press `V` to return to selection.
 
 ## Dictate a workflow
 
-Open **More → Dictate** and select a model if prompted. Type or paste a
-transcript, import a compatible WAV, or choose **Start mic** and then **Stop &
-transcribe**. Recording stops after three minutes. Transcription is local.
-See [offline speech setup](../SETUP.md#offline-local-speech) for the microphone,
-Whisper model and audio format.
+Open **More → Dictate**. Type or paste a transcript, import a compatible WAV,
+or choose a model under **Local speech**. If prompted, press **Download model**
+and wait for **Ready**. See [offline speech setup](../SETUP.md#offline-local-speech)
+for model sizes, microphone permissions and audio formats.
 
+Choose **Parakeet · Live English** and press **Start mic** to see words as
+you speak. The preview can change. **Stop & transcribe** puts the final
+text in the editor. If you type during the recording, Aero appends the
+result after your edits. Press **Esc** during recording to discard the take.
+Recording stops automatically after three minutes. Choose **Whisper ·
+Multilingual** for other languages. Both Whisper options transcribe after
+recording ends.
+
+You can use the editor without configuring an agent. If you want a workflow,
+**Choose graph model** returns you to your draft without sending it.
 Review the text before choosing **Generate graph**. Only the transcript goes
 to the selected model. Editing it invalidates an earlier preview. **Append**
 preserves the current graph. **Replace** discards it and keeps only the
