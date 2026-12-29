@@ -33,6 +33,7 @@ mod inspector;
 mod model;
 mod nodes;
 mod region;
+mod run;
 mod theme;
 
 use std::cell::Cell;
@@ -96,6 +97,8 @@ pub(super) fn tip(
 /// survives re-renders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ControlKey {
+    Run,
+    InspectorRun,
     ToggleInspector,
     SheetClose,
     Library,
@@ -467,6 +470,7 @@ fn cancel_node_drag_state(
 enum Coalesce {
     Title(NodeId),
     Body(NodeId),
+    Input(NodeId, usize),
     Nudge(NodeId),
 }
 
@@ -671,6 +675,8 @@ pub struct Editor {
 
     title_input: Entity<InputState>,
     body_input: Entity<InputState>,
+    value_inputs: [Entity<InputState>; crate::graph::Blueprint::MAX_PINS],
+    run: run::CanvasRun,
     inspector_error: Option<String>,
     syncing_inputs: bool,
     inspector_scroll: ScrollHandle,
@@ -736,7 +742,7 @@ impl Editor {
         let blur_sub = cx.on_blur(&focus_handle, window, |this, window, cx| {
             this.on_editor_blur(window, cx);
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&title_input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.on_title_changed(cx);
@@ -749,6 +755,7 @@ impl Editor {
             }),
             blur_sub,
         ];
+        let value_inputs = Self::create_value_inputs(window, cx, &mut subscriptions);
 
         Self {
             graph,
@@ -766,6 +773,8 @@ impl Editor {
             drag: None,
             title_input,
             body_input,
+            value_inputs,
+            run: run::CanvasRun::default(),
             inspector_error: None,
             syncing_inputs: false,
             inspector_scroll: ScrollHandle::new(),
@@ -877,6 +886,7 @@ impl Editor {
     /// editor-owned control. Behaviour mirrors the original click handlers.
     fn control_action(&mut self, key: ControlKey, window: &mut Window, cx: &mut Context<Self>) {
         match key {
+            ControlKey::Run | ControlKey::InspectorRun => self.toggle_run(window, cx),
             ControlKey::ToggleInspector => self.toggle_inspector(window, cx),
             ControlKey::SheetClose => self.close_inspector(window, cx),
             ControlKey::Library | ControlKey::ConfigureNode => {
@@ -1288,6 +1298,7 @@ impl Editor {
     /// or body (undo/redo, proposal, or another document), so no entry from
     /// the previous graph may survive.
     fn replace_graph(&mut self, graph: Graph) {
+        self.run.clear();
         self.node_displays.replace_graph(&mut self.graph, graph);
     }
 
@@ -1353,6 +1364,7 @@ impl Editor {
         let title_differs = self.title_input.read(cx).value().as_ref() != title;
         let body_differs = self.body_input.read(cx).value().as_ref() != body;
         self.syncing_inputs = true;
+        self.sync_values(window, cx);
         if title_differs {
             self.title_input
                 .update(cx, |state, cx| state.set_value(title, window, cx));
@@ -1829,9 +1841,7 @@ impl Editor {
         // its tracked position and commit once rather than stay half-open.
         self.commit_active_node_drag(cx);
         let internal_focus = window.is_window_active()
-            && (self.editor_control_focused(window)
-                || self.title_input.focus_handle(cx).is_focused(window)
-                || self.body_input.focus_handle(cx).is_focused(window));
+            && (self.editor_control_focused(window) || self.editing_inspector(window, cx));
         if internal_focus {
             if self.reset_sheet_gesture_consent() {
                 cx.notify();
@@ -2113,6 +2123,7 @@ impl Editor {
         let snapshot = self.graph.clone();
         match self.graph.remove_node(node_id) {
             Ok(removed) => {
+                self.run.clear();
                 self.node_displays.remove(node_id);
                 self.prune_thumbnails();
                 self.invalidate_thumbnail_discovery();
@@ -2161,6 +2172,7 @@ impl Editor {
         let snapshot = self.graph.clone();
         match self.graph.disconnect(edge_id) {
             Ok(removed) => {
+                self.run.clear();
                 self.history.record(snapshot, None);
                 let from_name = model::node_name(&self.graph, removed.from);
                 let to_name = model::node_name(&self.graph, removed.to);
@@ -2431,6 +2443,7 @@ impl Editor {
             .map(str::to_owned);
         match self.graph.connect_ports(from, output, node_id, input) {
             Ok(edge_id) => {
+                self.run.clear();
                 self.history.record(snapshot, None);
                 self.wiring = None;
                 self.hovered_port = None;
@@ -3357,8 +3370,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let canvas_focused = self.focus_handle.is_focused(window);
-        let inspector_input_focused = self.title_input.focus_handle(cx).is_focused(window)
-            || self.body_input.focus_handle(cx).is_focused(window);
+        let inspector_input_focused = self.editing_inspector(window, cx);
         // Escape dismisses the focused editor, including its fields.
         if !canvas_focused && !self.editor_control_focused(window) && !inspector_input_focused {
             cx.propagate();
@@ -3704,6 +3716,7 @@ impl Editor {
             .items_center()
             .justify_between()
             .child(history)
+            .children(self.run_bar(cx))
             .child(zoom)
     }
 
@@ -4032,7 +4045,14 @@ impl Editor {
             let is_hovered = self.hovered_edge == Some(edge.id) && !is_selected;
             wire_visuals.push(canvas::WireVisual {
                 points,
-                accent: model::edge_accent(&self.graph, edge),
+                accent: if edge.input.is_some()
+                    && edge.output.is_some()
+                    && self.run.previews(edge.from).is_some()
+                {
+                    d::SUCCESS
+                } else {
+                    model::edge_accent(&self.graph, edge)
+                },
                 selected: is_selected,
                 hovered: is_hovered,
             });
@@ -4047,6 +4067,7 @@ impl Editor {
                 graph,
                 thumbnails,
                 node_displays,
+                run,
                 ..
             } = self;
             for (index, node) in graph.nodes().iter().enumerate() {
@@ -4077,6 +4098,8 @@ impl Editor {
                         node_id: node.id,
                         kind: node.kind,
                         blueprint: node.blueprint.as_ref(),
+                        outcome: run.outcome(node.id),
+                        previews: run.previews(node.id),
                         title: &display.title,
                         title_empty: display.title_empty,
                         preview: &display.preview,
@@ -4360,8 +4383,7 @@ impl Render for Editor {
             self.docked_inspector_open = false;
             // Don't take the canvas away during a resize unless a field is
             // being edited. The inspector remains available in the view bar.
-            self.compact_inspector_open = self.title_input.focus_handle(cx).is_focused(window)
-                || self.body_input.focus_handle(cx).is_focused(window);
+            self.compact_inspector_open = self.editing_inspector(window, cx);
         }
 
         let stage = div()

@@ -583,7 +583,7 @@ impl AeroApp {
             let helper = if lib.job.is_some() {
                 "Generating a function from the name, description and pins…"
             } else {
-                "Generate sends the name, description and pins to the selected model. Build includes the reviewed code. The canvas checks syntax without running it."
+                "Generate sends the name, description and pins to the selected model. Set inputs in the inspector, then choose Run canvas to execute locally."
             };
             body = body
                 .child(div().flex_none().child(field(0,"Name",35.)))

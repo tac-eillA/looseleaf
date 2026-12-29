@@ -53,13 +53,22 @@ impl Editor {
         } else {
             match self.selection {
                 Selection::Node(id) => {
-                    let kind = self.graph.node(id).expect("validated selection").kind;
+                    let node = self.graph.node(id).expect("validated selection");
+                    let kind = node.kind;
                     let glyph = match kind {
                         crate::graph::NodeKind::Function => UiIcon::Code,
                         crate::graph::NodeKind::System => UiIcon::Box,
                         crate::graph::NodeKind::Note => UiIcon::Note,
                     };
-                    (glyph, kind.label(), d::kind_color(kind))
+                    (
+                        glyph,
+                        if node.blueprint.is_some() {
+                            "LuaJIT function"
+                        } else {
+                            kind.label()
+                        },
+                        d::kind_color(kind),
+                    )
                 }
                 Selection::Edge(_) => (UiIcon::Link, "Connection", d::ACCENT),
                 Selection::None => (UiIcon::Graph, "Canvas details", d::ACCENT),
@@ -207,6 +216,10 @@ impl Editor {
         };
         let is_function = node.kind == crate::graph::NodeKind::Function;
         let custom = node.blueprint.is_some();
+        let run_fields = node
+            .blueprint
+            .as_ref()
+            .map(|bp| self.run_fields(node, bp, content_w));
         let prerequisites = self
             .graph
             .edges()
@@ -249,13 +262,17 @@ impl Editor {
         let image_count = image_rows.len();
         let error = self.inspector_error.clone();
 
-        let deps_text = format!(
-            "{} prerequisite{} · {} dependent{}",
-            prerequisites,
-            if prerequisites == 1 { "" } else { "s" },
-            dependents,
-            if dependents == 1 { "" } else { "s" }
-        );
+        let deps_text = if custom {
+            format!("{prerequisites} incoming · {dependents} outgoing")
+        } else {
+            format!(
+                "{} prerequisite{} · {} dependent{}",
+                prerequisites,
+                if prerequisites == 1 { "" } else { "s" },
+                dependents,
+                if dependents == 1 { "" } else { "s" }
+            )
+        };
 
         let title_field = div()
             .flex_none()
@@ -429,9 +446,8 @@ impl Editor {
                     .child(deps_text),
             )
             .child(title_field)
-            .child(body_field);
-
-        if is_function {
+            .children(run_fields);
+        let configure = is_function.then(|| {
             let button = flat_button("edit-blueprint", Tone::Secondary, true)
                 .gap(px(7.))
                 .child(inherited_icon(UiIcon::Graph, 15.))
@@ -440,8 +456,13 @@ impl Editor {
                 } else {
                     "Create reusable node"
                 });
-            column = column.child(self.bind_control(button, ControlKey::ConfigureNode, true, cx));
-        }
+            self.bind_control(button, ControlKey::ConfigureNode, true, cx)
+        });
+        column = if custom {
+            column.children(configure).child(body_field)
+        } else {
+            column.child(body_field).children(configure)
+        };
         if let Some(error) = error {
             column = column.child(
                 div()
@@ -469,7 +490,7 @@ impl Editor {
                                     .line_height(px(17.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(d::DANGER))
-                                    .child("That file couldn't be attached"),
+                                    .child("Couldn't update this node"),
                             )
                             .child(
                                 div()
@@ -487,6 +508,21 @@ impl Editor {
     }
 
     fn inspector_node_footer(&mut self, content_w: f32, cx: &mut Context<Self>) -> AnyElement {
+        if let Selection::Node(id) = self.selection
+            && self.graph.node(id).is_some_and(|n| n.blueprint.is_some())
+        {
+            let button = self.run_button(true, cx).flex_1();
+            let delete =
+                crate::skin::icon_button("aero-delete-node", UiIcon::Trash, Tone::Quiet, true)
+                    .tooltip(tip("Delete node"));
+            return footer_bar(content_w)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(button)
+                .child(self.bind_control(delete, ControlKey::DeleteNode, true, cx))
+                .into_any_element();
+        }
         let mut delete = flat_button("aero-delete-node", Tone::DangerOutline, true)
             .w_full()
             .h(px(32.0))

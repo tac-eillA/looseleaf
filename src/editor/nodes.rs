@@ -23,6 +23,7 @@ use crate::editor::Editor;
 use crate::editor::geometry::{PortSide, port_hit_radius, port_visual_radius};
 use crate::editor::model;
 use crate::editor::theme;
+use crate::execution::Outcome;
 use crate::graph::{NodeId, NodeKind};
 
 /// Measure one short image count from the real font advances. Used only
@@ -223,6 +224,8 @@ pub(super) struct CardSpec<'a> {
     pub index: usize,
     pub node_id: NodeId,
     pub kind: NodeKind,
+    pub outcome: Option<&'a Outcome>,
+    pub previews: Option<&'a super::run::PinPreviews>,
     pub blueprint: Option<&'a crate::graph::Blueprint>,
     /// Already trimmed / placeholder-aware title.
     pub title: &'a str,
@@ -247,6 +250,13 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     let z = spec.zoom;
     let vkind = model::visual_kind(spec.kind);
     let palette = theme::kind_palette(vkind);
+    let (kind_label, kind_color, error) = match spec.outcome {
+        Some(Outcome::Done(_)) => ("Complete", d::SUCCESS, None),
+        Some(Outcome::Failed(message)) => ("Error", d::DANGER, Some(message.as_str())),
+        Some(Outcome::Blocked(message)) => ("Blocked", d::WARNING, Some(message.as_str())),
+        None if spec.blueprint.is_some() => ("LuaJIT", palette.accent, None),
+        _ => (spec.kind.label(), palette.accent, None),
+    };
     let card_h_world = vkind.card_height();
     let plan = CardLayout::new(z, card_h_world);
     let show_detail = z >= theme::DETAIL_ZOOM;
@@ -325,12 +335,8 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
                     .text_size(px(plan.kind_font))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(px(plan.badge_h))
-                    .text_color(rgb(palette.accent))
-                    .child(if spec.blueprint.is_some() {
-                        "LuaJIT"
-                    } else {
-                        spec.kind.label()
-                    }),
+                    .text_color(rgb(kind_color))
+                    .child(kind_label),
             )
         })
         .when_some(tag_text.filter(|_| tag_w > 0.0), |row, tag| {
@@ -361,7 +367,13 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     // exotic glyphs ellipsize inside their own column instead of painting over
     // the thumbnail or hard-clipping the tile. Text is only prepared when the
     // plan actually shows it, and every source is a strictly bounded prefix.
-    let prepared = prepare_card_text(spec.title, spec.preview, &plan, show_detail, text_w);
+    let prepared = prepare_card_text(
+        spec.title,
+        error.unwrap_or(spec.preview),
+        &plan,
+        show_detail,
+        text_w,
+    );
     let title_el =
         div()
             .w(px(text_w))
@@ -379,7 +391,9 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
             }));
 
     let preview_el = prepared.preview_lines.map(|lines| {
-        let preview_color = if prepared.preview_empty {
+        let preview_color = if error.is_some() {
+            rgb(kind_color)
+        } else if prepared.preview_empty {
             rgb(d::TERTIARY)
         } else {
             rgb(d::SECONDARY)
@@ -474,15 +488,42 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
             .flex_col()
             .bg(rgb(d::PANEL));
         for i in 0..d::card::pin_rows(bp) {
-            let label = |names: &[String]| {
+            let label = |names: &[String], is_output: bool| {
+                let name = names.get(i).map_or("", String::as_str);
+                let value = spec.previews.and_then(|pins| {
+                    if is_output {
+                        pins.outputs.get(name)
+                    } else {
+                        pins.inputs.get(name)
+                    }
+                });
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .flex()
+                    .items_center()
+                    .gap(px(7. * z))
                     .text_size(px((12. * z).max(8.)))
                     .line_height(px(row_h))
-                    .text_color(rgb(d::SECONDARY))
-                    .child(names.get(i).cloned().unwrap_or_default())
+                    .when(is_output, |row| row.justify_end())
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(d::SECONDARY))
+                            .child(name.to_owned()),
+                    )
+                    .when_some(value, |row, text| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(w * 0.24))
+                                .truncate()
+                                .text_color(rgb(d::SUCCESS))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(text.clone()),
+                        )
+                    })
             };
             pins = pins.child(
                 div()
@@ -493,8 +534,8 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(label(&bp.inputs))
-                    .child(label(&bp.outputs).text_right()),
+                    .child(label(&bp.inputs, false))
+                    .child(label(&bp.outputs, true)),
             );
         }
         card = card.child(pins);
