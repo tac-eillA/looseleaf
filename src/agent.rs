@@ -26,6 +26,42 @@ pub(crate) mod host;
 mod opencode;
 mod pi;
 
+/// Exercise an installed CLI's argument parser without a model turn, login
+/// or access to the normal profile. Only used in opt-in compatibility tests.
+#[cfg(test)]
+fn isolated_help(mut command: Command, root: &std::path::Path) -> String {
+    command.env_clear().current_dir(root).arg("--help");
+    for name in ["PATH", "SystemRoot", "PATHEXT"] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
+        command.env(name, root);
+    }
+    let output = command.env("DISABLE_AUTOUPDATER", "1").output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
 /// How often the runner checks child exit and cancellation while streaming.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// How often a pipe worker checks its stop flag while waiting for I/O.

@@ -443,6 +443,24 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the installed Claude Code CLI and AERO_CLAUDE_E2E=1"]
+    fn installed_claude_accepts_each_command_plan_offline() {
+        assert_eq!(std::env::var("AERO_CLAUDE_E2E").as_deref(), Ok("1"));
+        let root = tempfile::tempdir().unwrap();
+        let cli = program().unwrap();
+        for mode in [
+            RunMode::Access(Access::Ask),
+            RunMode::Access(Access::Build),
+            RunMode::Proposal,
+        ] {
+            let args = arguments(mode, "sonnet").unwrap();
+            let command = command(&cli, &args, root.path()).unwrap();
+            let help = crate::agent::isolated_help(command, root.path());
+            assert!(help.contains("--permission-mode") && help.contains("--tools"));
+        }
+    }
+
+    #[test]
     fn catalog_discards_invalid_ids_and_duplicates_and_keeps_default() {
         let list = json!({"type":"control_response", "response":{"subtype":"success","request_id":"catalog","response":{"models":[
             {"value":"--invalid"}, {"value":"bad id"}, {"value":"default"},

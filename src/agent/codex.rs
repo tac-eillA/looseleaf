@@ -2424,6 +2424,26 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires the installed Codex CLI and AERO_CODEX_E2E=1"]
+    fn installed_codex_accepts_each_command_plan_offline() {
+        assert_eq!(std::env::var("AERO_CODEX_E2E").as_deref(), Ok("1"));
+        let root = TempDir::new().unwrap();
+        let cwd = root.path();
+        let cli = CodexCli::from_process_with_home(Some(cwd.to_owned())).unwrap();
+        let images = [cwd.join("example sketch.png")];
+        let model = Some("example-model");
+        for access in [Access::Ask, Access::Build] {
+            let request = sample_request(access, "example-model");
+            let command = build_exec_command(&cli, &request, cwd, model, &images).unwrap();
+            let help = crate::agent::isolated_help(command, cwd);
+            assert!(help.contains("codex exec") && help.contains("--sandbox"));
+        }
+        let command = build_proposal_exec_command(&cli, cwd, model, &images).unwrap();
+        let help = crate::agent::isolated_help(command, cwd);
+        assert!(help.contains("codex exec") && help.contains("--sandbox"));
+    }
+
     fn collect_events(parser: &mut StreamParser, lines: &[&str]) -> Vec<(String, String)> {
         let mut events = Vec::new();
         for line in lines {

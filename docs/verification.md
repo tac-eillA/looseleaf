@@ -64,6 +64,9 @@ cargo test --locked --bin aero live_public_feeds -- --ignored --nocapture
 AERO_PI_E2E=1 cargo test --locked --test pi_graph --test canvas_workflow --test proposal_flow -- --ignored --nocapture
 AERO_OPENCODE_E2E=1 cargo test --locked --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture
 
+# Installed argument parsers only, with empty profiles and --help
+AERO_CODEX_E2E=1 AERO_CLAUDE_E2E=1 cargo test --locked --lib accepts_each_command_plan_offline -- --ignored --nocapture
+
 # Local Whisper model and synthetic speech, with a fake Pi
 AERO_SPEECH_GRAPH_E2E=1 nix-shell --run 'cargo test --locked --test speech_graph -- --ignored --nocapture'
 
