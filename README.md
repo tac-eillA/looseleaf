@@ -16,6 +16,11 @@ Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
 - **Run offline.** Choose **+ → Library → Clamp value → Add to canvas** and
   run the canvas. Change the input from 15 to 7 and run again to see the
   output change from 10 to 7.
+- **[Debug a workflow](docs/user-guide.md#debug-and-test-a-workflow).**
+  Select an executable card and open **Debug & test** below the outputs.
+  Run one branch, step through nodes or capture a fixture for offline tests.
+- **[Manage a project](docs/user-guide.md#project-tools).** Open **Home →
+  Project tools** to save a snapshot, restore a copy or switch input profiles.
 - **Plan an hour of reading.** Add **Daily reading plan** from the library.
   **Fetch & run** reads Hacker News and arXiv, then ranks papers locally.
   Edit the planner’s minutes to change the schedule.
@@ -24,7 +29,7 @@ Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
   Press `M` to navigate with the minimap.
 - **Reuse a workflow.** Select its last node and choose **+ → Library →
   Functions → From selection**. Edit the group in its own draft. Save it
-  for other projects or export a portable JSON file.
+  for other projects, link a revision or export a portable JSON file.
 - **Dictate locally.** Open **More → Dictate** for live English previews
   with Parakeet or multilingual speech recognition with Whisper. Review
   the transcript before choosing **Generate graph**.

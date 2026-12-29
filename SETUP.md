@@ -198,7 +198,11 @@ and reuse an existing model.
 
 Aero retains existing settings, chat history, workspace memory, canvases,
 node templates, the local draft and speech models here. Multi-node functions
-use a separate `functions.json` library. Back up the directory before moving it.
+use a separate `functions.json` library. Workspace profiles and the optional
+sync folder live in `project.json` under each workspace’s private directory.
+Manual snapshots and opt-in rolling copies live in its `revisions/` folder.
+Back up the directory before moving it. For a canvas-only transfer use
+[Project tools](docs/user-guide.md#project-tools).
 
 For build details, see the [GPUI](vendor/gpui/README.aero.md) and
 [xattr](vendor/xattr/README.aero.md) patch notes, [third-party notices](packaging/THIRD_PARTY_NOTICES.txt)

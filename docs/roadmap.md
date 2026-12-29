@@ -28,20 +28,25 @@ and explicit approval for agent actions. Test changes against the
   Text editing, drawing, panning, the tool wheel and focus mode remain
   available with their own input handling.
 
-## 3. Workflow development
+## 3. Workflow development — implemented
 
-- Run a node or branch, step through a workflow, set breakpoints and inspect
-  data, errors and timings. Add opt-in history, comparison, retention controls,
-  test fixtures and expected outputs. Keep sensitive values out of logs.
-- Support versioned, linked functions alongside editable copies. Show changes
-  before updating instances. Support nested dependencies, exposed inputs and
-  outputs, draft tests, folders, tags and favorites.
-- Distinguish planning nodes from executable nodes. Let users review and
-  test proposed Lua and pin changes before accepting them. Never run a
-  generated proposal automatically.
-- Add revisions, snapshots, recovery, backups and portable project transfers.
-  Include workspace variables, settings and profiles, search across projects,
-  chats and functions, attachment management and optional sync.
+- [Debug and test](user-guide.md#debug-and-test-a-workflow) a node, branch
+  or canvas with stepping, breakpoints, resolved values, errors and timings.
+  Optional in-memory history compares 5 or 20 runs without logging pin values.
+  Capture one fixture at a time or transfer inputs and expectations as JSON.
+- [Functions](user-guide.md#reusable-functions) support independent copies
+  and linked snapshots, reviewed updates, nested dependencies, exposed free
+  pins, draft tests, folders, tags and favorites. The library keeps the latest
+  revision. Existing linked instances keep their pinned graphs offline.
+- Planning cards and executable LuaJIT cards have distinct labels. Generated
+  [Lua and pins](user-guide.md#make-a-reusable-node) open for review. Testing,
+  accepting and saving are separate actions. Generation never starts a run.
+- [Project tools](user-guide.md#project-tools) includes snapshots, opt-in
+  rolling revisions, recovery into new canvases, workspace profiles and
+  variables, image management and local search across workspaces, chats and
+  functions. Portable backups include all canvases and embedded data. Folder
+  sync uses explicit publish and receive actions. Private profiles, chats,
+  library records and permissions stay local.
 
 ## 4. Real-world automation
 

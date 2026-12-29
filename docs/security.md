@@ -67,6 +67,23 @@ temporary workspace. Aero validates responses and rejects reported tool
 use. See the [user guide](user-guide.md) for what each action shares.
 Treat responses as untrusted. Hosted providers control their retention policies.
 
+## Run data and project transfers
+
+Debugging uses the same worker limits as a canvas run. Time spent paused
+is excluded. Proposal tests, fixtures and function draft tests never
+request external feeds. Run history is opt-in and memory-only. It stores
+timings, statuses and session-specific output fingerprints for comparison.
+The inspector can display input values, output values and errors. **Copy JSON**
+places actual fixture inputs and expectations on the system clipboard.
+
+Project profiles contain ordinary plain-text inputs. Keep credentials out of
+profiles, graphs, test data and attachments. Local snapshots and project
+backups contain saved graph data, including embedded images and Lua.
+Project exports exclude profile values, settings, chats, memory, action
+grants and run results. A synced folder may be visible to other users or
+a cloud service. Publishing is manual. Receiving a file stages a review
+and adding copies grants no build authorization.
+
 ## Data and recovery
 
 Aero stores drafts, canvases, chat history, memory, settings and libraries in

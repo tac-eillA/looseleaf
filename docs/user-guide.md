@@ -1,6 +1,6 @@
 # Using Aero
 
-[Canvas](#canvas-controls) · [Arrange](#organize-a-canvas) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
+[Canvas](#canvas-controls) · [Arrange](#organize-a-canvas) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Project tools](#project-tools) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
 
 ## First launch and Home
 
@@ -203,6 +203,8 @@ Each open canvas keeps one fixture, its breakpoints and optional run history
 in memory. Switching canvases or quitting clears them. Keep secrets out of
 fixtures, variables and saved inputs.
 
+![An offline fixture passes with two inputs of 10 and an expected total of 20](debug-fixture.png)
+
 ### Make a reusable node
 
 A **Plan** card describes a Function for a build. System and Note cards
@@ -245,6 +247,8 @@ when it differs and any pin changes. For handwritten code, open **Review & test*
    affected wires first. Removing an input drops its saved value on apply.
 
 Editing or deleting a library definition leaves previously placed copies intact.
+
+![Reviewing the result of an isolated addition test before using the proposed Lua and pins](proposal-test.png)
 
 ## Reusable functions
 
@@ -428,6 +432,76 @@ to the selected model. Editing it invalidates an earlier preview. **Append**
 preserves the current graph. **Replace** discards it and keeps only the
 proposed nodes and wires. Check the choice before pressing **Apply**.
 You can undo the change.
+
+## Project tools
+
+Choose **Home → Project tools** or press `Ctrl/Cmd+K` and type **Project
+tools**. Open a trusted workspace to save profiles, snapshots and backups.
+You can still search or manage images from a local draft.
+
+### Run with a profile
+
+In **Profiles**, enter a new profile name and add one variable per line.
+For example, save `maximum=10` in a profile called **Demo**. Choose
+**Save and activate**. In the Clamp example, enter `${maximum}` in the
+**maximum** input and run the canvas. The saved graph keeps the placeholder.
+A wire overrides it. Values follow the same number, text and JSON rules as
+ordinary inputs. A missing variable produces an error on the affected node.
+
+Use a second name to save a copy with different values. Click a profile
+to activate it. Save edits first, as switching replaces the fields. Each
+workspace can have up to 32 profiles with 128 variables each. **Delete
+active** requires confirmation and leaves at least one profile.
+Use ordinary data only. The values are plain text, visible to local Lua and
+inspectable in a run. They are not a credential store.
+
+### Save and recover a canvas
+
+1. In **Recovery**, choose **Save snapshot**. This preserves the current
+   canvas and its images, ink, saved input values and links. Keep up to
+   32 manual snapshots per workspace.
+2. Optionally enable **rolling saves**. Each changed graph save keeps a
+   recovery copy, up to 10 across the workspace and 256 MiB in total.
+   Turning it off keeps existing copies. Delete a revision with **Delete**
+   and **Confirm delete**.
+3. Choose **Review** next to a recovery point, then **Add copies**.
+   The recovered canvas opens under a new name. The original stays intact.
+   If the original workspace will not open, open a different folder and
+   recover into it. Use **Include folder** for a workspace outside Recents.
+
+### Move a project or sync through a folder
+
+**Transfer → Export backup** writes one JSON file with all canvases in the
+workspace, including Lua, saved inputs, images and ink. The limit is 256 MiB.
+Private profiles, chats, workspace memory, pinned actions, run history and the
+global library stay on this device. Linked snapshots travel with the graph
+and still run offline. Use [function export](#share-a-function) separately
+to share an editable library definition.
+
+Open a destination workspace and choose **Review backup**. Check the canvas
+list and counts, then choose **Add copies** or **Cancel**. Duplicate names
+get a numeric suffix. Review imported code before running it.
+
+For optional manual sync choose a folder you already share between devices.
+**Publish copy** writes a new backup each time. **Receive** opens that folder
+to choose a backup for review. Aero never merges or publishes in the background.
+**Disconnect** forgets the folder and leaves the files there. Anyone who can
+read a backup can see its contents.
+
+### Find saved work and manage images
+
+**Search** checks recent workspace and canvas names, node titles and
+descriptions, chat names and messages, and function names, descriptions,
+folders and tags. Use **Include folder** to include one older workspace
+while Project tools stays open. Type a phrase and press Enter. Results
+show up to 100 matches and skip unreadable files. A result in another
+workspace opens that workspace at its last canvas. A function result
+opens the library.
+
+**Images** lists the current canvas’s attachments by node, size and
+dimensions. **Show node** takes you to the card. **Detach** removes only
+that reference. Undo on the canvas to restore it. Older snapshots and
+exported files keep their copies.
 
 ## Autosave and recovery
 
