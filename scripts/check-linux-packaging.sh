@@ -92,6 +92,11 @@ assert_notice_contents() {
   assert_contains "$file" "Copyright (c) 2013-present Cole Bemis"
   assert_contains "$file" "Copyright (c) 2013-2023 Cole Bemis"
   assert_contains "$file" "xattr 0.2.3 (vendored transitive dependency)"
+  assert_contains "$file" "LuaJIT 2.1"
+  assert_contains "$file" "mlua 0.11.6"
+  assert_contains "$file" "chrono 0.4.46"
+  assert_contains "$file" "roxmltree 0.21.3"
+  assert_contains "$file" "url 2.5.9"
   assert_contains "$file" "whisper.cpp (whisper-cli and shared libraries)"
 }
 
