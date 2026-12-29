@@ -958,7 +958,7 @@ impl AeroApp {
                         self.autosave_gate.set_workspace_authority(*graph_handle);
                         self.install_editor(*graph, window, cx);
                         self.graph_doc = doc;
-                        self.focus_handle.focus(window);
+                        self.focus_active_panel_in(window, cx);
                         if let Some(warning) = durability_warning {
                             self.error(
                                 format!(
@@ -1017,7 +1017,7 @@ impl AeroApp {
                         self.autosave_gate.set_workspace_authority(*handle);
                         self.install_editor(*graph, window, cx);
                         self.graph_doc = doc;
-                        self.focus_handle.focus(window);
+                        self.focus_active_panel_in(window, cx);
                         let message = append_durability_warning(
                             format!("Created canvas “{selected_name}”."),
                             durability_warning.as_deref(),
@@ -1144,7 +1144,7 @@ impl AeroApp {
                         self.autosave_gate.set_workspace_authority(*graph_handle);
                         self.install_editor(*graph, window, cx);
                         self.graph_doc = doc;
-                        self.focus_handle.focus(window);
+                        self.focus_active_panel_in(window, cx);
                         let message = append_durability_warning(
                             format!("Duplicated canvas as “{final_name}”."),
                             durability_warning.as_deref(),

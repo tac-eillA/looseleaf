@@ -410,6 +410,102 @@ pub(crate) fn card_preview_prefix(body: &str, max_chars: usize, max_bytes: usize
     out
 }
 
+/// Show the first paragraph or a definition's quoted signature and path.
+/// Keep markup inside code spans, including globs and exponentiation.
+fn card_caption(body: &str) -> String {
+    fn unmark(line: &str) -> &str {
+        let marker = line.split_whitespace().next().unwrap_or("");
+        if matches!(marker, "-" | "*" | "+" | "•")
+            || marker.chars().all(|c| c == '#')
+            || marker
+                .strip_suffix(['.', ')'])
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            line[marker.len()..].trim_start()
+        } else {
+            line
+        }
+    }
+    let prefix = &body[..body.floor_char_boundary(body.len().min(4096))];
+    let mut lines = prefix
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .lines()
+        .map(|l| unmark(l.trim()))
+        .skip_while(|s| s.is_empty())
+        .take_while(|s| !s.is_empty())
+        .take(2)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let Some(first) = lines.first() else {
+        return String::new();
+    };
+    if matches!(
+        first
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "add" | "define" | "implement" | "create"
+    ) {
+        let spans = first.split('`').skip(1).collect::<Vec<_>>();
+        let code = spans
+            .chunks_exact(2)
+            .take(3)
+            .map(|s| s[0])
+            .collect::<Vec<_>>();
+        if code.iter().any(|s| s.contains("->"))
+            || (code.len() > 1 && code.iter().any(|s| s.contains(['/', '\\'])))
+        {
+            lines = vec![format!("`{}`", code.join("` · `"))];
+        }
+    }
+    let text = lines
+        .join(" · ")
+        .split('`')
+        .enumerate()
+        .map(|(i, s)| {
+            if i % 2 == 0 && s.matches("**").count() >= 2 {
+                s.replace("**", "")
+            } else {
+                s.to_string()
+            }
+        })
+        .collect::<String>();
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut result = bounded_inline_prefix(&clean, 256, CARD_PREVIEW_MAX_BYTES, false);
+    if result.len() < clean.len()
+        && !clean[result.len()..].starts_with(' ')
+        && let Some(space) = result.rfind(' ')
+    {
+        result.truncate(space);
+    }
+    result.trim_end_matches(" ·").to_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn card_captions_preserve_code_and_surface_definition_paths() {
+    assert_eq!(
+        card_caption("Add a helper `slug(x) -> String` in `src/lib.rs`."),
+        "slug(x) -> String · src/lib.rs"
+    );
+    assert_eq!(
+        card_caption("  - **First** task\r\n • Review　`界`\rThird"),
+        "First task · Review 界"
+    );
+    assert_eq!(
+        card_caption("1. Write\r2) Verify\n3. Ship"),
+        "Write · Verify"
+    );
+    assert_eq!(
+        card_caption("Do not change `**/*.rs`.\n\nDetails"),
+        "Do not change **/*.rs."
+    );
+    assert_eq!(card_caption(&"🦀".repeat(4096)).chars().count(), 256);
+}
+
 /// Bounded card text derived from the node's kind, title, and body.
 /// Pointer-only redraws reuse the collapsed prefix without rescanning the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -421,6 +517,8 @@ pub struct NodeDisplay {
     /// Bounded collapsed one-line preview prefix of the body, sufficient for
     /// every visible line at any card width/zoom.
     pub preview: String,
+    pub caption: String,
+    pub list_items: usize,
 }
 
 impl NodeDisplay {
@@ -436,7 +534,17 @@ impl NodeDisplay {
                 true,
             )
         };
+        let caption = card_caption(&node.body);
+        let list_items = node.body[..node.body.floor_char_boundary(4096.min(node.body.len()))]
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| {
+                line.starts_with("- ") || line.starts_with("* ") || line.starts_with("• ")
+            })
+            .count();
         Self {
+            caption,
+            list_items,
             title,
             title_empty,
             preview: card_preview_prefix(
@@ -1583,7 +1691,7 @@ pub fn read_and_preview_all(paths: &[std::path::PathBuf]) -> Vec<PreparedImage> 
     read_and_preview_batch_with_budget(paths, MAX_BATCH_IMAGE_BYTES)
 }
 
-/// Kind marker colour (Function = iris, System = jade, Note = sand).
+/// Kind marker colour (Function = blue, System = jade, Note = sand).
 pub fn kind_accent(kind: NodeKind) -> u32 {
     d::kind_color(kind)
 }

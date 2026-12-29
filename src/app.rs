@@ -14,6 +14,7 @@ mod graph_tab;
 mod key_guard;
 mod library;
 mod persist;
+mod reading_plan;
 mod state;
 mod ui;
 
@@ -1859,6 +1860,9 @@ impl AeroApp {
                 && next < self.recents.len().min(self.focus_workspace_rows.len())
             {
                 self.workspace_menu_scroll.scroll_to_item(next);
+            }
+            if let Some(Modal::Reading(dialog)) = self.modal.as_ref() {
+                dialog.reveal_focus(&handles[next]);
             }
             if let Some(Modal::Library(library)) = self.modal.as_ref() {
                 library.reveal_focus(&handles[next], self, cx);

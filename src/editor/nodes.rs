@@ -15,7 +15,9 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 
-use aero::design::card::{CardLayout, PREVIEW_PLACEHOLDER, header_columns};
+#[cfg(test)]
+use aero::design::card::header_columns;
+use aero::design::card::{CardLayout, PREVIEW_PLACEHOLDER};
 use aero::design::{self as d, rgb};
 use aero::icons::{UiIcon, icon};
 
@@ -219,19 +221,47 @@ fn prepare_card_text(
     }
 }
 
+/// Collected in the same pass as the wires. Each blueprint has at most six pins.
+#[derive(Default, Clone, Copy)]
+pub(super) struct CardLinks {
+    pub incoming: usize,
+    pub outgoing: usize,
+    pub wired: u8,
+}
+impl CardLinks {
+    fn is_wired(self, index: usize) -> bool {
+        self.wired & (1 << index) != 0
+    }
+
+    fn description(self, items: usize) -> String {
+        match (self.incoming, self.outgoing) {
+            (0, 0) if items > 1 => format!("{items} items"),
+            (0, 0) => "Unconnected".into(),
+            (0, 1) => "Feeds 1 node".into(),
+            (0, n) => format!("Feeds {n} nodes"),
+            (1, 0) => "1 prerequisite".into(),
+            (n, 0) => format!("{n} prerequisites"),
+            (n, m) => format!("{n} in  ·  {m} out"),
+        }
+    }
+}
+
 /// Everything needed to paint one node card for the current frame.
 pub(super) struct CardSpec<'a> {
     pub index: usize,
-    pub node_id: NodeId,
-    pub kind: NodeKind,
+    pub node: &'a crate::graph::Node,
+    pub links: CardLinks,
+    pub list_items: usize,
+    pub source: Option<crate::reading::Source>,
+    pub running: bool,
     pub outcome: Option<&'a Outcome>,
     pub previews: Option<&'a super::run::PinPreviews>,
-    pub blueprint: Option<&'a crate::graph::Blueprint>,
     /// Already trimmed / placeholder-aware title.
     pub title: &'a str,
     pub title_empty: bool,
     /// Collapsed one-line body preview.
     pub preview: &'a str,
+    pub hover: &'a str,
     pub image_count: usize,
     pub thumbnail: Option<Arc<RenderImage>>,
     /// `(x, y, w, h)` in canvas-local screen pixels.
@@ -248,20 +278,19 @@ pub(super) struct CardSpec<'a> {
 pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyElement {
     let (x, y, w, h) = spec.screen;
     let z = spec.zoom;
-    let vkind = model::visual_kind(spec.kind);
+    let vkind = model::visual_kind(spec.node.kind);
     let palette = theme::kind_palette(vkind);
     let (kind_label, kind_color, error) = match spec.outcome {
         Some(Outcome::Done(_)) => ("Complete", d::SUCCESS, None),
         Some(Outcome::Failed(message)) => ("Error", d::DANGER, Some(message.as_str())),
         Some(Outcome::Blocked(message)) => ("Blocked", d::WARNING, Some(message.as_str())),
-        None if spec.blueprint.is_some() => ("LuaJIT", palette.accent, None),
-        _ => (spec.kind.label(), palette.accent, None),
+        None if spec.node.blueprint.as_ref().is_some() => ("LuaJIT", palette.accent, None),
+        _ => (spec.node.kind.label(), palette.accent, None),
     };
     let card_h_world = vkind.card_height();
-    let plan = CardLayout::new(z, card_h_world);
-    let show_detail = z >= theme::DETAIL_ZOOM;
+    let mut plan = CardLayout::new(z, card_h_world);
     let radius = (theme::CARD_RADIUS_WORLD * z).max(theme::CARD_RADIUS_MIN);
-    let node_id = spec.node_id;
+    let node_id = spec.node.id;
     let tag_family = cx.theme().font_family.clone();
 
     let (offset_y, blur, opacity) = if spec.dragging {
@@ -290,7 +319,7 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         rgb(theme::CARD_BORDER)
     };
 
-    let glyph = match spec.kind {
+    let glyph = match spec.node.kind {
         NodeKind::Function => UiIcon::Code,
         NodeKind::System => UiIcon::Box,
         NodeKind::Note => UiIcon::Note,
@@ -306,82 +335,53 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         .bg(rgb(palette.soft))
         .child(icon(glyph, plan.icon_size, rgb(palette.accent)));
 
-    let tag_text = plan.image_label(spec.image_count);
-    let tag_measured = tag_text.as_ref().map(|text| {
-        measured_tag_width(cx, spec.image_count, text, plan.tag_font, &tag_family).ceil() + 1.0
-    });
-    let (kind_w, tag_w) = header_columns(
-        plan.inner_width(w),
-        plan.badge_w,
-        plan.header_gap,
-        tag_measured,
-    );
-    let header = div()
-        .flex_none()
-        .w_full()
-        .h(px(plan.header_h))
-        .pt(px(plan.header_h - plan.badge_h))
-        .px(px(plan.pad_x))
-        .flex()
-        .items_center()
-        .gap(px(plan.header_gap))
-        .child(badge)
-        .when(kind_w > 0.0, |row| {
-            row.child(
-                div()
-                    .flex_none()
-                    .w(px(kind_w))
-                    .truncate()
-                    .text_size(px(plan.kind_font))
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(plan.badge_h))
-                    .text_color(rgb(kind_color))
-                    .child(kind_label),
-            )
-        })
-        .when_some(tag_text.filter(|_| tag_w > 0.0), |row, tag| {
-            row.child(
-                div()
-                    .flex_none()
-                    .w(px(tag_w))
-                    .truncate()
-                    .font_family(tag_family)
-                    .text_size(px(plan.tag_font))
-                    .line_height(px(plan.badge_h))
-                    .text_color(rgb(d::TERTIARY))
-                    .child(tag),
-            )
-        });
-
-    // Fixed screen-space columns prevent text from painting under a thumbnail.
+    // Keep the card's world rectangle and jack positions independent of
+    // content. Only the amount of detail changes with the camera.
+    let detail = z >= theme::DETAIL_ZOOM;
     let has_thumb = spec.image_count > 0;
-    let text_w = plan.text_width(w, has_thumb);
-
-    let title_color = if spec.title_empty {
-        rgb(d::TERTIARY)
+    let pad = (12. * z).max(6.);
+    plan.pad_x = pad;
+    let header_h = (33. * z).max(19.);
+    let footer_h = (26. * z).max(17.);
+    let body_h = card_h_world * z - header_h - footer_h - 2.;
+    let text_w = plan.text_width(w, has_thumb && detail);
+    let caption = error.unwrap_or(spec.preview);
+    let code = detail
+        && error.is_none()
+        && caption.split(" · ").any(|part| {
+            (part.contains('/') && !part.contains(' ') && !part.contains("://"))
+                || part.contains(" -> ")
+        });
+    plan.preview_font = if code {
+        (11.3 * z).max(9.)
     } else {
-        rgb(d::TEXT)
+        (12. * z).max(10.)
     };
-    // Line budgets are planned per card height; each rendered line gets an
-    // explicit column width and native GPUI shaped truncation, so wide or
-    // exotic glyphs ellipsize inside their own column instead of painting over
-    // the thumbnail or hard-clipping the tile. Text is only prepared when the
-    // plan actually shows it, and every source is a strictly bounded prefix.
-    let prepared = prepare_card_text(
-        spec.title,
-        error.unwrap_or(spec.preview),
-        &plan,
-        show_detail,
-        text_w,
-    );
-    let title_el =
+    plan.preview_line_h = plan.preview_font * 1.30;
+    plan.preview_lines = if detail {
+        (((body_h - 5. * z) / plan.preview_line_h).floor() as usize).clamp(1, 3)
+    } else {
+        0
+    };
+    plan.title_font = (14. * z).max(11.);
+    plan.title_line_h = plan.title_font * 1.22;
+    plan.title_max_lines = if detail { 1 } else { 2 };
+    let title_width = plan.inner_width(w) - plan.badge_w - plan.header_gap;
+    let prepared = prepare_card_text(spec.title, caption, &plan, detail, text_w);
+    let title_color = rgb(if spec.title_empty {
+        d::TERTIARY
+    } else {
+        d::TEXT
+    });
+    let title =
         div()
-            .w(px(text_w))
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .children(prepared.title_lines.into_iter().map(|line| {
                 div()
-                    .w(px(text_w))
+                    .max_w(px(title_width.max(0.)))
                     .truncate()
                     .text_size(px(plan.title_font))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -389,80 +389,170 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
                     .text_color(title_color)
                     .child(line)
             }));
-
-    let preview_el = prepared.preview_lines.map(|lines| {
-        let preview_color = if error.is_some() {
-            rgb(kind_color)
-        } else if prepared.preview_empty {
-            rgb(d::TERTIARY)
-        } else {
-            rgb(d::SECONDARY)
-        };
-        div()
-            .w(px(text_w))
-            .flex()
-            .flex_col()
-            .children(lines.into_iter().map(move |line| {
-                div()
-                    .w(px(text_w))
-                    .truncate()
-                    .text_size(px(plan.preview_font))
-                    .line_height(px(plan.preview_line_h))
-                    .text_color(preview_color)
-                    .child(line)
-            }))
-    });
-
-    let mut text_col = div()
+    let header = div()
         .flex_none()
-        .w(px(text_w))
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(plan.gap))
-        .child(title_el);
-    if let Some(preview_el) = preview_el {
-        text_col = text_col.child(preview_el);
-    }
-
-    let body = div()
-        .flex_1()
-        .min_h_0()
         .w_full()
+        .h(px(if detail {
+            header_h
+        } else {
+            (card_h_world * z - footer_h - 2.).max(18.)
+        }))
+        .pt(px(if detail { 8. * z } else { 0. }))
+        .px(px(pad))
         .flex()
-        .flex_row()
+        .items_center()
+        .gap(px(plan.header_gap))
+        .child(badge)
+        .child(title);
+
+    let preview_color = if error.is_some() {
+        kind_color
+    } else if prepared.preview_empty {
+        d::TERTIARY
+    } else {
+        d::SECONDARY
+    };
+    let mono = cx.theme().mono_font_family.clone();
+    let mut body = div()
+        .flex_none()
+        .w_full()
+        .h(px(body_h.max(0.)))
+        .flex()
+        .items_center()
         .gap(px(plan.thumbnail_gap))
-        .px(px(plan.pad_x))
-        .pt(px(plan.pad_top))
-        .pb(px(plan.pad_bottom))
-        .overflow_hidden()
-        .child(text_col)
-        .when(has_thumb, |row| {
-            let thumb_r = (6.0 * z).max(4.0);
-            let thumb_box = div()
+        .px(px(pad))
+        .overflow_hidden();
+    if detail {
+        let lines = if code {
+            caption
+                .split(" · ")
+                .take(plan.preview_lines)
+                .map(|s| s.replace(" -> ", " → "))
+                .collect()
+        } else {
+            prepared.preview_lines.unwrap_or_default()
+        };
+        let content =
+            div()
                 .flex_none()
-                .size(px(plan.thumbnail))
+                .w(px(text_w))
+                .flex()
+                .flex_col()
+                .children(lines.into_iter().map(|text| {
+                    let path = code && text.contains('/') && !text.contains(' ');
+                    div()
+                        .w(px(text_w))
+                        .truncate()
+                        .text_size(px(plan.preview_font))
+                        .line_height(px(plan.preview_line_h))
+                        .text_color(rgb(if path { palette.accent } else { preview_color }))
+                        .when(code, |s| s.font_family(mono.clone()))
+                        .child(text)
+                }));
+        body = body.child(content);
+        if has_thumb {
+            let thumb = plan.thumbnail.min((body_h - 4.).max(1.));
+            let tile = div()
+                .flex_none()
+                .size(px(thumb))
                 .flex()
                 .items_center()
                 .justify_center()
-                .overflow_hidden()
-                .rounded(px(thumb_r))
+                .rounded(px(5. * z))
                 .border_1()
                 .border_color(rgb(d::LINE))
                 .bg(rgb(d::SUNKEN));
-            let thumb_box = match spec.thumbnail {
-                Some(thumb) => thumb_box.child(
-                    img(thumb)
+            body = body.child(match spec.thumbnail {
+                Some(image) => tile.child(
+                    img(image)
                         .size_full()
                         .object_fit(ObjectFit::Cover)
-                        .rounded(px(thumb_r)),
+                        .rounded(px(5. * z)),
                 ),
-                None => thumb_box.child(icon(UiIcon::Image, plan.icon_size, rgb(d::TERTIARY))),
-            };
-            row.child(thumb_box)
-        });
+                None => tile.child(icon(UiIcon::Image, plan.icon_size, rgb(d::TERTIARY))),
+            });
+        }
+    }
 
-    let base = div()
+    let tag = plan.image_label(spec.image_count);
+    let tag_width = tag.as_ref().map(|text| {
+        measured_tag_width(cx, spec.image_count, text, plan.tag_font, &tag_family).ceil() + 1.
+    });
+    let links = spec.links;
+    let (status, tint) = if let Some(bp) = spec.node.blueprint.as_ref() {
+        let missing = bp
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(i, name)| {
+                !links.is_wired(*i)
+                    && spec
+                        .node
+                        .input_values
+                        .get(*name)
+                        .is_none_or(|s| s.trim().is_empty())
+            })
+            .count();
+        if spec.outcome.is_some() {
+            (kind_label.to_owned(), kind_color)
+        } else if spec.running {
+            ("Running…".into(), d::ACCENT_TEXT)
+        } else if missing > 0 {
+            (format!("{} missing", missing), d::WARNING)
+        } else if spec.source.is_some() {
+            ("Public feed".into(), d::SECONDARY)
+        } else {
+            ("Ready".into(), d::SECONDARY)
+        }
+    } else {
+        (links.description(spec.list_items), d::TERTIARY)
+    };
+    let label = if spec.node.blueprint.as_ref().is_some() {
+        "LuaJIT"
+    } else {
+        spec.node.kind.label()
+    };
+    let mut footer = div()
+        .w_full()
+        .flex_none()
+        .h(px(footer_h))
+        .flex()
+        .items_center()
+        .border_t_1()
+        .border_color(rgb(d::LINE_SUBTLE))
+        .px(px(pad))
+        .gap(px(6. * z))
+        .text_size(px((10.8 * z).max(9.)))
+        .line_height(px(footer_h - 1.))
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(palette.accent))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        );
+    if let (Some(tag), Some(width)) = (tag, tag_width) {
+        footer = footer.child(
+            div()
+                .w(px(width))
+                .truncate()
+                .text_size(px(plan.tag_font))
+                .text_color(rgb(d::TERTIARY))
+                .child(tag),
+        );
+    }
+    footer = footer.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_right()
+            .text_color(rgb(tint))
+            .child(status),
+    );
+
+    let selected = spec.selected;
+    let mut card = div()
         .absolute()
         .left(px(x))
         .top(px(y))
@@ -475,73 +565,107 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         .bg(rgb(d::NODE))
         .border_1()
         .border_color(resting_border)
-        .shadow(shadows);
+        .shadow(shadows)
+        .child(header)
+        .when(detail, |s| s.child(body))
+        .child(footer);
 
-    let selected = spec.selected;
-    let mut card = base.child(header).child(body);
-    if let Some(bp) = spec.blueprint {
+    if let Some(bp) = spec.node.blueprint.as_ref() {
         let row_h = d::card::PIN_ROW * z;
         let mut pins = div()
             .flex_none()
             .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(d::PANEL));
+            .border_t_1()
+            .border_color(rgb(d::LINE_SUBTLE));
         for i in 0..d::card::pin_rows(bp) {
             let label = |names: &[String], is_output: bool| {
-                let name = names.get(i).map_or("", String::as_str);
-                let value = spec.previews.and_then(|pins| {
-                    if is_output {
-                        pins.outputs.get(name)
-                    } else {
-                        pins.inputs.get(name)
-                    }
-                });
-                div()
+                let cell = div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(7. * z))
-                    .text_size(px((12. * z).max(8.)))
-                    .line_height(px(row_h))
-                    .when(is_output, |row| row.justify_end())
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(d::SECONDARY))
-                            .child(name.to_owned()),
-                    )
-                    .when_some(value, |row, text| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .max_w(px(w * 0.24))
-                                .truncate()
-                                .text_color(rgb(d::SUCCESS))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(text.clone()),
-                        )
-                    })
+                    .gap(px(4. * z))
+                    .text_size(px((11.2 * z).max(8.)))
+                    .when(is_output, |row| row.justify_end());
+                let Some(name) = names.get(i) else {
+                    return cell;
+                };
+                let live = spec.previews.and_then(|p| {
+                    if is_output {
+                        p.outputs.get(name)
+                    } else {
+                        p.inputs.get(name)
+                    }
+                });
+                let wired = !is_output && links.is_wired(i);
+                let (value, color) = if !is_output && !wired && spec.source.is_some() {
+                    ("Live".to_owned(), d::FUNCTION)
+                } else if let Some(value) = live {
+                    (value.clone(), d::SUCCESS)
+                } else if is_output {
+                    ("—".into(), d::TERTIARY)
+                } else if wired {
+                    ("Linked".into(), d::FUNCTION)
+                } else if let Some(raw) = spec
+                    .node
+                    .input_values
+                    .get(name)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    (model::bounded_inline_prefix(raw, 14, 56, true), d::TEXT)
+                } else {
+                    ("Empty".into(), d::WARNING)
+                };
+                let key = div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(d::SECONDARY))
+                    .child(name.clone());
+                let chip = div()
+                    .flex_none()
+                    .max_w(px(51. * z))
+                    .rounded(px(4. * z))
+                    .px(px(4. * z))
+                    .bg(rgb(d::SUNKEN))
+                    .text_color(rgb(color))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px((18. * z).max(10.)))
+                    .truncate()
+                    .child(value);
+                if z < 0.58 {
+                    cell.child(key)
+                } else if is_output {
+                    cell.child(chip).child(key)
+                } else {
+                    cell.child(key).child(chip)
+                }
             };
             pins = pins.child(
                 div()
-                    .flex_none()
                     .w_full()
                     .h(px(row_h))
-                    .px(px(plan.pad_x))
+                    .px(px(pad))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(4. * z))
                     .child(label(&bp.inputs, false))
+                    .child(div().w(px(1.)).h(px(row_h)).bg(rgb(d::LINE_SUBTLE)))
                     .child(label(&bp.outputs, true)),
             );
         }
         card = card.child(pins);
     }
     if spec.interactive {
+        let summary = match error {
+            Some(message) => model::bounded_inline_prefix(message, 220, 880, true),
+            None => spec.hover.to_owned(),
+        };
         card.id(("node-card", spec.index))
+            .when(!summary.is_empty() && !spec.dragging, |s| {
+                s.tooltip(super::tip(summary))
+            })
             .when(spec.dragging, |c| c.cursor_grabbing())
             .when(!spec.dragging, |c| c.cursor_grab())
             .hover(move |style| {
@@ -582,6 +706,7 @@ pub(super) struct PortSpec {
     pub side: PortSide,
     /// Canvas-local screen position of the jack centre.
     pub center: (f32, f32),
+    pub canvas_bounds: super::CanvasBounds,
     pub zoom: f32,
     pub accent: u32,
     pub flags: PortFlags,
@@ -593,6 +718,14 @@ pub(super) struct PortSpec {
 /// At 1x zoom this yields exactly the shared 5px output / 4px input diameter.
 fn port_contact_diameter(base_vis: f32, nominal_diameter: f32) -> f32 {
     base_vis * 2.0 * (nominal_diameter / theme::PORT_DIAMETER)
+}
+
+/// A disc is symmetric around either a physical pixel center or a pixel
+/// boundary. Choose the nearer one once for the entire port, so rasterizing
+/// opposite sides gives them equal coverage even at fractional display scales.
+fn port_center_axis(position: f32, scale: f32) -> f32 {
+    let half_pixels = scale * 2.0;
+    (position * half_pixels).round() / half_pixels
 }
 
 pub(super) fn render_port(spec: PortSpec, cx: &mut Context<Editor>) -> AnyElement {
@@ -631,7 +764,6 @@ pub(super) fn render_port(spec: PortSpec, cx: &mut Context<Editor>) -> AnyElemen
     } else {
         spec.accent
     };
-    let inner_d = ((base_vis - ring_w).max(1.0)) * 2.0;
 
     // Centre contact: outputs carry a 5px kind-coloured pin, inputs a 4px
     // graph-coloured socket; a wired source shows a 4px primary pin and an
@@ -652,53 +784,53 @@ pub(super) fn render_port(spec: PortSpec, cx: &mut Context<Editor>) -> AnyElemen
     } else {
         spec.accent
     };
-    let contact = div()
-        .size(px(centre_d))
-        .rounded_full()
-        .bg(rgb(contact_color));
+    // Use the same unrounded canvas origin and endpoint as the wire. Flex
+    // layout snaps each child independently, which can move the 1.5px ring
+    // and its inset by a whole pixel relative to each other at fractional zoom.
+    let halo = !danger && (spec.flags.hovered || spec.flags.ready);
+    let jack = gpui::canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let Some(bounds) = spec.canvas_bounds.get() else {
+                return;
+            };
+            let scale = window.scale_factor();
+            let x = port_center_axis(f32::from(bounds.origin.x) + cx_pos, scale);
+            let y = port_center_axis(f32::from(bounds.origin.y) + cy_pos, scale);
+            if halo {
+                super::canvas::paint_dot(
+                    x,
+                    y,
+                    base_vis + theme::PORT_HALO,
+                    theme::alpha(d::ACCENT, 0.20),
+                    window,
+                );
+            }
+            window.paint_quad(gpui::quad(
+                gpui::Bounds::new(
+                    point(px(x - base_vis), px(y - base_vis)),
+                    gpui::size(px(base_vis * 2.), px(base_vis * 2.)),
+                ),
+                px(base_vis),
+                rgb(d::NODE),
+                px(ring_w),
+                rgb(ring_color),
+                gpui::BorderStyle::Solid,
+            ));
+            super::canvas::paint_dot(x, y, centre_d * 0.5, rgb(contact_color).into(), window);
+        },
+    )
+    .size_full();
 
-    let inner = div()
-        .size(px(inner_d))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rgb(d::NODE))
-        .child(contact);
-
-    // Hover/ready ports add a flat 4px 20% iris halo around the 2px iris ring.
-    let mut halo: Vec<BoxShadow> = Vec::new();
-    if !danger && (spec.flags.hovered || spec.flags.ready) {
-        halo.push(BoxShadow {
-            color: theme::alpha(d::ACCENT, 0.20),
-            offset: point(px(0.0), px(0.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(theme::PORT_HALO),
-        });
-    }
-
-    let jack = div()
-        .size(px(base_vis * 2.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rgb(ring_color))
-        .shadow(halo)
-        .child(inner);
-
-    let base = div()
+    // Keep the pointer target independent of the painted diameter.
+    let port = div()
         .absolute()
         .left(px(cx_pos - hit))
         .top(px(cy_pos - hit))
         .size(px(hit * 2.0))
-        .flex()
-        .items_center()
-        .justify_center()
         .rounded_full()
-        .when(spec.flags.dimmed, |d| d.opacity(0.5));
-
-    let port = base.child(jack);
+        .when(spec.flags.dimmed, |d| d.opacity(0.5))
+        .child(jack);
     if spec.interactive {
         port.id((id_name, spec.index))
             .cursor_pointer()
@@ -765,6 +897,17 @@ mod tests {
         let (kind_w, tag_w) = header_columns(120.0, 20.0, 4.0, Some(30.0));
         assert_eq!(tag_w, 30.0);
         assert_eq!(kind_w + tag_w + 20.0 + 8.0, 120.0);
+    }
+
+    #[test]
+    fn port_pixel_alignment_stays_within_a_quarter_device_pixel_of_the_wire() {
+        for scale in [1., 1.25, 1.5, 1.75, 2., 3.] {
+            for pos in [-12.25, 0., 0.49, 89.82, 522.05, 1148.29] {
+                let center = port_center_axis(pos, scale) * scale;
+                assert!((center - pos * scale).abs() <= 0.2501);
+                assert!((center * 2. - (center * 2.).round()).abs() < 0.001);
+            }
+        }
     }
 
     #[test]

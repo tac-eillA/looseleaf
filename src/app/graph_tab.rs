@@ -842,6 +842,20 @@ impl AeroApp {
         }
         match event {
             EditorEvent::ChromeChanged => cx.notify(),
+            EditorEvent::ShowPlan => {
+                if self.view == MainView::Tab(Tab::Graph)
+                    && self.modal.is_none()
+                    && !self.rail_dialog_open(cx)
+                    && !self.workspace_menu_open
+                    && !self.canvas_menu_open
+                    && let Some(plan) = self.editor.read(cx).reading_plan()
+                {
+                    self.modal = Some(Modal::Reading(super::reading_plan::ReadingDialog::new(
+                        plan, cx,
+                    )));
+                    cx.notify();
+                }
+            }
             EditorEvent::NodeLibrary(target) => self.open_library(*target, cx),
             EditorEvent::Changed => {
                 let graph = self.editor.read(cx).graph();
@@ -1634,7 +1648,7 @@ impl AeroApp {
                 self.graph_doc.pristine = true;
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
                 self.sync_rail(cx);
-                self.focus_handle.focus(window);
+                self.focus_active_panel_in(window, cx);
                 self.success(
                     "Started a new empty graph. Add nodes in the editor — it is autosaved to this workspace.",
                     cx,
@@ -1669,7 +1683,7 @@ impl AeroApp {
                 self.graph_doc.pristine = empty;
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
                 self.sync_rail(cx);
-                self.focus_handle.focus(window);
+                self.focus_active_panel_in(window, cx);
                 self.success(
                     format!("Opened “{file_name}”. It is being autosaved into this workspace."),
                     cx,

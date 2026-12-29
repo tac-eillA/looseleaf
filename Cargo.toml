@@ -2,7 +2,7 @@
 name = "aero"
 version = "0.1.0"
 edition = "2024"
-description = "aero - a Pi-based desktop agent and visual graph builder"
+description = "aero - a native canvas for LuaJIT workflows, Codex, Claude Code, Pi and OpenCode"
 publish = false
 
 [dependencies]
@@ -25,6 +25,9 @@ fontdb = "0.23"
 ttf-parser = "0.25"
 rfd = "0.18"
 ureq = { version = "3", features = ["json"] }
+chrono = "0.4"
+roxmltree = "0.21"
+url = "2"
 # Pure-Rust band-limited sinc resampler for native microphone capture
 # (used on every platform so the audio conversion code is unit-tested on Linux).
 rubato = { version = "5.1.0", default-features = false }

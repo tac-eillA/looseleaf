@@ -147,7 +147,7 @@ fn fill_screen_rect(
     ));
 }
 
-/// Paint the capture marquee: a restrained iris rim and fill, a dark scrim
+/// Paint the capture marquee: a restrained selection rim and fill, a dark scrim
 /// outside the selection, and four crisp corner brackets. No bloom or glow.
 fn paint_marquee(bounds: Bounds<Pixels>, marquee: &MarqueeVisual, window: &mut Window) {
     let ox = f32::from(bounds.origin.x);
@@ -183,7 +183,7 @@ fn paint_marquee(bounds: Bounds<Pixels>, marquee: &MarqueeVisual, window: &mut W
         window,
     );
 
-    // 1.5px iris rim.
+    // 1.5px selection rim.
     let rim = theme::alpha(d::ACCENT, if active { 1.0 } else { 0.72 });
     let border = 1.5_f32;
     fill_screen_rect(x0, y0, x1, y0 + border, rim, window);
@@ -251,7 +251,7 @@ fn paint_background(bounds: Bounds<Pixels>, window: &mut Window) {
     window.paint_quad(fill(bounds, rgb(d::GRAPH)));
 }
 
-fn paint_dot(sx: f32, sy: f32, radius: f32, color: Hsla, window: &mut Window) {
+pub(super) fn paint_dot(sx: f32, sy: f32, radius: f32, color: Hsla, window: &mut Window) {
     window.paint_quad(gpui::quad(
         Bounds::new(
             point(px(sx - radius), px(sy - radius)),
@@ -433,7 +433,7 @@ fn paint_wire(
         .collect();
 
     // Flat bezier strokes: rest 1.75px kind colour at 72%, hover 2px at full
-    // strength, selected 2.25px iris with a larger chevron and terminal dots.
+    // strength, selected 2.25px accent with a larger chevron and terminal dots.
     let (color, width_px, chevron_px, alpha) = if selected {
         (
             d::ACCENT,
@@ -456,7 +456,7 @@ fn paint_wire(
     paint_arrow(&pts, 0.5, chevron_px, stroke, window);
 
     if selected {
-        // 6px iris terminal dots mark the selected connection.
+        // 6px selected terminal dots mark the selected connection.
         for p in [pts[0], pts[pts.len() - 1]] {
             paint_dot(
                 p.0,
@@ -537,7 +537,7 @@ fn paint_pending(origin: (f32, f32), pending: &PendingWire, window: &mut Window)
         .map(|p| (p.0 + origin.0, p.1 + origin.1))
         .collect();
 
-    // Pending wires are iris (danger when invalid): snapped is a solid 2px
+    // Pending wires use the selection color (danger when invalid): snapped is a solid 2px
     // cable, free/invalid are 2px dashed. No glow or tube highlight.
     let (color, dash) = match pending.state {
         PendingState::Snapped => (d::ACCENT, false),

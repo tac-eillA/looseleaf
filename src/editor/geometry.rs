@@ -93,7 +93,7 @@ impl WorldRect {
     /// World position where wires attach for the given side. Ports sit on the
     /// vertical centre of the whole card so wires line up between cards.
     pub fn port(&self, side: PortSide) -> (f32, f32) {
-        let y = self.y + self.h * 0.56;
+        let y = self.y + self.h * 0.5;
         match side {
             PortSide::Input => (self.x, y),
             PortSide::Output => (self.right(), y),

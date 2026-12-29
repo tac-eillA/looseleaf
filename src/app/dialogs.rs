@@ -148,6 +148,7 @@ impl AeroApp {
         let max_w = (viewport.width - px(24.)).max(px(320.));
         let max_h = (viewport.height - px(48.)).max(px(240.));
         let element = match modal {
+            Modal::Reading(plan) => self.render_reading_plan(plan, max_w, max_h, cx),
             Modal::Library(lib) => self.render_library(lib, max_w, max_h, cx),
             Modal::Build(dialog) => self.render_build_dialog(dialog, max_w, max_h, cx),
             Modal::Memory(dialog) => self.render_memory_dialog(dialog, max_w, max_h, cx),
@@ -165,6 +166,7 @@ impl AeroApp {
             return Vec::new();
         };
         match modal {
+            Modal::Reading(plan) => plan.focus(self),
             Modal::Library(lib) => lib.focus(self, cx),
             Modal::Build(dialog) => vec![
                 self.focus_modal_close.clone(),
@@ -199,6 +201,7 @@ impl AeroApp {
     /// Authorize/confirm/Replace/destructive controls are never the default.
     pub(super) fn modal_initial_focus(&self, cx: &App) -> Option<FocusHandle> {
         match self.modal.as_ref()? {
+            Modal::Reading(_) => Some(self.focus_modal_close.clone()),
             Modal::Library(lib) => Some(lib.initial(self, cx)),
             Modal::Build(_) | Modal::Confirm(_) => Some(self.focus_modal_cancel.clone()),
             Modal::Memory(dialog) => Some(dialog.input.focus_handle(cx)),
@@ -208,29 +211,9 @@ impl AeroApp {
 
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preserve_recovered_memory_draft(cx);
-        let build_ready = self.workspace.is_some()
-            && !self.is_running()
-            && !self.model.id.trim().is_empty()
-            && !self.build_preview_pending
-            && !self.is_action_busy();
-        let return_handle = match self.modal.as_ref() {
-            Some(Modal::Build(_)) if build_ready => Some(self.focus_doc_build.clone()),
-            Some(Modal::Confirm(ConfirmDialog {
-                kind: ConfirmKind::NewGraph { .. },
-            })) => Some(self.focus_doc_new.clone()),
-            Some(Modal::Confirm(ConfirmDialog {
-                kind: ConfirmKind::OpenGraph { .. },
-            })) => Some(self.focus_doc_open.clone()),
-            _ => None,
-        };
         self.modal = None;
         self.modal_sub = None;
-        if matches!(self.view, MainView::Tab(Tab::Graph)) {
-            let handle = return_handle.unwrap_or_else(|| self.focus_graph_tab.clone());
-            handle.focus(window);
-        } else {
-            self.focus_active_panel_in(window, cx);
-        }
+        self.focus_active_panel_in(window, cx);
         cx.notify();
     }
 

@@ -77,7 +77,7 @@ fn full_card_height(node: &Node) -> f64 {
 
 fn pin_offset(node: &Node, side: PortSide, name: Option<&str>) -> f64 {
     node.blueprint.as_ref().map_or_else(
-        || card_height(node.kind) * 0.56,
+        || card_height(node.kind) * 0.5,
         |bp| {
             let pins = match side {
                 PortSide::Input => &bp.inputs,

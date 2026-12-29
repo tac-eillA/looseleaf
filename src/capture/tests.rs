@@ -463,8 +463,8 @@ fn ink_is_clipped_exactly_at_region_edges_and_outside_ink_cannot_leak() {
 
 #[test]
 fn wire_entering_and_exiting_selection_is_clipped_and_placed_at_graph_position() {
-    // Node A's output port is at (-64, 118*0.56) and node B's input at (250, same y)
-    // so the wire runs horizontally at world y = 66.08 through the selection.
+    // Node A's output port is at (-64, 118*0.5) and node B's input at (250, same y)
+    // so the wire runs horizontally at world y = 59.0 through the selection.
     let mut graph = Graph::new();
     let a = add_demo_node(&mut graph, NodeKind::Function, "A", "source", -300.0, 0.0);
     let b = add_demo_node(&mut graph, NodeKind::Function, "B", "target", 250.0, 0.0);
@@ -473,7 +473,7 @@ fn wire_entering_and_exiting_selection_is_clipped_and_placed_at_graph_position()
     let png = render_region(&graph, region(-10.0, 40.0, 80.0, 92.0)).unwrap();
     let img = decode(&png);
     assert_eq!(img.dimensions(), (180, 104));
-    let wire_y = ((66.08_f64 - 40.0) * 2.0).round() as u32;
+    let wire_y = ((59.0_f64 - 40.0) * 2.0).round() as u32;
     assert!(
         is_function_wire(pixel(&img, 0, wire_y)),
         "wire enters left edge at graph y"
@@ -903,7 +903,7 @@ fn nonhorizontal_wire_uses_output_to_input_jacks_and_arrow_direction() {
     let b = add_demo_node(&mut graph, NodeKind::Function, "B", "target", 400.0, 150.0);
     graph.connect(a, b).unwrap();
 
-    // A output is at world (236, 66.08); B input is at world (400, 216.08).
+    // A output is at world (236, 59.0); B input is at world (400, 209.0).
     // Capture the gap between the cards so cards themselves are out of frame.
     let reg = region(234.0, 55.0, 402.0, 230.0);
     let png = render_region(&graph, reg).unwrap();
@@ -934,15 +934,15 @@ fn nonhorizontal_wire_uses_output_to_input_jacks_and_arrow_direction() {
     // at x=0) and enters B's *input* jack on the left side of B (not B's
     // output at x=636).
     assert!(
-        has_wire_near(236.5, 66.08, 8),
+        has_wire_near(236.5, 59.0, 8),
         "wire must attach to A's output jack on the right"
     );
     assert!(
-        has_wire_near(399.5, 216.08, 8),
+        has_wire_near(399.5, 209.0, 8),
         "wire must attach to B's input jack on the left"
     );
 
-    // A horizontal old-style wire at y=66 across the whole gap would leave
+    // A horizontal old-style wire at y=59 across the whole gap would leave
     // pixels near the far-right top corner; the real downward curve does not.
     assert!(
         !has_wire_near(396.0, 70.0, 6),
@@ -1478,7 +1478,7 @@ fn wires_use_source_kind_colour_at_rest_strength() {
             NodeKind::System => 108.0,
             NodeKind::Note => 128.0,
         };
-        let wire_world_y = h_world * 0.56;
+        let wire_world_y = h_world * 0.5;
         let row = ((wire_world_y - reg.top) * 2.0).round() as u32;
         // World x=30 is left of the 93.0 midpoint chevron and on the straight
         // segment of the horizontal wire.
@@ -1543,8 +1543,8 @@ fn capture_palette_matches_shared_design_and_hover_border_is_visible() {
 #[test]
 fn ports_match_shared_13px_ring_and_5_4px_contact_contract() {
     let mut graph = Graph::new();
-    // Function card top-left at (40, 33.92): port centre is at y = 100 exactly.
-    add_demo_node(&mut graph, NodeKind::Function, "Ports", "", 40.0, 33.92);
+    // Function card top-left at (40, 41.0): port centre is at y = 100 exactly.
+    add_demo_node(&mut graph, NodeKind::Function, "Ports", "", 40.0, 41.0);
     // 276 x 40 world units -> 552 x 80 capture pixels at zoom 1 (k = 2).
     let img = decode(
         &render_region_at_zoom(&graph, region(20.0, 80.0, 296.0, 120.0), 1.0).expect("port render"),

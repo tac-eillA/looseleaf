@@ -33,6 +33,7 @@ mod ink;
 mod inspector;
 mod model;
 mod nodes;
+mod reading_example;
 mod region;
 mod run;
 mod theme;
@@ -101,6 +102,7 @@ pub(super) fn tip(
 pub(super) enum ControlKey {
     Run,
     InspectorRun,
+    ShowPlan,
     ToggleInspector,
     ToggleFocus,
     ToggleAdd,
@@ -145,7 +147,7 @@ pub(super) enum ControlKey {
     InkDone,
 }
 
-/// 2px iris focus ring (zero blur, matching the shared skin).
+/// 2px focus focus ring (zero blur, matching the shared skin).
 pub(super) fn focus_style(style: StyleRefinement) -> StyleRefinement {
     style.border_color(rgb(d::FOCUS)).shadow(vec![BoxShadow {
         color: Hsla::from(rgb(d::FOCUS)),
@@ -255,6 +257,7 @@ const CARD_CULL_MARGIN: f32 = 48.0;
 pub enum EditorEvent {
     /// Parent-owned canvas controls follow focus mode and pointer contact.
     ChromeChanged,
+    ShowPlan,
     /// The graph contents or layout changed; parents should schedule a save.
     Changed,
     NodeLibrary(Option<NodeId>),
@@ -662,6 +665,9 @@ impl History {
     }
 }
 
+/// Shared origin of wire and port painting, refreshed in surface prepaint.
+type CanvasBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 /// The visual graph editor entity.
 pub struct Editor {
     graph: Graph,
@@ -672,7 +678,7 @@ pub struct Editor {
     /// zooms manually. Pressing Fit restores this automatic behaviour.
     auto_fit: bool,
     /// Canvas bounds in window coordinates, written during prepaint/paint.
-    canvas_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    canvas_bounds: CanvasBounds,
     canvas_size: (f32, f32),
     focus_handle: FocusHandle,
 
@@ -949,6 +955,7 @@ impl Editor {
                 let next = i.map_or(0, |i| (i + 1) % ink::SWATCHES.len());
                 self.set_pen_color(ink::SWATCHES[next].0, window, cx);
             }
+            ControlKey::ShowPlan => cx.emit(EditorEvent::ShowPlan),
             ControlKey::Run | ControlKey::InspectorRun => self.toggle_run(window, cx),
             ControlKey::ToggleInspector => self.toggle_inspector(window, cx),
             ControlKey::SheetClose => self.close_inspector(window, cx),
@@ -4099,7 +4106,20 @@ impl Editor {
 
         // Wires for the low-level painter.
         let mut wire_visuals: Vec<canvas::WireVisual> = Vec::with_capacity(self.graph.edge_count());
+        let mut links = HashMap::<NodeId, nodes::CardLinks>::new();
         for edge in self.graph.edges() {
+            links.entry(edge.from).or_default().outgoing += 1;
+            let target = links.entry(edge.to).or_default();
+            target.incoming += 1;
+            if let Some(name) = &edge.input
+                && let Some(node) = self.graph.node(edge.to)
+                && let Some(input) = node
+                    .blueprint
+                    .as_ref()
+                    .and_then(|bp| bp.inputs.iter().position(|n| n == name))
+            {
+                target.wired |= 1 << input;
+            }
             let Some(points) = self.wire_points_for(edge) else {
                 continue;
             };
@@ -4157,14 +4177,21 @@ impl Editor {
                 layer_elements.push(nodes::render_node_card(
                     nodes::CardSpec {
                         index,
-                        node_id: node.id,
-                        kind: node.kind,
-                        blueprint: node.blueprint.as_ref(),
                         outcome: run.outcome(node.id),
                         previews: run.previews(node.id),
                         title: &display.title,
                         title_empty: display.title_empty,
-                        preview: &display.preview,
+                        node,
+                        running: run.busy(),
+                        links: links.get(&node.id).copied().unwrap_or_default(),
+                        source: crate::reading::Source::for_node(graph, node),
+                        list_items: display.list_items,
+                        preview: if display.caption.is_empty() {
+                            &display.preview
+                        } else {
+                            &display.caption
+                        },
+                        hover: &display.preview,
                         image_count: node.image_ids.len(),
                         thumbnail,
                         screen: (sx, sy, sw, sh),
@@ -4217,6 +4244,7 @@ impl Editor {
                                 node_id: node.id,
                                 side,
                                 center: centre,
+                                canvas_bounds: self.canvas_bounds.clone(),
                                 zoom,
                                 accent,
                                 flags,

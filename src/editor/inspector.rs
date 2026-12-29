@@ -946,7 +946,7 @@ impl Editor {
     }
 
     // ---------------------------------------------------------------------
-    // Draw mode palette (docked panel or compact sheet body)
+    // Draw mode palette (floating panel or compact sheet body)
     // ---------------------------------------------------------------------
 
     fn inspector_sketch(
@@ -1112,7 +1112,7 @@ impl Editor {
                 )
         };
 
-        // ---- 28px swatches: 2px iris ring + check + colour-name tooltip ----
+        // ---- 28px swatches: 2px focus ring + check + colour-name tooltip ----
         let selected_name = ink::SWATCHES
             .iter()
             .find(|(color, _)| *color == pen_color)
@@ -1250,7 +1250,7 @@ impl Editor {
             )
             .into_any_element();
 
-        // Fixed footer: destructive-outline Clear ink + iris Done, both 32px.
+        // Fixed footer: destructive-outline Clear ink + primary Done, both 32px.
         let clear_enabled = stroke_count > 0;
         let mut clear = flat_button("aero-ink-clear", Tone::DangerOutline, clear_enabled)
             .h(px(32.0))
@@ -1714,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn controls_key_rows_fit_inside_docked_inspector_card() {
+    fn controls_key_rows_fit_inside_floating_inspector_card() {
         // Docked 248px panel: content 222px, card inner 200px. The longest
         // key cluster is Ctrl+Shift+Z; its label column must retain room for
         // at least a wrapped word and never negative width.

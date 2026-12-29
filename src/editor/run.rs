@@ -11,6 +11,7 @@ use super::*;
 pub(super) struct CanvasRun {
     job: Option<Arc<AtomicBool>>,
     report: Option<Report>,
+    plan: Option<Arc<crate::reading::Plan>>,
     previews: HashMap<NodeId, PinPreviews>,
 }
 
@@ -20,6 +21,21 @@ pub(super) struct CanvasRun {
 pub(super) struct PinPreviews {
     pub inputs: HashMap<String, String>,
     pub outputs: HashMap<String, String>,
+}
+
+fn output_preview(value: &serde_json::Value) -> String {
+    if let Some(items) = value
+        .as_array()
+        .or_else(|| value.get("items").and_then(|i| i.as_array()))
+    {
+        return format!("{} items", items.len());
+    }
+    if let Some(minutes) = value.get("minutes").and_then(|v| v.as_u64())
+        && value.get("slots").is_some_and(|v| v.is_array())
+    {
+        return format!("{minutes} min");
+    }
+    model::bounded_inline_prefix(&value.to_string(), 14, 56, true)
 }
 
 impl PinPreviews {
@@ -39,12 +55,7 @@ impl PinPreviews {
                             .collect(),
                         outputs: outputs
                             .iter()
-                            .map(|(k, v)| {
-                                (
-                                    k.clone(),
-                                    model::bounded_inline_prefix(&v.to_string(), 14, 56, true),
-                                )
-                            })
+                            .map(|(k, v)| (k.clone(), output_preview(v)))
                             .collect(),
                     },
                 );
@@ -71,6 +82,7 @@ impl CanvasRun {
             cancel.store(true, Ordering::Release);
         }
         self.report = None;
+        self.plan = None;
         self.previews.clear();
     }
 
@@ -82,7 +94,7 @@ impl CanvasRun {
         self.previews.get(&id)
     }
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.job.is_some()
     }
 }
@@ -94,6 +106,10 @@ impl Drop for CanvasRun {
 }
 
 impl Editor {
+    pub(crate) fn reading_plan(&self) -> Option<Arc<crate::reading::Plan>> {
+        self.run.plan.clone()
+    }
+
     pub(super) fn create_value_inputs(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -237,7 +253,22 @@ impl Editor {
                     Ok((report, previews)) => {
                         this.run.previews = previews;
                         let failure = report.first_failure;
+                        this.run.plan = this.graph.nodes().iter().find_map(|node| {
+                            let Outcome::Done(outputs) = report.nodes.get(&node.id)? else {
+                                return None;
+                            };
+                            crate::reading::Plan::from_outputs(outputs).map(Arc::new)
+                        });
                         this.run.report = Some(report);
+                        if this.run.plan.is_some()
+                            && failure.is_none()
+                            && this.selection == initial_selection
+                            && this.tool == Tool::Select
+                            && this.drag.is_none()
+                            && !this.editing_inspector(window, cx)
+                        {
+                            cx.emit(EditorEvent::ShowPlan);
+                        }
                         if let Some(id) = failure
                             && this.selection == initial_selection
                             && this.tool == Tool::Select
@@ -257,7 +288,8 @@ impl Editor {
 
     pub(super) fn run_button(&mut self, inspector: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let busy = self.run.busy();
-        let tiny = !inspector && self.canvas_size.0 < 430.;
+        let online = crate::reading::needs_feeds(&self.graph);
+        let tiny = !inspector && !online && self.canvas_size.0 < 430.;
         let (id, key) = if inspector {
             ("inspector-run", ControlKey::InspectorRun)
         } else {
@@ -265,6 +297,8 @@ impl Editor {
         };
         let (glyph, label) = if busy {
             (UiIcon::Stop, "Stop")
+        } else if online {
+            (UiIcon::Refresh, "Fetch & run")
         } else {
             (UiIcon::Play, "Run canvas")
         };
@@ -291,6 +325,8 @@ impl Editor {
             .focus(focus_style)
             .tooltip(tip(if busy {
                 "Stop execution"
+            } else if online {
+                "Fetch public Hacker News and arXiv feeds, then run the canvas locally"
             } else {
                 "Run all LuaJIT nodes locally in dependency order"
             }))
@@ -310,7 +346,12 @@ impl Editor {
             return None;
         }
         let mut bar = Self::floating_bar().child(self.run_button(false, cx));
-        if self.canvas_size.0 >= 610.
+        if self.run.plan.is_some() {
+            let show = flat_button("show-plan", Tone::Quiet, true)
+                .child("View plan")
+                .tooltip(tip("Open the reading plan"));
+            bar = bar.child(self.bind_control(show, ControlKey::ShowPlan, true, cx));
+        } else if self.canvas_size.0 >= 610.
             && let Some(report) = &self.run.report
         {
             let total = report.nodes.len();

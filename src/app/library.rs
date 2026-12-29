@@ -132,6 +132,7 @@ impl Form {
 pub(super) struct Library {
     saved: Vec<NodeTemplate>,
     row_focus: Vec<FocusHandle>,
+    daily_reader: FocusHandle,
     show_example: bool,
     form: Option<Form>,
     scroll: ScrollHandle,
@@ -184,6 +185,7 @@ impl Library {
             }
         } else {
             handles.push(app.focus_modal_primary.clone());
+            handles.push(self.daily_reader.clone());
             handles.extend(self.row_focus.iter().cloned());
         }
         handles
@@ -199,9 +201,13 @@ impl Library {
             } else if focus == &app.focus_modal_aux || focus == &self.model {
                 self.scroll.scroll_to_item(4);
             }
+        } else if focus == &self.daily_reader {
+            self.scroll.scroll_to_item(1);
         } else if let Some(row) = self.row_focus.iter().position(|f| f == focus) {
-            let extra = usize::from(row == self.saved.len()) + usize::from(self.saved.is_empty());
-            self.scroll.scroll_to_item(1 + row + extra);
+            // Header, daily reader, optional Clamp example, then a heading
+            // before the saved templates. Only template rows have row_focus.
+            let saved_heading = usize::from(!self.show_example || row > 0);
+            self.scroll.scroll_to_item(2 + row + saved_heading);
         } else if focus == &app.focus_modal_primary {
             self.scroll.scroll_to_item(0);
         }
@@ -243,6 +249,7 @@ impl AeroApp {
             let library = Library {
                 saved: vec![],
                 row_focus: vec![],
+                daily_reader: cx.focus_handle().tab_stop(true),
                 show_example: false,
                 form,
                 scroll: ScrollHandle::new(),
@@ -408,6 +415,10 @@ impl AeroApp {
                 editor.place_template(&node, target, example_inputs(&node, target), window, cx)
             })
         });
+        self.finish_library_placement(result, cx);
+    }
+
+    fn finish_library_placement(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
         match result {
             Ok(()) => {
                 self.modal = None;
@@ -710,8 +721,8 @@ impl AeroApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(caption("Your nodes"))
-                            .child(hint("Saved locally and available in every workspace.")),
+                            .child(caption("Examples"))
+                            .child(hint("Add a workflow or customize a sample node.")),
                     )
                     .child(
                         with_focus(
@@ -719,7 +730,7 @@ impl AeroApp {
                                 "new-template",
                                 "New node",
                                 Some((UiIcon::Plus, false)),
-                                Tone::Primary,
+                                Tone::Secondary,
                                 true,
                                 33.,
                             ),
@@ -728,34 +739,77 @@ impl AeroApp {
                         .on_click(cx.listener(|app, _, w, cx| app.library_form(None, w, cx))),
                     ),
             );
+            // This entry inserts an editable graph. It never starts a fetch.
+            let daily = div()
+                .id("daily-reading-plan")
+                .flex_none()
+                .min_h(px(66.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(rgb(d::LINE))
+                .bg(rgb(d::SUNKEN))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(d::HOVER)))
+                .child(icon(UiIcon::Graph, 18., rgb(d::TEXT)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(caption("Daily reading plan"))
+                        .child(hint(
+                            "Fetch & run uses Hacker News and arXiv to plan 60 min of reading.",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .bg(rgb(d::ACCENT))
+                        .text_color(rgb(d::ON_ACCENT))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .rounded(px(7.))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .child("Add to canvas"),
+                );
+            body = body.child(with_focus(daily, &lib.daily_reader).on_click(cx.listener(
+                |app, _, window, cx| {
+                    let result = app
+                        .editor
+                        .update(cx, |editor, cx| editor.place_daily_reader(window, cx));
+                    app.finish_library_placement(result, cx);
+                },
+            )));
             if lib.loading {
                 body = body.child(hint("Loading…"));
             } else {
-                if lib.saved.is_empty() {
-                    let help = "Describe a function in plain English, name its inputs and outputs, then generate the code. Save the result here to use it again.";
-                    body = body.child(
-                        div()
-                            .flex_none()
-                            .rounded(px(8.))
-                            .p(px(16.))
-                            .bg(rgb(d::SUNKEN))
-                            .child(hint(help)),
-                    );
-                }
-                for (index, node) in lib
-                    .saved
-                    .iter()
-                    .chain(lib.show_example.then_some(&example()))
+                let clamp = example();
+                // Keep the optional example ahead of the user's saved nodes.
+                // Its form uses the existing sentinel index after the last saved row.
+                let examples = lib.show_example.then_some((lib.saved.len(), &clamp));
+                for (row_index, (index, node)) in examples
+                    .into_iter()
+                    .chain(lib.saved.iter().enumerate())
                     .enumerate()
                 {
-                    if index == lib.saved.len() {
-                        body = body.child(caption("Example · Includes sample inputs"));
+                    if index == 0 && !lib.saved.is_empty() {
+                        body = body.child(caption("Your nodes"));
                     }
                     let signature = format!(
                         "{}   →   {}",
                         node.blueprint.inputs.join(", "),
                         node.blueprint.outputs.join(", ")
                     );
+                    let signature = if index == lib.saved.len() {
+                        format!("Offline example  ·  {signature}")
+                    } else {
+                        signature
+                    };
                     let row = div()
                         .id(("library-item", index))
                         .flex_none()
@@ -778,13 +832,18 @@ impl AeroApp {
                                 .child(hint(signature).truncate()),
                         )
                         .child(icon(UiIcon::ChevronRight, 16., rgb(d::TERTIARY)));
-                    body = body.child(with_focus(row, &lib.row_focus[index]).on_click(
+                    body = body.child(with_focus(row, &lib.row_focus[row_index]).on_click(
                         cx.listener(move |app, _, w, cx| app.library_form(Some(index), w, cx)),
                     ));
                 }
+                if lib.saved.is_empty() {
+                    body = body.child(div().flex_none().child(caption("Your nodes")).child(hint(
+                        "Choose New node to describe a function or write your own LuaJIT code.",
+                    )));
+                }
             }
             footer = footer
-                .child(hint("Open a node to edit it or add an independent copy."))
+                .child(hint("Saved nodes are available in every workspace."))
                 .child(div().flex_1());
         }
         let frame = modal_frame(644., max_w, max_h)
