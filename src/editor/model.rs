@@ -1992,6 +1992,7 @@ mod tests {
             .edit_node(
                 edited,
                 NodeEdit {
+                    input_values: None,
                     blueprint: None,
                     kind: Some(NodeKind::Note),
                     title: Some("Replacement".to_string()),

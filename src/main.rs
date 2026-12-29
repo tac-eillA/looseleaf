@@ -12,6 +12,7 @@ mod action_panel;
 mod app;
 mod dictate;
 mod editor;
+mod execution;
 mod node_generation;
 mod picker;
 mod rail;
@@ -55,6 +56,9 @@ fn shutdown_runtime() {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(execution::WORKER_ARG)) {
+        std::process::exit(execution::worker_main());
+    }
     let code = match catch_unwind(AssertUnwindSafe(run)) {
         Ok(code) => code,
         Err(payload) => {
