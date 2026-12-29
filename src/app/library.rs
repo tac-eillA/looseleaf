@@ -1,5 +1,6 @@
 //! The node library is global. A placed node is a standalone, editable copy.
 //! Agent calls are explicit and their replies are always reviewed in the form.
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -36,6 +37,18 @@ end"#;
             code: code.into(),
         },
     }
+}
+
+// Seed only fresh, unmodified examples. Reopening a placed function must
+// preserve each instance's values, including fields the user cleared.
+fn example_inputs(node: &NodeTemplate, target: Option<NodeId>) -> Option<BTreeMap<String, String>> {
+    (target.is_none() && node == &example()).then(|| {
+        BTreeMap::from([
+            ("value".into(), "15".into()),
+            ("minimum".into(), "1".into()),
+            ("maximum".into(), "10".into()),
+        ])
+    })
 }
 
 fn names(text: &str) -> Vec<String> {
@@ -392,7 +405,7 @@ impl AeroApp {
     ) {
         let result = node.check_source().and_then(|_| {
             self.editor.update(cx, |editor, cx| {
-                editor.place_template(&node, target, window, cx)
+                editor.place_template(&node, target, example_inputs(&node, target), window, cx)
             })
         });
         match result {
@@ -736,7 +749,7 @@ impl AeroApp {
                     .enumerate()
                 {
                     if index == lib.saved.len() {
-                        body = body.child(caption("Example"));
+                        body = body.child(caption("Example · Includes sample inputs"));
                     }
                     let signature = format!(
                         "{}   →   {}",
@@ -825,7 +838,7 @@ fn hint(text: impl Into<SharedString>) -> Div {
 }
 #[cfg(test)]
 mod tests {
-    use super::{example, names};
+    use super::{example, example_inputs, names};
     #[test]
     fn example_is_valid_and_its_two_outputs_match_the_pins() {
         let node = example();
@@ -833,12 +846,21 @@ mod tests {
         // Only the hardcoded, trusted example is run by this test.
         let lua = mlua::Lua::new();
         let f: mlua::Function = lua.load(&node.blueprint.code).eval().unwrap();
+        let values = example_inputs(&node, None).unwrap();
         let input = lua
-            .create_table_from([("minimum", 1), ("maximum", 10), ("value", 15)])
+            .create_table_from(
+                values
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.parse::<i32>().unwrap())),
+            )
             .unwrap();
         let result: mlua::Table = f.call(input).unwrap();
         assert_eq!(result.get::<i32>("result").unwrap(), 10);
         assert!(result.get::<bool>("changed").unwrap());
+        assert!(example_inputs(&node, Some(uuid::Uuid::new_v4())).is_none());
+        let mut other = node;
+        other.blueprint.inputs.clear();
+        assert!(example_inputs(&other, None).is_none());
     }
     #[test]
     fn blank_pins_mean_no_ports_and_mistakes_are_not_silently_removed() {

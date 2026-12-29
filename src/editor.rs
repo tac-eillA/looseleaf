@@ -2056,6 +2056,7 @@ impl Editor {
         &mut self,
         template: &crate::store::NodeTemplate,
         target: Option<NodeId>,
+        input_values: Option<std::collections::BTreeMap<String, String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
@@ -2099,6 +2100,7 @@ impl Editor {
                 title: Some(template.title.clone()),
                 body: Some(template.description.clone()),
                 blueprint: Some(Some(template.blueprint.clone())),
+                input_values,
                 ..Default::default()
             },
         )?;
