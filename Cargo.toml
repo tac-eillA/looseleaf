@@ -27,6 +27,13 @@ rfd = "0.18"
 ureq = { version = "3", features = ["json"] }
 chrono = "0.4"
 roxmltree = "0.21"
+csv = "1.4"
+rusqlite = { version = "0.44", features = ["bundled", "serialize", "limits", "hooks"] }
+cap-std = "4"
+cap-fs-ext = "4"
+open = "5.4.5"
+subtle = "2.6.1"
+zeroize = "1"
 url = "2"
 # Pure-Rust band-limited sinc resampler for native microphone capture
 # (used on every platform so the audio conversion code is unit-tested on Linux).
@@ -45,6 +52,7 @@ transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19.0"
 transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e", features = ["vulkan"] }
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31", features = ["system", "dlopen"] }
