@@ -33,6 +33,7 @@ pub(super) enum CanvasOpRequest {
     },
     Create {
         name: String,
+        transfer: Option<std::sync::Arc<aero::canvases::projects::Transfer>>,
     },
     Rename {
         canvas_id: Uuid,
@@ -504,9 +505,13 @@ pub(super) fn execute_canvas_mutation(
                 durability_warning: joined_warning(warnings),
             })
         }
-        CanvasOpRequest::Create { name } => {
+        CanvasOpRequest::Create { name, transfer } => {
             let mut warnings = Vec::new();
-            let outcome = match book.create_canvas_with_report(&name) {
+            let created = match transfer {
+                Some(batch) => book.import_project(&batch),
+                None => book.create_canvas_with_report(&name),
+            };
+            let outcome = match created {
                 Ok(report) => {
                     push_warning(&mut warnings, report.durability_warning);
                     let created = report.canvas;

@@ -2960,7 +2960,7 @@ impl Editor {
         }
     }
 
-    fn detach_image(
+    pub(crate) fn detach_image(
         &mut self,
         node_id: NodeId,
         image_id: ImageId,
