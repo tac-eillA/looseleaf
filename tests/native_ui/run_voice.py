@@ -114,7 +114,7 @@ pathlib.Path(__file__).with_name("spoken").write_text(sys.stdin.read())
         self.expect_screen("silence", "Aero local dictation")
         self.click(1187, 80)
         self.click(1045, 229)
-        self.expect_screen("draft", "local dictation", "Read-only access")
+        self.expect_screen("draft", "local dictation", "Read-only", "fake-vision", "Context")
         self.close()
         self.check(self.read_json(self.graph_path) == graph, "navigation or chat modified graph")
         self.check(all(r["kind"] in ("version", "list_models") for r in self.read_pi_log()),

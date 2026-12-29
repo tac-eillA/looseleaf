@@ -12,6 +12,17 @@ in the More menu and checks the saved preference after each change.
 It is intentionally opt-in and lives outside `cargo test`. It needs a graphical
 X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is set.
 
+## Agent supervision
+
+The separate [supervision regression](../../docs/verification.md#agent-supervision-and-releases)
+requires Git, xclip, ImageMagick 7 and Tesseract. It creates a local repository
+in the test sandbox. Its private fake Pi launcher writes exactly one fixture
+file after approval. No live model or release service is contacted.
+
+```sh
+AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_supervision.py --binary target/release/aero
+```
+
 ## What it covers
 
 The editor regression starts with a separate local draft and places the daily
