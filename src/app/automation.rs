@@ -1,8 +1,10 @@
 //! Review, run and monitor the private automation attached to this canvas.
 use super::*;
 use crate::automation::{Credentials, Job, Journal, Pending, Status, tray, triggers::Trigger};
+use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use gpui_component::input::Input;
+use hub::{section_panel as panel, section_title as title};
 use serde_json::json;
 use ui::AeroStyled;
 use zeroize::Zeroizing;
@@ -91,23 +93,6 @@ fn row() -> Div {
         .flex_wrap()
         .flex_none()
         .gap(px(8.))
-}
-
-fn panel() -> Div {
-    skin::panel()
-        .w_full()
-        .flex()
-        .flex_none()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(16.))
-}
-
-fn title(label: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label.into())
 }
 
 impl AeroApp {
@@ -302,14 +287,19 @@ impl AeroApp {
         let mut page = "job-editor";
         let mut content = panel();
         if let Some(book) = &self.canvas_book {
+            let name = book.active().name.clone();
             body = body.child(
                 row()
-                    .child(title(book.active().name.clone()))
-                    .child(div().flex_1())
+                    .h(px(d::BUTTON_HEIGHT))
+                    .child(icon(UiIcon::Graph, 16., chrome::col(d::SECONDARY)))
                     .child(
-                        skin::button("job-projects", "Project tools", Tone::Quiet).on_click(
-                            cx.listener(|app, _, w, cx| app.open_hub(Hub::Projects, w, cx)),
-                        ),
+                        title(name.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .id("job-canvas")
+                            .tooltip(chrome::hint(name)),
                     ),
             );
         }
@@ -387,11 +377,19 @@ impl AeroApp {
                 ));
             }
             content = content
-                .child(title(if job.paused() {
-                    "Triggers paused"
-                } else {
-                    "Background job"
-                }))
+                .child(
+                    row()
+                        .child(skin::led(if job.paused() {
+                            d::WARNING
+                        } else {
+                            d::SUCCESS
+                        }))
+                        .child(title(if job.paused() {
+                            "Triggers paused"
+                        } else {
+                            "Background job"
+                        })),
+                )
                 .child(note(job.label.clone()))
                 .child(
                     controls
@@ -479,93 +477,120 @@ impl AeroApp {
     }
 }
 
-fn starter_recipes() -> Vec<(&'static str, serde_json::Value)> {
+type ExampleGroup = (&'static str, Vec<(&'static str, serde_json::Value)>);
+
+fn starter_recipes() -> Vec<ExampleGroup> {
     vec![
-        ("Read CSV", serde_json::from_str(SAMPLE).unwrap()),
         (
-            "File → JSON",
-            json!({"steps":[{"call":{"op":"read_file","path":"input.json"}},{"call":{"op":"parse_json"}}]}),
+            "Files and data",
+            vec![
+                ("Read CSV", serde_json::from_str(SAMPLE).unwrap()),
+                (
+                    "File → JSON",
+                    json!({"steps":[{"call":{"op":"read_file","path":"input.json"}},{"call":{"op":"parse_json"}}]}),
+                ),
+                (
+                    "Save file",
+                    json!({"input":"Hello","steps":[{"call":{"op":"create_file","path":"hello.txt"}}]}),
+                ),
+                (
+                    "SQLite → CSV",
+                    json!({"steps":[{"call":{"op":"sqlite_rows","path":"data.db","table":"items"}},{"call":{"op":"format_csv"}}]}),
+                ),
+            ],
         ),
         (
-            "Save file",
-            json!({"input":"Hello","steps":[{"call":{"op":"create_file","path":"hello.txt"}}]}),
+            "Web services",
+            vec![
+                (
+                    "RSS",
+                    json!({"steps":[{"call":{"op":"rss","url":"https://example.org/feed.xml"}}]}),
+                ),
+                (
+                    "HTTPS",
+                    json!({"steps":[{"call":{"op":"http_get","url":"https://example.org/data"}}]}),
+                ),
+                (
+                    "Post JSON",
+                    json!({"input":{"ready":true},"steps":[{"call":{"op":"http_post","url":"https://example.org/submit"}}]}),
+                ),
+                (
+                    "GitHub",
+                    json!({"steps":[{"call":{"op":"github_issues","owner":"example","repo":"demo","credential":"issues"}}]}),
+                ),
+            ],
         ),
         (
-            "SQLite → CSV",
-            json!({"steps":[{"call":{"op":"sqlite_rows","path":"data.db","table":"items"}},{"call":{"op":"format_csv"}}]}),
+            "Desktop apps",
+            vec![
+                (
+                    "Mail draft",
+                    json!({"input":{"subject":"Update","body":"Ready for review"},"steps":[{"call":{"op":"mail_draft","to":"team@example.org"}}]}),
+                ),
+                (
+                    "Calendar",
+                    json!({"input":{"summary":"Review","start":"2027-01-04T10:00:00Z","end":"2027-01-04T10:30:00Z"},"steps":[{"call":{"op":"calendar_event","path":"review.ics"}}]}),
+                ),
+                (
+                    "Browser",
+                    json!({"steps":[{"call":{"op":"open_browser","url":"https://example.org"}}]}),
+                ),
+            ],
         ),
         (
-            "RSS",
-            json!({"steps":[{"call":{"op":"rss","url":"https://example.org/feed.xml"}}]}),
-        ),
-        (
-            "HTTPS",
-            json!({"steps":[{"call":{"op":"http_get","url":"https://example.org/data"}}]}),
-        ),
-        (
-            "Post JSON",
-            json!({"input":{"ready":true},"steps":[{"call":{"op":"http_post","url":"https://example.org/submit"}}]}),
-        ),
-        (
-            "GitHub",
-            json!({"steps":[{"call":{"op":"github_issues","owner":"example","repo":"demo","credential":"issues"}}]}),
-        ),
-        (
-            "Mail draft",
-            json!({"input":{"subject":"Update","body":"Ready for review"},"steps":[{"call":{"op":"mail_draft","to":"team@example.org"}}]}),
-        ),
-        (
-            "Calendar",
-            json!({"input":{"summary":"Review","start":"2027-01-04T10:00:00Z","end":"2027-01-04T10:30:00Z"},"steps":[{"call":{"op":"calendar_event","path":"review.ics"}}]}),
-        ),
-        (
-            "Browser",
-            json!({"steps":[{"call":{"op":"open_browser","url":"https://example.org"}}]}),
-        ),
-        (
-            "Condition & loop",
-            json!({"input":true,"steps":[{"branch":{"pointer":"","equals":true,"then":[{"repeat":{"times":3,"steps":[{"delay_ms":250}]}}],"otherwise":[{"call":{"op":"format_json"}}]}}]}),
-        ),
-        (
-            "Watch file",
-            json!({"trigger":{"kind":"file","path":"notes.txt"},"steps":[{"retry":{"attempts":3,"wait_ms":250,"steps":[{"call":{"op":"read_file","path":"notes.txt"}}]}}]}),
-        ),
-        (
-            "Schedule",
-            json!({"trigger":{"kind":"schedule","seconds":60},"notify":true,"steps":[{"delay_ms":100}]}),
-        ),
-        (
-            "Webhook",
-            json!({"trigger":{"kind":"webhook","port":8025,"credential":"local-hook"},"steps":[{"delay_ms":100}]}),
-        ),
-        (
-            "F9 shortcut",
-            json!({"trigger":{"kind":"shortcut"},"input":{"ready":true},"steps":[{"pick":"/ready"}]}),
+            "Logic and triggers",
+            vec![
+                (
+                    "Condition & loop",
+                    json!({"input":true,"steps":[{"branch":{"pointer":"","equals":true,"then":[{"repeat":{"times":3,"steps":[{"delay_ms":250}]}}],"otherwise":[{"call":{"op":"format_json"}}]}}]}),
+                ),
+                (
+                    "Watch file",
+                    json!({"trigger":{"kind":"file","path":"notes.txt"},"steps":[{"retry":{"attempts":3,"wait_ms":250,"steps":[{"call":{"op":"read_file","path":"notes.txt"}}]}}]}),
+                ),
+                (
+                    "Schedule",
+                    json!({"trigger":{"kind":"schedule","seconds":60},"notify":true,"steps":[{"delay_ms":100}]}),
+                ),
+                (
+                    "Webhook",
+                    json!({"trigger":{"kind":"webhook","port":8025,"credential":"local-hook"},"steps":[{"delay_ms":100}]}),
+                ),
+                (
+                    "F9 shortcut",
+                    json!({"trigger":{"kind":"shortcut"},"input":{"ready":true},"steps":[{"pick":"/ready"}]}),
+                ),
+            ],
         ),
     ]
 }
 
 fn examples(graph: &Graph, cx: &Context<AeroApp>) -> Div {
-    let mut choices = row();
-    for (index, (label, value)) in starter_recipes().into_iter().enumerate() {
-        choices = choices.child(button(
-            ("job-example", index),
-            label,
-            Tone::Secondary,
-            cx,
-            move |app, w, cx| {
-                app.automation
-                    .example(serde_json::to_string_pretty(&value).unwrap(), w, cx)
-            },
-        ));
+    let mut list = div().w_full().flex().flex_col().gap(px(d::SPACE_4));
+    for (group, recipes) in starter_recipes() {
+        let mut choices = row();
+        for (label, value) in recipes {
+            choices = choices.child(button(
+                label,
+                label,
+                Tone::Secondary,
+                cx,
+                move |app, w, cx| {
+                    app.automation
+                        .example(serde_json::to_string_pretty(&value).unwrap(), w, cx)
+                },
+            ));
+        }
+        list = list.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(d::SPACE_2))
+                .child(hub::caption(group).font_weight(FontWeight::MEDIUM))
+                .child(choices),
+        );
     }
-    let mut list = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(choices)
-        .child(title("Run a canvas branch"));
+    list = list.child(title("Run a canvas branch"));
     let mut branches = row();
     let mut count = 0;
     for (i, (node, output)) in graph
@@ -607,7 +632,7 @@ mod tests {
     use super::{Graph, starter_recipes};
     #[test]
     fn every_starter_recipe_can_be_reviewed_without_an_account_or_network() {
-        for (name, value) in starter_recipes() {
+        for (name, value) in starter_recipes().into_iter().flat_map(|(_, group)| group) {
             crate::automation::flow::Recipe::parse(&value.to_string(), &Graph::new())
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
         }

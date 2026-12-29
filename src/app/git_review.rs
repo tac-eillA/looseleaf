@@ -1,9 +1,11 @@
 //! Review Git output and the working files observed during an approved
 //! build. A file is selected and confirmed against one specific checkpoint.
 use super::*;
+use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
 use aero::supervision_git::{History, Repository, Review};
 use chrome::col;
+use hub::{caption as note, section_panel};
 use ui::AeroStyled as _;
 
 const FILES_PER_PAGE: usize = 20;
@@ -30,7 +32,7 @@ pub(super) struct GitReview {
     file: Option<(usize, String)>,
     confirm: bool,
     page: usize,
-    notice: String,
+    notice: Option<(String, u32)>,
     _scan: Option<Task<()>>,
     restoring: bool,
 }
@@ -41,19 +43,9 @@ impl GitReview {
         self.selected = review;
         self.file = None;
         self.confirm = false;
-        self.notice.clear();
+        self.notice = None;
         self.page = 0;
     }
-}
-
-fn note(text: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .text_size(px(13.))
-        .line_height(px(19.))
-        .whitespace_normal()
-        .text_color(col(d::SECONDARY))
-        .child(text.into())
 }
 
 fn row() -> Div {
@@ -127,23 +119,63 @@ fn safe_text(text: &str) -> String {
     out
 }
 
-fn document(mut panel: Div, text: &str, page: usize, cx: &Context<AeroApp>) -> Div {
+fn diff_color(line: &str) -> Option<u32> {
+    if line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("@@ ") {
+        Some(d::TERTIARY)
+    } else if line.starts_with('+') {
+        Some(d::SUCCESS)
+    } else if line.starts_with('-') {
+        Some(d::DANGER)
+    } else {
+        None
+    }
+}
+
+// Match only true line starts. Byte pagination can split a line, and
+// escaping controls can change offsets in the rendered text.
+fn diff_highlights(
+    display: &str,
+    starts_line: bool,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let mut highlights = Vec::new();
+    let mut offset = 0;
+    for line in display.split_inclusive('\n') {
+        let next = offset + line.len();
+        if (offset != 0 || starts_line)
+            && let Some(color) = diff_color(line)
+        {
+            highlights.push((offset..next, HighlightStyle::color(col(color))));
+        }
+        offset = next;
+    }
+    highlights
+}
+
+fn document(mut panel: Div, text: &str, state: &GitReview, cx: &Context<AeroApp>) -> Div {
     let count = text.len().div_ceil(BYTES_PER_PAGE).max(1);
-    let page = page.min(count - 1);
+    let page = state.page.min(count - 1);
     if count > 1 {
         panel = panel.child(pager(page, count, cx));
     }
     let start = text.floor_char_boundary(page * BYTES_PER_PAGE);
     let end = text.floor_char_boundary(((page + 1) * BYTES_PER_PAGE).min(text.len()));
+    let slice = &text[start..end];
+    let display = safe_text(slice.strip_suffix('\n').unwrap_or(slice));
+    let highlights = if matches!(state.view, View::Builds | View::Staged | View::Unstaged) {
+        diff_highlights(&display, start == 0 || text.as_bytes()[start - 1] == b'\n')
+    } else {
+        Vec::new()
+    };
     panel.child(
-        div()
+        skin::well()
             .w_full()
             .flex_none()
+            .p(px(d::SPACE_2))
             .mono(cx)
-            .text_size(px(12.))
+            .text_size(px(d::FONT_SECONDARY))
             .line_height(px(18.))
             .whitespace_normal()
-            .child(safe_text(&text[start..end])),
+            .child(StyledText::new(display).with_highlights(highlights)),
     )
 }
 
@@ -199,7 +231,7 @@ impl AeroApp {
         }
         state.confirm = false;
         state.restoring = true;
-        state.notice = "Checking the workspace…".into();
+        state.notice = Some(("Checking the workspace…".into(), d::SECONDARY));
         let history = state.history.clone();
         let guard = self.autosave_gate.save_copy_guard();
         cx.spawn(async move |weak, cx| {
@@ -216,10 +248,10 @@ impl AeroApp {
             let _ = weak.update(cx, |app, cx| {
                 app.git_review.restoring = false;
                 if app.hub == Some(Hub::GitReview) && app.git_review.workspace.as_ref() == Some(&path) {
-                    app.git_review.notice = match result {
-                        Ok(()) => "Restored the selected path. Other files and the index are unchanged.".into(),
-                        Err(e) => e.to_string(),
-                    };
+                    app.git_review.notice = Some(match result {
+                        Ok(()) => ("Restored the selected path. Other files and the index are unchanged.".into(), d::SUCCESS),
+                        Err(e) => (e.to_string(), d::DANGER),
+                    });
                     app.scan_repository(cx);
                 } else if result.is_err() {
                     app.error("Could not restore the selected file. Reopen Git and checkpoints to review it.", cx);
@@ -229,7 +261,7 @@ impl AeroApp {
         }).detach();
     }
 
-    pub(super) fn render_git_review(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_git_review(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let state = &self.git_review;
         let mut body = div().flex().flex_col().gap(px(12.)).w_full();
         let title = "Git and checkpoints";
@@ -245,6 +277,7 @@ impl AeroApp {
                 body,
             );
         };
+        let compact = window.viewport_size().width < px(620.);
         let mut tabs = row();
         for (label, view) in [
             ("Builds", View::Builds),
@@ -254,35 +287,49 @@ impl AeroApp {
             ("Unstaged", View::Unstaged),
             ("Staged", View::Staged),
         ] {
-            tabs = tabs.child(control(
-                label,
-                label,
-                active(view == state.view),
-                cx,
-                move |a, _| a.git_review.select(view, a.git_review.selected),
-            ));
+            tabs = tabs.child(
+                control(label, label, active(view == state.view), cx, move |a, _| {
+                    a.git_review.select(view, a.git_review.selected)
+                })
+                .when(compact, |button| button.px(px(d::SPACE_2))),
+            );
         }
-        body = body.child(tabs.child(control(
-            "git-refresh",
-            "Refresh",
-            Tone::Secondary,
-            cx,
-            |a, cx| {
-                a.git_review.confirm = false;
-                a.git_review.notice.clear();
-                a.git_review.page = 0;
-                a.scan_repository(cx);
+        let refresh = if compact {
+            skin::icon_button(
+                "git-refresh",
+                UiIcon::Refresh,
+                Tone::Secondary,
+                !state.restoring,
+            )
+            .size(px(d::BUTTON_HEIGHT))
+            .tooltip(chrome::hint("Refresh repository"))
+        } else {
+            chrome::button(
+                "git-refresh",
+                "Refresh",
+                Some((UiIcon::Refresh, false)),
+                Tone::Secondary,
+                !state.restoring,
+                d::BUTTON_HEIGHT,
+            )
+        };
+        body = body.child(tabs.child(div().flex_1()).child(refresh.when(
+            !state.restoring,
+            |button| {
+                button.tab_index(0).on_click(cx.listener(|app, _, _, cx| {
+                    if app.hub == Some(Hub::GitReview) && !app.git_review.restoring {
+                        app.git_review.confirm = false;
+                        app.git_review.notice = None;
+                        app.git_review.page = 0;
+                        app.scan_repository(cx);
+                        cx.notify();
+                    }
+                }))
             },
         )));
-        let mut panel = skin::panel()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(12.))
-            .p(px(14.))
-            .w_full();
-        if !state.notice.is_empty() {
-            panel = panel.child(note(state.notice.clone()));
+        let mut panel = section_panel();
+        if let Some((notice, color)) = &state.notice {
+            panel = panel.child(note(notice.clone()).text_color(col(*color)));
         }
         panel = if state.view == View::Builds {
             let reviews = state.history.reviews(root);
@@ -290,7 +337,7 @@ impl AeroApp {
         } else {
             match &state.repo {
                 None => panel.child(note("Reading local Git data…")),
-                Some(Err(e)) => panel.child(note(e.clone())),
+                Some(Err(e)) => panel.child(note(e.clone()).text_color(col(d::WARNING))),
                 Some(Ok(repo)) => {
                     let (heading, text, empty) = match state.view {
                         View::Status => (
@@ -318,12 +365,12 @@ impl AeroApp {
                         }
                         View::Builds => unreachable!(),
                     };
-                    document(
-                        panel.child(note(heading)),
-                        if text.is_empty() { empty } else { text },
-                        state.page,
-                        cx,
-                    )
+                    let panel = panel.child(hub::section_title(heading));
+                    if text.is_empty() {
+                        panel.child(note(empty))
+                    } else {
+                        document(panel, text, state, cx)
+                    }
                 }
             }
         };
@@ -358,7 +405,7 @@ impl AeroApp {
         let id = review.id;
         panel = panel.child(builds);
         if let Some(warning) = review.warning {
-            panel = panel.child(note(warning));
+            panel = panel.child(note(warning).text_color(col(d::WARNING)));
         }
         if state.selected == Some(id)
             && let Some((index, preview)) = &state.file
@@ -380,9 +427,13 @@ impl AeroApp {
             } else {
                 change.description()
             };
-            panel = panel.child(note(format!("{:?}  ·  {summary}", change.path())));
+            panel = panel.child(
+                note(format!("{:?}  ·  {summary}", change.path()))
+                    .mono(cx)
+                    .text_color(col(d::TEXT)),
+            );
             if change.restored() {
-                controls = controls.child(note("Restored"));
+                controls = controls.child(note("Restored").text_color(col(d::SUCCESS)));
             } else if review.warning.is_none() && self.run.is_none() && !state.restoring {
                 let remove = change.created();
                 if state.confirm {
@@ -392,7 +443,7 @@ impl AeroApp {
                             "Remove this new file? It may contain work added by someone else during the build."
                         } else {
                             "Restore the entire file to its pre-build contents? This also reverses concurrent edits made during the build."
-                        }));
+                        }).text_color(col(d::WARNING)));
                     controls = controls
                         .child(control(
                             "git-cancel",
@@ -426,7 +477,7 @@ impl AeroApp {
                     ));
                 }
             }
-            return document(panel.child(controls), preview, state.page, cx);
+            return document(panel.child(controls), preview, state, cx);
         }
         panel = panel.child(note(format!(
             "Files listed  ·  {}     Skipped entries or folders  ·  {}\nAero keeps the last three builds in memory until exit. Review concurrent edits carefully.",
@@ -454,8 +505,14 @@ impl AeroApp {
             let selected = Arc::clone(review);
             panel = panel.child(
                 row()
+                    .border_t_1()
+                    .border_color(col(d::LINE_SUBTLE))
+                    .pt(px(d::SPACE_2))
+                    .child(note(label).w(px(68.)))
                     .child(
-                        note(format!("{label}   {:?}", change.path()))
+                        note(format!("{:?}", change.path()))
+                            .mono(cx)
+                            .text_color(col(d::TEXT))
                             .flex_1()
                             .min_w(px(170.)),
                     )
@@ -472,5 +529,28 @@ impl AeroApp {
             );
         }
         panel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{d, diff_color, diff_highlights, safe_text};
+
+    #[test]
+    fn diff_highlights_follow_escaped_text_and_skip_partial_lines() {
+        let text = safe_text("+continued\n--- a/á\n+++ b/á\n-\t☃\n+\u{202e}é\n unchanged");
+        let spans = diff_highlights(&text, false);
+        let lines: Vec<_> = spans
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        assert_eq!(
+            lines,
+            ["--- a/á\n", "+++ b/á\n", "-    ☃\n", "+\\u{202e}é\n"]
+        );
+        assert_eq!(diff_color(lines[0]), Some(d::TERTIARY));
+        assert_eq!(diff_color(lines[1]), Some(d::TERTIARY));
+        assert_eq!(diff_color(lines[2]), Some(d::DANGER));
+        assert_eq!(diff_color(lines[3]), Some(d::SUCCESS));
     }
 }

@@ -120,6 +120,27 @@ fn warning_band(overline: &'static str, note: impl Into<SharedString>, cx: &App)
         )
 }
 
+/// The scroll thumb must be a sibling of the viewport so it stays anchored
+/// between the fixed header and footer when a long review moves.
+fn review_scroll(id: &'static str, scroll: &ScrollHandle, body: Div) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(
+            div()
+                .id(id)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(body),
+        )
+        .child(Scrollbar::vertical(scroll).scrollbar_show(ScrollbarShow::Always))
+}
+
 fn error_row(text: impl Into<SharedString>) -> Div {
     div()
         .flex()
@@ -149,9 +170,12 @@ impl AeroApp {
         let max_h = (viewport.height - px(48.)).max(px(240.));
         let element = match modal {
             Modal::Reading(plan) => self.render_reading_plan(plan, max_w, max_h, cx),
-            Modal::Library(lib) => self.render_library(lib, max_w, max_h, cx),
+            Modal::Library(lib) => self.render_library(lib, max_w, max_h, window, cx),
             Modal::Build(dialog) => self.render_build_dialog(dialog, max_w, max_h, cx),
             Modal::Memory(dialog) => self.render_memory_dialog(dialog, max_w, max_h, cx),
+            Modal::Confirm(ConfirmDialog {
+                kind: ConfirmKind::ChatSend(review),
+            }) => self.render_chat_confirm(review, max_w, max_h, window, cx),
             Modal::Confirm(confirm) => self.render_confirm_dialog(confirm, max_w, max_h, cx),
             Modal::Message(message) => self.render_message_dialog(message, max_w, max_h, cx),
         };
@@ -272,9 +296,9 @@ impl AeroApp {
             .child(hairline())
             .child(fact_row(
                 "Model",
-                ui_value(format!(
-                    "{} · {} · Build · requests workspace edits",
-                    dialog.source_label, dialog.model_label
+                ui_value(chrome::model_description(
+                    &dialog.source_label,
+                    &dialog.model_label,
                 )),
             ))
             .child(hairline())
@@ -506,31 +530,21 @@ impl AeroApp {
             )
             .child(preview_well);
 
-        let scroll_area =
+        let scroll_area = review_scroll(
+            "build-dialog-scroll",
+            &dialog.scroll,
             div()
-                .id("build-dialog-scroll")
-                .relative()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .track_scroll(&dialog.scroll)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .pl(px(12.))
-                        // Keep the 16px overlay scrollbar clear of the right edge.
-                        .pr(px(20.))
-                        .py(px(8.))
-                        .child(facts)
-                        .child(tools_panel)
-                        .child(instructions_section)
-                        .child(preview_block),
-                )
-                .child(div().absolute().inset_0().child(
-                    Scrollbar::vertical(&dialog.scroll).scrollbar_show(ScrollbarShow::Always),
-                ));
+                .flex()
+                .flex_col()
+                .gap(px(d::SPACE_1_5))
+                .pl(px(d::SPACE_3))
+                .pr(px(d::SPACE_5))
+                .py(px(d::SPACE_2))
+                .child(facts)
+                .child(tools_panel)
+                .child(instructions_section)
+                .child(preview_block),
+        );
 
         let close = with_focus(
             skin::icon_button("modal-close", UiIcon::Close, Tone::Quiet, true).on_click(
@@ -791,10 +805,6 @@ impl AeroApp {
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let ConfirmKind::ChatSend(_) = &confirm.kind {
-            return self.render_chat_confirm(confirm, max_w, max_h, cx);
-        }
-
         let (title, accent, headline, details, confirm_label): (
             &'static str,
             u32,
@@ -840,7 +850,7 @@ impl AeroApp {
                 ],
                 "Open & replace",
             ),
-            ConfirmKind::ChatSend(_) => unreachable!("handled above"),
+            ConfirmKind::ChatSend(_) => unreachable!("handled by render_modal"),
         };
         let destructive = matches!(confirm.kind, ConfirmKind::DeleteChat { .. });
 
@@ -961,14 +971,12 @@ impl AeroApp {
     /// Optional for Ask, mandatory for every Build.
     fn render_chat_confirm(
         &self,
-        confirm: &ConfirmDialog,
+        review: &ChatReview,
         max_w: Pixels,
         max_h: Pixels,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ConfirmKind::ChatSend(review) = &confirm.kind else {
-            unreachable!()
-        };
         let request = &review.request;
         let build = request.access == crate::agent::Access::Build;
         let model = &request.model;
@@ -982,19 +990,22 @@ impl AeroApp {
             .child(hairline())
             .child(fact_row(
                 "Model",
-                ui_value(format!(
-                    "{} · {}",
+                ui_value(chrome::model_description(
                     model.source.title(),
-                    model_display_label(model)
+                    &model_display_label(model),
                 )),
             ))
             .child(hairline())
             .child(fact_row(
                 "History",
-                ui_value(format!(
-                    "{} included · {} omitted · long entries may be shortened",
-                    review.history_count, review.omitted
-                )),
+                ui_value(if review.history_count == 0 && review.omitted == 0 {
+                    "No earlier messages".to_owned()
+                } else {
+                    format!(
+                        "{} included · {} omitted · long entries may be shortened",
+                        review.history_count, review.omitted
+                    )
+                }),
             ))
             .child(hairline())
             .child(fact_row(
@@ -1004,33 +1015,16 @@ impl AeroApp {
                 } else {
                     "Ask can inspect workspace files with read-only tools."
                 }),
-            ))
-            .when(build, |el| {
-                el.child(warning_band(
-                    "BUILD · NO PER-TOOL APPROVAL",
-                    format!(
-                        "{} {}",
-                        super::graph_tab::build_tools_note(&model.source),
-                        crate::action_panel::CHECKPOINT_NOTE
-                    ),
-                    cx,
-                ))
-            });
+            ));
         let message_panel = div()
             .flex()
             .flex_col()
             .gap(px(6.))
             .child(section_heading("Full prompt from Aero", cx))
             .child(
-                div()
-                    .id("confirm-build-message-scroll")
-                    .max_h(px(240.))
-                    .overflow_y_scroll()
-                    .rounded(px(8.))
-                    .border_1()
+                skin::well()
                     .border_color(col(d::LINE_SUBTLE))
-                    .bg(col(d::SUNKEN))
-                    .p(px(12.))
+                    .p(px(d::SPACE_3))
                     .ui_font(cx)
                     .text_size(px(12.5))
                     .line_height(px(19.))
@@ -1038,20 +1032,32 @@ impl AeroApp {
                     .child(request.prompt.clone()),
             );
 
-        let scroll_area = div()
-            .id("confirm-build-send-scroll")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .p(px(16.))
-                    .child(facts)
-                    .child(message_panel),
-            );
+        // Let one visible scrollbar reach the entire request, including on
+        // short windows where the prompt starts below the permission summary.
+        let scroll = skin::pane_scroll("chat-review-body", 0, window, cx);
+        let scroll_area = review_scroll(
+            "chat-review-scroll",
+            &scroll,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(d::SPACE_3))
+                .p(px(d::SPACE_4))
+                .pr(px(d::SPACE_5))
+                .child(facts)
+                .when(build, |el| {
+                    el.child(warning_band(
+                        "BUILD · NO PER-TOOL APPROVAL",
+                        format!(
+                            "{} {}",
+                            super::graph_tab::build_tools_note(&model.source),
+                            crate::action_panel::CHECKPOINT_NOTE
+                        ),
+                        cx,
+                    ))
+                })
+                .child(message_panel),
+        );
 
         let close = with_focus(
             skin::icon_button("modal-close", UiIcon::Close, Tone::Quiet, true).on_click(
@@ -1061,6 +1067,25 @@ impl AeroApp {
         );
 
         chrome::dialog_overlay("modal-confirm-build-send")
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                // Buttons keep focus while the user reads the full prompt.
+                let page = (scroll.bounds().size.height - px(20.)).max(px(20.));
+                let bottom = -scroll.max_offset().height;
+                let mut offset = scroll.offset();
+                offset.y = match event.keystroke.key.as_str() {
+                    "pageup" => (offset.y + page).min(px(0.)),
+                    "pagedown" => (offset.y - page).max(bottom),
+                    "home" => px(0.),
+                    "end" => bottom,
+                    _ => return,
+                };
+                scroll.set_offset(offset);
+                window.refresh();
+                cx.stop_propagation();
+            })
             .child(
                 modal_frame(620., max_w, max_h)
                     .child(modal_header(

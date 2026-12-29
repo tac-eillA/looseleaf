@@ -816,7 +816,13 @@ impl AeroApp {
                     // a build or bypass the explicit prompt review after setup.
                     if this.workspace.is_none() {
                         this.toggle_workspace_menu(cx);
-                    } else if this.model.id.trim().is_empty() {
+                    } else if this
+                        .routed(crate::routing::Role::Build)
+                        .0
+                        .id
+                        .trim()
+                        .is_empty()
+                    {
                         this.open_picker(window, cx);
                     } else {
                         this.open_build_dialog(window, cx);

@@ -58,10 +58,21 @@ class DebuggerSmoke(SmokeRunner):
                 "magick", str(screenshot), "-resize", "300%", "-colorspace", "gray",
                 "-contrast-stretch", "1%x8%", str(scaled),
             ])
-            result = self.tool_run(["tesseract", str(scaled), "stdout", "--psm", "11"])
-            text = " ".join(result.stdout.lower().split())
-            (self.artifacts / (name + ".txt")).write_text(result.stdout)
-            missing = [s for s in phrases if s.lower() not in text]
+            # Sparse recognition can skip isolated lines and outlined buttons.
+            # Retry the same frame as a block without boosting the contrast.
+            readings = []
+            missing = list(phrases)
+            for mode in ("11", "6"):
+                if mode == "6":
+                    self.tool_run(["magick", str(screenshot), "-resize", "200%",
+                                   "-colorspace", "gray", str(scaled)])
+                result = self.tool_run(["tesseract", str(scaled), "stdout", "--psm", mode])
+                readings.append(result.stdout)
+                text = " ".join(result.stdout.lower().split())
+                missing = [s for s in missing if s.lower() not in text]
+                if not missing:
+                    break
+            (self.artifacts / (name + ".txt")).write_text("\n".join(readings))
             return not missing, "missing %r in %s" % (missing, screenshot)
 
         self.wait_for(name, check, timeout=7.0, interval=0.25)

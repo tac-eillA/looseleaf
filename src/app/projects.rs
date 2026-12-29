@@ -2,10 +2,11 @@
 //! the user adds copies. A workspace change drops every staged operation.
 mod search;
 use super::*;
+use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use aero::canvases::projects::{self, ProjectSettings, Revision, Transfer, Variables};
-use chrome::col;
 use gpui_component::input::Input;
+use hub::{caption, section_panel};
 use search::{Destination, Hit};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -54,7 +55,14 @@ enum ResultPage {
     Done(String),
 }
 
+const MAX_FIELD_BYTES: usize = 256 * 1024;
+
 fn parse_variables(text: &str) -> anyhow::Result<Variables> {
+    // GPUI only supports per-keystroke validation on single-line fields.
+    anyhow::ensure!(
+        text.len() <= MAX_FIELD_BYTES,
+        "Profile variables exceed 256 KiB."
+    );
     let mut vars = Variables::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
@@ -85,11 +93,13 @@ fn fields(
         .join("\n");
     let mut field = |value: String, placeholder: &'static str, multi: bool| {
         cx.new(|cx| {
-            InputState::new(w, cx)
-                .multi_line(multi)
-                .placeholder(placeholder)
-                .default_value(value)
-                .validate(|s, _| s.len() <= 256 * 1024)
+            let input = InputState::new(w, cx).placeholder(placeholder);
+            if multi {
+                input.multi_line(true)
+            } else {
+                input.validate(|s, _| s.len() <= MAX_FIELD_BYTES)
+            }
+            .default_value(value)
         })
     };
     [
@@ -111,14 +121,6 @@ fn line() -> Div {
         .flex_wrap()
         .gap(px(6.))
         .flex_none()
-}
-fn caption(label: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(12.))
-        .text_color(col(d::SECONDARY))
-        .whitespace_normal()
-        .line_height(px(18.))
-        .child(label.into())
 }
 fn item(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
     div()
@@ -464,13 +466,7 @@ impl AeroApp {
         if !p.message.is_empty() {
             body = body.child(caption(p.message.clone()));
         }
-        let mut panel = skin::panel()
-            .p(px(16.))
-            .w_full()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(12.));
+        let mut panel = section_panel();
         let has_workspace = self.canvas_book.is_some();
         if let Some(transfer) = &p.preview {
             let warning = "This import adds new canvases and keeps existing canvases and permissions intact. Review Lua before running it.";
@@ -553,9 +549,12 @@ impl AeroApp {
                             |a, w, c| a.project_work(Work::List, w, c),
                         ));
                     let limits = "Snapshots keep the current canvas, including inputs and images. Rolling saves keep up to 10 changed saves per workspace within 256 MiB. Turning them off leaves existing copies intact.";
-                    panel = panel.child(actions).child(caption(limits)).child(caption(
-                        "Recent workspaces  /  Restore into the open workspace as a new canvas.",
-                    ));
+                    panel = panel.child(actions).child(caption(limits)).child(
+                        line()
+                            .gap(px(d::SPACE_3))
+                            .child(hub::section_title("Recovery points").line_height(px(18.)))
+                            .child(caption("Restore a copy as a new canvas in this workspace.")),
+                    );
                     if p.points.is_empty() {
                         panel = panel.child(caption("No recovery points yet."));
                     }
@@ -839,10 +838,21 @@ impl AeroApp {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(caption(format!(
-                "{title}  /  Active profile · {}",
-                settings.active
-            )))
+            .child(
+                line()
+                    .child(icon(UiIcon::Folder, 16., chrome::col(d::SECONDARY)))
+                    .child(
+                        hub::section_title(title.to_owned())
+                            .line_height(px(18.))
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .id("project-workspace")
+                            .tooltip(chrome::hint(title.to_owned())),
+                    )
+                    .child(caption(format!("Active profile · {}", settings.active))),
+            )
             .child(body);
         hub::content_page(
             "project-tools",
@@ -855,7 +865,15 @@ impl AeroApp {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_variables;
+    use super::{MAX_FIELD_BYTES, parse_variables};
+
+    #[test]
+    fn multiline_variable_limit_counts_bytes_before_parsing() {
+        let full = format!("a={}", "é".repeat(MAX_FIELD_BYTES / 2 - 1));
+        assert!(parse_variables(&full).is_ok());
+        assert!(parse_variables(&(full + "\n")).is_err());
+    }
+
     #[test]
     fn profile_text_preserves_json_and_rejects_ambiguous_lines() {
         let vars = parse_variables("city=Paris\ntext=a=b\ndata=[1,2]").unwrap();

@@ -1,9 +1,12 @@
 //! Session summaries contain no free text. Live tool detail is borrowed from
 //! the active chat and never copied to the diagnostic log.
 use super::*;
+use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
 use agent::monitor::{self, Outcome, Usage};
-use chrome::col;
+use chrome::{button, col};
+use hub::{caption as note, section_panel, section_title};
+use ui::AeroStyled as _;
 
 fn usage_line(usage: Usage) -> String {
     let mut fields = Vec::new();
@@ -35,25 +38,6 @@ fn usage_line(usage: Usage) -> String {
     fields.join("  ·  ")
 }
 
-fn note(label: impl Into<SharedString>) -> Div {
-    div()
-        .text_color(col(d::SECONDARY))
-        .text_size(px(12.))
-        .line_height(px(18.))
-        .whitespace_normal()
-        .child(label.into())
-}
-
-fn group() -> Div {
-    skin::panel()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(px(8.))
-        .p(px(14.))
-        .w_full()
-}
-
 impl AeroApp {
     pub(super) fn supervision_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let summaries = monitor::recent();
@@ -70,29 +54,34 @@ impl AeroApp {
                 }
             };
             let model = &run.model;
-            let mut live = group()
+            let mut live = section_panel()
+                .gap(px(d::SPACE_2))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(skin::led(d::SUCCESS))
-                        .child(format!("{label}  ·  {}s", run.elapsed_secs()))
+                        .child(section_title(label))
+                        .child(note(format!("{}s", run.elapsed_secs())))
                         .child(div().flex_1())
                         .child(
-                            skin::button("supervision-stop", "Stop", Tone::Destructive)
-                                .tab_index(0)
-                                .on_click(cx.listener(|app, _, _, cx| app.stop_run(cx))),
+                            button(
+                                "supervision-stop",
+                                "Stop",
+                                Some((UiIcon::Stop, false)),
+                                Tone::Destructive,
+                                true,
+                                d::BUTTON_HEIGHT,
+                            )
+                            .tab_index(0)
+                            .on_click(cx.listener(|app, _, _, cx| app.stop_run(cx))),
                         ),
                 )
-                .child(note(format!(
-                    "{}  ·  {}",
+                .child(note(chrome::model_description(
                     model.source.title(),
-                    model_display_label(model)
-                )))
-                .child(note(
-                    run.live_activity().chars().take(240).collect::<String>(),
-                ));
+                    &model_display_label(model),
+                )));
             let calls: Vec<_> = run
                 .segments
                 .iter()
@@ -103,42 +92,84 @@ impl AeroApp {
                 })
                 .take(6)
                 .collect();
+            // A tool event is often also the current activity. Show it once
+            // in the event list, while preserving other live status messages.
+            let activity = run.live_activity();
+            if calls.first().is_none_or(|call| call.trim() != activity) {
+                live = live.child(note(activity.chars().take(240).collect::<String>()));
+            }
             if !calls.is_empty() {
-                live = live.child(note("Recent tool events  ·  full details in Chat"));
+                live = live.child(
+                    note("Recent tool events  ·  full details in Chat")
+                        .text_color(col(d::TEXT))
+                        .font_weight(FontWeight::MEDIUM),
+                );
                 for call in calls {
                     live = live.child(
-                        skin::well()
-                            .p(px(8.))
-                            .child(note(call.chars().take(320).collect::<String>())),
+                        skin::well().p(px(d::SPACE_2)).child(
+                            note(call.chars().take(320).collect::<String>())
+                                .mono(cx)
+                                .text_color(col(d::TEXT)),
+                        ),
                     );
                 }
             }
             body = body.child(live);
         }
         let mut controls = div().flex().flex_wrap().gap(px(8.));
-        for (title, action) in [
-            ("Chat", HubAction::Chat),
-            ("Git and checkpoints", HubAction::GitReview),
-            ("Model routing", HubAction::Routing),
+        for (title, glyph, action) in [
+            ("Chat", UiIcon::Chat, HubAction::Chat),
+            ("Git and checkpoints", UiIcon::History, HubAction::GitReview),
+            ("Model routing", UiIcon::Graph, HubAction::Routing),
         ] {
             controls = controls.child(
-                skin::button(title, title, Tone::Secondary)
-                    .tab_index(0)
-                    .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(action, w, cx))),
+                button(
+                    title,
+                    title,
+                    Some((glyph, false)),
+                    Tone::Secondary,
+                    true,
+                    d::BUTTON_HEIGHT,
+                )
+                .tab_index(0)
+                .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(action, w, cx))),
             );
         }
         body = body.child(controls);
-        let mut log = group().child(div().flex().flex_wrap().items_center().gap(px(6.))
-            .child("Session log").child(div().flex_1())
-            .child(skin::button("safe-copy", "Copy safe log", Tone::Secondary).tab_index(0)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.copy_text(monitor::safe_log(), cx);
-                })))
-            .child(skin::button("safe-clear", "Clear finished", Tone::Quiet).tab_index(0)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    monitor::clear_completed();
-                    cx.notify();
-                }))))
+        let has_finished = summaries.iter().any(|s| s.outcome != Outcome::Running);
+        let copy = button(
+            "safe-copy",
+            "Copy safe log",
+            Some((UiIcon::Copy, false)),
+            Tone::Secondary,
+            !summaries.is_empty(),
+            d::BUTTON_HEIGHT,
+        )
+        .when(!summaries.is_empty(), |b| {
+            b.tab_index(0).on_click(cx.listener(|app, _, _, cx| {
+                app.copy_text(monitor::safe_log(), cx);
+            }))
+        });
+        let clear = button(
+            "safe-clear",
+            "Clear finished",
+            None,
+            Tone::Quiet,
+            has_finished,
+            d::BUTTON_HEIGHT,
+        )
+        .when(has_finished, |b| {
+            b.tab_index(0).on_click(cx.listener(|_, _, _, cx| {
+                monitor::clear_completed();
+                cx.notify();
+            }))
+        });
+        let mut log = section_panel()
+            .gap(px(d::SPACE_2))
+            .child(div().flex().flex_wrap().items_center().gap(px(d::SPACE_1_5))
+                .child(section_title("Session log")).child(div().flex_1())
+                .child(copy)
+                .child(clear))
             .child(note("Copy includes version, provider, task type, outcome, duration and tool event count. No messages, paths, command text or usage."));
         if summaries.is_empty() {
             log = log.child(note("No agent requests in this session."));
@@ -165,7 +196,7 @@ impl AeroApp {
                             .items_center()
                             .flex_wrap()
                             .gap(px(6.))
-                            .text_size(px(13.))
+                            .text_size(px(d::FONT_BODY))
                             .child(skin::led(color))
                             .child(format!(
                                 "{}  ·  {}  ·  {}",
@@ -180,7 +211,10 @@ impl AeroApp {
                                 s.tools
                             ))),
                     )
-                    .child(note(usage_line(s.usage))),
+                    .when(
+                        s.outcome != Outcome::Running || s.usage != Usage::default(),
+                        |row| row.child(note(usage_line(s.usage))),
+                    ),
             );
         }
         hub::content_page(

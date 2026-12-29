@@ -30,7 +30,7 @@ use super::AeroApp;
 use super::canvas_ops::{
     CanvasOpGuard, CanvasState, GraphSaveOutcome, perform_graph_save, stale_canvas_completion,
 };
-use super::chrome::relative_time;
+use super::chrome::{model_description, relative_time};
 use super::graph_tab::AsyncGraphSaveStatus;
 use super::persist;
 use super::state::*;
@@ -1319,8 +1319,11 @@ const PROSE_MEASURE_MAX: f32 = 680.0;
 const TURN_GAP: f32 = 26.0;
 /// Vertical rhythm between rows that belong to the same turn.
 const ROW_GAP: f32 = 8.0;
-/// Fixed control budgets include the two 10px gaps in the composer.
-const COMPOSER_CONTROLS_WIDTH: f32 = 148. + 124. + 20.;
+const COMPOSER_MODES_WIDTH: f32 = 148.;
+const COMPOSER_GAP: f32 = 10.;
+/// Reserve the widest row (Ask with Context and Send) even before typing,
+/// so the model hint doesn't change rows when the draft becomes sendable.
+const COMPOSER_CONTROLS_WIDTH: f32 = COMPOSER_MODES_WIDTH + 72. + 80. + 3. * COMPOSER_GAP;
 const SIDEBAR_WIDTH: f32 = 222.;
 const SIDEBAR_PADDING: f32 = 10.;
 const SIDEBAR_ROW_PAD_X: f32 = 10.;
@@ -1329,6 +1332,7 @@ const SIDEBAR_ROW_GAP: f32 = 9.;
 const SIDEBAR_DELETE_SIZE: f32 = 30.;
 /// Gap between title, build badge and metadata in the chat toolbar.
 const TOOLBAR_GAP: f32 = 8.0;
+const TOOLBAR_TASKS_WIDTH: f32 = 64.;
 /// Minimum title budget kept when the toolbar metadata would otherwise win.
 const TOOLBAR_TITLE_MIN: f32 = 120.0;
 /// Shell-coloured inset that keeps clipped transcript rows clear of chrome.
@@ -1454,6 +1458,8 @@ fn chat_layout(viewport_width: f32, viewport_height: f32, sidebar_collapsed: boo
 
     let toolbar_height = if short { 42. } else { 52. };
     let toolbar_inner_width = (content_inner_width
+        - TOOLBAR_TASKS_WIDTH
+        - TOOLBAR_GAP
         - if sidebar_visible {
             0.
         } else {
@@ -1991,12 +1997,12 @@ impl AeroApp {
                 .when(!layout.sidebar_visible, |column| {
                     column.child(self.render_chat_toolbar(window, cx, layout))
                 })
-                .child(self.render_transcript_empty_state(layout, cx));
+                .child(self.render_transcript_empty_state(layout, window, cx));
         }
         column
             .child(self.render_chat_toolbar(window, cx, layout))
             .child(self.render_transcript(cx, layout))
-            .child(self.render_composer(cx, layout))
+            .child(self.render_composer(window, cx, layout))
     }
 
     fn render_chat_toolbar(
@@ -2046,11 +2052,8 @@ impl AeroApp {
         });
         let meta_natural =
             ui::text_width(window, cx, &meta_text, px(12.), FontWeight::NORMAL, false) / px(1.);
-        let (title_budget, meta_budget) = toolbar_text_budgets(
-            (layout.toolbar_inner_width - 78.).max(0.),
-            badge_width,
-            meta_natural,
-        );
+        let (title_budget, meta_budget) =
+            toolbar_text_budgets(layout.toolbar_inner_width, badge_width, meta_natural);
         let title = self.chat_render.elide_sidebar_text(
             window,
             cx,
@@ -2156,7 +2159,9 @@ impl AeroApp {
                     )
                     .child(
                         skin::button("chat-tasks", "Tasks", Tone::Quiet)
-                            .tab_index(0)
+                            .w(px(TOOLBAR_TASKS_WIDTH))
+                            .focusable()
+                            .tab_stop(true)
                             .tooltip(chat_tip("Review agent tasks, tool calls and costs"))
                             .on_click(cx.listener(|app, _, w, cx| {
                                 app.open_hub(super::Hub::Supervision, w, cx)
@@ -2362,6 +2367,7 @@ impl AeroApp {
     fn render_transcript_empty_state(
         &self,
         layout: ChatLayout,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let building = self.composer_mode == ComposerMode::Build;
@@ -2481,7 +2487,7 @@ impl AeroApp {
                                 "What would you like to know?"
                             }),
                     )
-                    .child(self.render_composer(cx, layout))
+                    .child(self.render_composer(window, cx, layout))
                     .child(starters),
             )
     }
@@ -3079,7 +3085,12 @@ impl AeroApp {
             .into_any_element()
     }
 
-    fn render_composer(&self, cx: &mut Context<Self>, layout: ChatLayout) -> impl IntoElement {
+    fn render_composer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        layout: ChatLayout,
+    ) -> impl IntoElement {
         let running = self.is_running();
         let has_workspace = self.workspace.is_some();
         let input_value = self.prompt_input.read(cx).value();
@@ -3106,36 +3117,62 @@ impl AeroApp {
             .is_some_and(|conversation| {
                 has_build_history(&conversation.name, &conversation.entries)
             });
-        let route_hint = format!(
-            "Read-only · {} · {}",
-            routed_model.source.title(),
-            model_display_label(&routed_model)
-        );
         let mode_hint = if running {
-            "Chat, workspace and model are locked during this run."
+            "Chat, workspace and model are locked during this run.".to_owned()
         } else if mode == ComposerMode::Build {
-            mode.hint()
+            mode.hint().to_owned()
         } else if graph_build_history {
-            "The next message is read-only. The earlier build had edit access."
+            "The next message is read-only. The earlier build had edit access.".to_owned()
+        } else if !model_ready {
+            "Read-only access".to_owned()
         } else {
-            route_hint.as_str()
+            format!(
+                "Read-only · {}",
+                model_description(
+                    routed_model.source.title(),
+                    &model_display_label(&routed_model)
+                )
+            )
         };
         let hint = || {
-            div()
+            let label = div()
                 .min_w(px(0.))
                 .ui_font(cx)
-                .text_size(px(12.))
+                .text_size(px(d::FONT_SECONDARY))
                 .line_height(px(16.))
-                .whitespace_normal()
                 .text_color(token(if !running && mode == ComposerMode::Build {
                     d::WARNING
                 } else {
                     d::TERTIARY
-                }))
-                .when(mode == ComposerMode::Ask && !graph_build_history, |s| {
-                    s.truncate()
+                }));
+            if running || mode == ComposerMode::Build || graph_build_history {
+                return label
+                    .whitespace_normal()
+                    .child(mode_hint.clone())
+                    .into_any_element();
+            }
+            // GPUI's automatic ellipsis can resolve to zero width while this
+            // row is stacked. Measure against the actual composer budget.
+            let visible = self.chat_render.elide_sidebar_text(
+                window,
+                cx,
+                &mode_hint,
+                ElideStyle {
+                    max_width: px(layout.composer_helper_width),
+                    font_size: px(d::FONT_SECONDARY),
+                    weight: FontWeight::NORMAL,
+                    mono: false,
+                },
+            );
+            label
+                .id("chat-route")
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .when(visible != mode_hint && self.modal.is_none(), |s| {
+                    s.tooltip(chat_tip(mode_hint.clone()))
                 })
-                .child(mode_hint.to_owned())
+                .child(visible)
+                .into_any_element()
         };
         let segment =
             |id: &'static str, seg_mode: ComposerMode, label: &'static str, glyph: UiIcon| {
@@ -3165,7 +3202,7 @@ impl AeroApp {
                     .when(!active, |button| {
                         button.text_color(token(if running { d::DISABLED } else { d::SECONDARY }))
                     })
-                    .when(!running, |button| {
+                    .when(!running && self.modal.is_none(), |button| {
                         button
                             .focusable()
                             .tab_stop(true)
@@ -3185,7 +3222,7 @@ impl AeroApp {
                     .child(label)
             };
         let modes = div()
-            .w(px(148.))
+            .w(px(COMPOSER_MODES_WIDTH))
             .h(px(layout.composer_button_h))
             .flex_none()
             .p(px(2.))
@@ -3280,7 +3317,9 @@ impl AeroApp {
                 .focusable()
                 .tab_stop(true)
                 .gap(px(6.))
-                .tooltip(chat_tip(format!("{action_label}  {modifier}+Enter")))
+                .when(self.modal.is_none(), |button| {
+                    button.tooltip(chat_tip(format!("{action_label}  {modifier}+Enter")))
+                })
                 .child(icon(action_icon, 14., token(d::ON_ACCENT)))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.send_prompt(window, cx);
@@ -3314,7 +3353,7 @@ impl AeroApp {
             .min_w(px(0.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(COMPOSER_GAP))
             .child(modes)
             .child(
                 div()
@@ -3325,10 +3364,13 @@ impl AeroApp {
             .when(can_send && mode == ComposerMode::Ask, |row| {
                 row.child(
                     skin::button("chat-preview", "Context", Tone::Secondary)
-                        .tab_index(0)
-                        .tooltip(chat_tip(
-                            "Review the model, memory, history and message before sending",
-                        ))
+                        .focusable()
+                        .tab_stop(true)
+                        .when(self.modal.is_none(), |button| {
+                            button.tooltip(chat_tip(
+                                "Review the model, memory, history and message before sending",
+                            ))
+                        })
                         .on_click(cx.listener(|app, _, w, cx| {
                             app.prepare_chat(ChatIntent::Preview, w, cx)
                         })),
@@ -3351,7 +3393,7 @@ impl AeroApp {
             .gap(px(layout.composer_row_gap))
             .px(px(layout.composer_pad_x))
             .py(px(layout.composer_pad_y))
-            .rounded(px(16.))
+            .rounded(px(d::RADIUS_MODAL))
             .bg(token(d::RAISED))
             .border_1()
             .border_color(token(if focused { d::ACCENT_BORDER } else { d::LINE }))
@@ -7688,7 +7730,7 @@ mod chat_layout_tests {
         assert_close(layout.content_inner_width, 720., "inner width");
         assert_close(layout.prose_max_width, PROSE_MEASURE_MAX, "prose measure");
         assert_close(layout.toolbar_height, 52., "toolbar height");
-        assert_close(layout.toolbar_inner_width, 720., "toolbar inner width");
+        assert_close(layout.toolbar_inner_width, 648., "toolbar text budget");
         assert_close(layout.composer_width, READING_COLUMN_MAX, "composer width");
         assert_close(layout.composer_inner_width, 734., "composer inner width");
         assert_close(layout.composer_input_min_h, 52., "composer input min");
@@ -7769,6 +7811,11 @@ mod chat_layout_tests {
         assert_close(narrow.column_width, 520., "conversation width");
         assert_close(narrow.composer_width, 492., "composer width");
         assert_close(narrow.composer_helper_width, 466., "stacked hint width");
+        assert_close(
+            narrow.toolbar_inner_width,
+            384.,
+            "room between history and tasks",
+        );
         let wide = chat_layout(d::SIDEBAR_BREAKPOINT, 640., false);
         assert!(wide.sidebar_visible && !wide.compact_history);
         let collapsed = chat_layout(d::SIDEBAR_BREAKPOINT, 640., true);

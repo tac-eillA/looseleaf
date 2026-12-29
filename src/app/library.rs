@@ -204,9 +204,13 @@ impl Library {
                 handles.extend(form.fields[..4].iter().map(|f| f.focus_handle(cx)));
                 if self.job.is_none() {
                     handles.push(self.review.clone());
-                    handles.push(self.model.clone());
+                    if !app.role_is_fixed(crate::routing::Role::Generation) {
+                        handles.push(self.model.clone());
+                    }
                 }
-                handles.push(app.focus_modal_aux.clone());
+                if self.job.is_some() || !app.routing_blocked() {
+                    handles.push(app.focus_modal_aux.clone());
+                }
                 handles.push(form.fields[4].focus_handle(cx));
                 if self.job.is_none() {
                     if form.original.is_some() {
@@ -560,6 +564,7 @@ impl AeroApp {
         lib: &Library,
         max_w: Pixels,
         max_h: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(review) = lib.form.as_ref().and_then(|form| form.review.as_ref()) {
@@ -633,9 +638,11 @@ impl AeroApp {
                 b.on_click(cx.listener(|app, _, w, cx| app.review_draft(w, cx)))
             });
             let (generation_model, _) = self.routed(crate::routing::Role::Generation);
+            let fixed = self.role_is_fixed(crate::routing::Role::Generation);
+            let unavailable = fixed && generation_model.id.trim().is_empty();
             let generate_label = if lib.job.is_some() {
                 "Stop"
-            } else if generation_model.id.trim().is_empty() {
+            } else if !fixed && generation_model.id.trim().is_empty() {
                 "Choose model"
             } else {
                 "Generate code"
@@ -652,36 +659,69 @@ impl AeroApp {
                         },
                         false,
                     )),
-                    Tone::Selected,
-                    !lib.saving,
-                    32.,
+                    if lib.job.is_some() {
+                        Tone::Destructive
+                    } else {
+                        Tone::Secondary
+                    },
+                    !lib.saving && !unavailable,
+                    d::BUTTON_HEIGHT,
                 ),
                 &self.focus_modal_aux,
             )
-            .when(!lib.saving, |b| {
+            .when(!lib.saving && !unavailable, |b| {
                 b.on_click(cx.listener(|app, _, window, cx| app.generate_node(window, cx)))
             });
-            let model = with_focus(
-                button(
-                    "node-model",
-                    model_display_label(&generation_model),
-                    Some((UiIcon::ChevronDown, true)),
-                    Tone::Quiet,
-                    !busy,
-                    30.,
-                ),
-                &lib.model,
-            )
+            let model_name = if unavailable {
+                "Unavailable".into()
+            } else {
+                model_display_label(&generation_model)
+            };
+            // Account for the panel borders and 20px gutters. Reserve room
+            // for the code label, review and generation actions on this row.
+            let code_width = max_w.min(px(644.)) - px(42.);
+            let model_width = (code_width - px(320.)).clamp(px(84.), px(250.));
+            let visible = super::elide_text(
+                window,
+                cx,
+                &model_name,
+                model_width - px(if fixed { 22. } else { 48. }),
+                px(d::FONT_SECONDARY),
+                FontWeight::MEDIUM,
+                false,
+            );
+            let model = if fixed {
+                div()
+                    .id("node-model")
+                    .flex()
+                    .items_center()
+                    .gap(px(d::SPACE_1_5))
+                    .child(icon(UiIcon::Pin, 14., rgb(d::SECONDARY)))
+                    .child(hint(visible).min_w_0().flex_shrink().whitespace_nowrap())
+                    .tooltip(chrome::hint(format!(
+                        "{model_name} · Change in Settings → Model routing"
+                    )))
+            } else {
+                with_focus(
+                    button(
+                        "node-model",
+                        visible,
+                        Some((UiIcon::ChevronDown, true)),
+                        Tone::Quiet,
+                        !busy,
+                        30.,
+                    )
+                    .tooltip(chrome::hint(model_name)),
+                    &lib.model,
+                )
+                .when(!busy, |b| {
+                    b.on_click(cx.listener(|app, _, window, cx| app.library_model(window, cx)))
+                })
+            }
             .min_w_0()
             .flex_shrink()
-            .max_w(px(170.))
-            .overflow_hidden()
-            .when(!busy, |b| {
-                b.on_click(cx.listener(|app, _, window, cx| app.library_model(window, cx)))
-            });
-            // GPUI's multiline input needs a definite width inside a vertical
-            // scroll area. Account for both panel borders and the 20px gutters.
-            let code_width = max_w.min(px(644.)) - px(42.);
+            .max_w(model_width)
+            .overflow_hidden();
             let code = Input::new(&form.fields[4])
                 .w(code_width)
                 .h(px(145.))
@@ -695,7 +735,9 @@ impl AeroApp {
                 .border_color(rgb(d::LINE))
                 .bg(rgb(d::SUNKEN))
                 .disabled(lib.saving);
-            let helper = if lib.job.is_some() {
+            let helper = if unavailable {
+                "Generation is unavailable. Check Settings → Model routing."
+            } else if lib.job.is_some() {
                 "Generating a function from the name, description and pins…"
             } else {
                 "Generate sends only the name, description and pins to the model. Review suggested Lua and pin changes before using them."
@@ -934,8 +976,8 @@ impl AeroApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(caption(node.title.clone()).truncate())
-                                .child(hint(signature).truncate()),
+                                .child(caption(node.title.clone()).w_full().truncate())
+                                .child(hint(signature).w_full().truncate()),
                         )
                         .child(icon(UiIcon::ChevronRight, 16., rgb(d::TERTIARY)));
                     body = body.child(with_focus(row, &lib.row_focus[row_index]).on_click(

@@ -34,6 +34,7 @@ struct Draft {
     tools: bool,
     test: Option<Arc<AtomicBool>>,
     output: Option<String>,
+    editor_note: Option<String>,
     imported: bool,
     confirm: Option<Confirm>,
 }
@@ -511,10 +512,15 @@ impl AeroApp {
                         cx.notify();
                     });
                 }
-                EditorEvent::Message(text) => lib.message = Some(text.clone()),
+                EditorEvent::Message(text) => {
+                    if let Some(draft) = lib.functions.draft.as_mut() {
+                        draft.editor_note = Some(text.clone());
+                    }
+                }
                 EditorEvent::Changed => {
                     if let Some(draft) = lib.functions.draft.as_mut() {
                         draft.confirm = None;
+                        draft.editor_note = None;
                         draft.clear_test();
                         lib.functions.review = None;
                     }
@@ -549,6 +555,7 @@ impl AeroApp {
             tools: false,
             test: None,
             output: None,
+            editor_note: None,
             original,
             imported,
             confirm: None,
@@ -990,11 +997,13 @@ impl AeroApp {
                             } else {
                                 item.name.clone()
                             })
+                            .w_full()
                             .truncate(),
                         )
-                        .child(hint(signature).truncate()),
+                        .child(hint(signature.clone()).w_full().truncate()),
                 )
-                .child(icon(UiIcon::Pencil, 15., rgb(d::TERTIARY)));
+                .child(icon(UiIcon::Pencil, 15., rgb(d::TERTIARY)))
+                .tooltip(chrome::hint(signature));
             body =
                 body.child(
                     div()
@@ -1304,22 +1313,28 @@ impl AeroApp {
             .child(header)
             .child(fields)
             .child(surface)
-            .when_some(lib.message.as_deref().or(note), |frame, note| {
-                frame.child(
-                    div()
-                        .id("function-note")
-                        .max_h(px(68.))
-                        .overflow_y_scroll()
-                        .flex_none()
-                        .px(px(16.))
-                        .py(px(9.))
-                        .bg(rgb(d::SUNKEN))
-                        .child(
-                            hint(note.to_string())
-                                .when(lib.message.is_some(), |h| h.text_color(rgb(d::DANGER))),
-                        ),
-                )
-            })
+            .when_some(
+                lib.message
+                    .as_deref()
+                    .or(note)
+                    .or(draft.editor_note.as_deref()),
+                |frame, note| {
+                    frame.child(
+                        div()
+                            .id("function-note")
+                            .max_h(px(68.))
+                            .overflow_y_scroll()
+                            .flex_none()
+                            .px(px(16.))
+                            .py(px(9.))
+                            .bg(rgb(d::SUNKEN))
+                            .child(
+                                hint(note.to_string())
+                                    .when(lib.message.is_some(), |h| h.text_color(rgb(d::DANGER))),
+                            ),
+                    )
+                },
+            )
             .when(lib.functions.review.is_none(), |frame| frame.child(footer));
         chrome::dialog_overlay("function-overlay")
             .child(frame)

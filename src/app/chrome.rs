@@ -100,6 +100,16 @@ pub(super) fn hairline() -> Div {
     div().flex_none().h(px(1.)).w_full().bg(col(d::LINE_SUBTLE))
 }
 
+/// Discovery may name a default "Pi default", while a saved pin only
+/// retains "default". Keep the same provider label in both cases.
+pub(super) fn model_description(source: &str, label: &str) -> String {
+    if label.eq_ignore_ascii_case("default") || label.strip_prefix(source) == Some(" default") {
+        format!("{source} default")
+    } else {
+        format!("{source} · {label}")
+    }
+}
+
 /// Font-family helpers matching the platform UI and mono families.
 pub(super) trait AeroFont: Styled + Sized {
     fn mono(self, cx: &App) -> Self {
@@ -180,7 +190,7 @@ pub(super) fn button(
         .items_center()
         .justify_center()
         .gap(px(6.))
-        .rounded(px(6.))
+        .rounded(px(d::RADIUS_CONTROL))
         .border_1()
         .border_color(palette.border)
         .text_color(palette.fg)
@@ -247,7 +257,7 @@ pub(super) fn modal_frame(width: f32, max_w: Pixels, max_h: Pixels) -> Div {
         .w(px(width))
         .max_w(max_w)
         .max_h(max_h)
-        .rounded(px(12.))
+        .rounded(px(d::RADIUS_MODAL))
         .border_1()
         .border_color(col(OVERLAY_BORDER))
         .bg(col(d::OVERLAY))
@@ -322,7 +332,8 @@ pub(super) fn modal_header(
         .children(close)
 }
 
-/// 56px dialog footer: `#14171E`, top hairline, right-aligned buttons.
+/// The footer fill follows the inside of the frame's 1px border. GPUI clips
+/// children to a rectangle even when the parent has rounded corners.
 pub(super) fn modal_footer() -> Div {
     div()
         .flex_none()
@@ -334,6 +345,7 @@ pub(super) fn modal_footer() -> Div {
         .gap(px(8.))
         .border_t_1()
         .border_color(col(d::LINE_SUBTLE))
+        .rounded_b(px(d::RADIUS_MODAL - 1.))
         .bg(col(d::PANEL))
 }
 
@@ -525,12 +537,12 @@ impl AeroApp {
                     .child(self.hub_link(1, true, cx))
                     .child(self.hub_link(2, true, cx))
             })
-            .child(self.model_chip(narrow, cx))
+            .child(self.model_chip(narrow, window, cx))
     }
 
     fn hub_link(&self, index: usize, compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (label, glyph, page) = [
-            ("Home", UiIcon::Graph, Hub::Home),
+            ("Home", UiIcon::Home, Hub::Home),
             ("Commands", UiIcon::Search, Hub::Commands),
             ("Settings", UiIcon::Settings, Hub::Settings),
         ][index];
@@ -589,8 +601,21 @@ impl AeroApp {
         )
     }
 
-    fn model_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.run.as_ref().map_or(&self.model, |r| &r.model);
+    fn model_chip_context(&self) -> (&'static str, &crate::agent::Model) {
+        if let Some(run) = &self.run {
+            ("Running", &run.model)
+        } else {
+            ("Picker default", &self.model)
+        }
+    }
+
+    fn model_chip(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let max_width = if narrow { 150. } else { 250. };
+        let padding = if narrow { 6. } else { 10. };
+        let gap = 7.;
+        let glyph = 17.;
+        let chevron = 13.;
+        let (context, active) = self.model_chip_context();
         let model = if active.id.trim().is_empty() {
             if self.model_discovering {
                 "Finding models…"
@@ -608,11 +633,11 @@ impl AeroApp {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .px(px(if narrow { 6. } else { 10. }))
+                .gap(px(gap))
+                .px(px(padding))
                 .h(px(34.))
                 .rounded(px(8.))
-                .max_w(px(if narrow { 150. } else { 250. }))
+                .max_w(px(max_width))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(col(if locked { d::DISABLED } else { d::SECONDARY }))
@@ -626,18 +651,17 @@ impl AeroApp {
                             this.activate_model_chip(window, cx)
                         }))
                 })
-                .tooltip(hint(format!(
-                    "{}{}  ·  {model}",
-                    if self.is_running() {
-                        "Running · "
-                    } else {
-                        "Picker default · "
-                    },
-                    source_title(&active.source)
-                )))
+                .tooltip(hint(if active.id.trim().is_empty() {
+                    model.clone()
+                } else {
+                    format!(
+                        "{context} · {}",
+                        model_description(source_title(&active.source), &model)
+                    )
+                }))
                 .child(icon(
                     UiIcon::Model,
-                    17.,
+                    glyph,
                     col(if self.model_attention {
                         d::WARNING
                     } else {
@@ -645,9 +669,25 @@ impl AeroApp {
                     }),
                 ))
                 .when(!narrow, |s| {
-                    s.child(div().flex_1().min_w_0().truncate().child(model))
+                    // Keep both icons, two gaps and the chip padding clear.
+                    let label = super::ui::elide_text(
+                        window,
+                        cx,
+                        &model,
+                        px(max_width - glyph - chevron - 2. * (gap + padding)),
+                        px(12.5),
+                        FontWeight::MEDIUM,
+                        false,
+                    );
+                    s.child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .child(label),
+                    )
                 })
-                .child(inherited_icon(UiIcon::ChevronDown, 13.)),
+                .child(inherited_icon(UiIcon::ChevronDown, chevron)),
             &self.focus_model_chip,
             !locked,
         )
@@ -795,6 +835,7 @@ impl AeroApp {
                 .truncate()
                 .child(label)
         };
+        let (context, model) = self.model_chip_context();
         let card = div()
             .id("canvas-options")
             .occlude()
@@ -823,10 +864,12 @@ impl AeroApp {
                     .child(self.render_document_actions(cx)),
             )
             .child(hairline())
-            .child(heading(
-                format!("Model  ·  {}", source_title(&self.model.source)).into(),
-            ))
-            .child(self.model_chip(false, cx))
+            .child(heading(if model.id.trim().is_empty() {
+                "Model".into()
+            } else {
+                format!("{context} · {}", source_title(&model.source)).into()
+            }))
+            .child(self.model_chip(false, window, cx))
             .child(self.render_graph_actions(cx))
             .child(hairline())
             .child(
@@ -1335,7 +1378,15 @@ impl AeroApp {
             div()
                 .id("aero-banner-layer")
                 .absolute()
-                .bottom(px(36.))
+                // Leave Ask, Build and Send accessible after a run. A new
+                // notification should never cover the next message's controls.
+                .map(|layer| {
+                    if self.hub.is_none() && self.view == MainView::Tab(Tab::Chat) {
+                        layer.top(px(d::HEADER_HEIGHT + 52. + d::SPACE_2))
+                    } else {
+                        layer.bottom(px(36.))
+                    }
+                })
                 .left_0()
                 .right_0()
                 .flex()
@@ -1519,10 +1570,23 @@ fn tab_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{flat_palette, workspace_menu_card_bounds, workspace_menu_controls_contain};
+    use super::{
+        flat_palette, model_description, workspace_menu_card_bounds,
+        workspace_menu_controls_contain,
+    };
     use crate::skin::Tone;
     use aero::design as d;
     use gpui::{point, px, size};
+
+    #[test]
+    fn default_model_labels_match_across_discovery_and_pins() {
+        for source in ["Pi", "Claude Code", "Codex"] {
+            let expected = format!("{source} default");
+            assert_eq!(model_description(source, "default"), expected);
+            assert_eq!(model_description(source, &expected), expected);
+        }
+        assert_eq!(model_description("Pi", "acme/reader"), "Pi · acme/reader");
+    }
 
     #[test]
     fn workspace_menu_bounds_and_controls_match_layout() {

@@ -80,7 +80,8 @@ class SupervisionSmoke(DebuggerSmoke):
         self.prepare()
         self.set_stage("routing")
         self.command("model routing")
-        self.expect_screen("model-routing", "Proposals", "Generation", "Discover")
+        self.expect_screen("model-routing", "Proposals", "Generation", "Discover",
+                           "Follows picker", "fake-vision")
         self.click(915, 346)  # Pin just the Build role.
         pins = self.xdg_data / "aero" / "model-routes.json"
         self.check(list(self.read_json(pins)["pins"]) == ["build"], "wrong role pinned")
@@ -105,6 +106,10 @@ class SupervisionSmoke(DebuggerSmoke):
         self.key("ctrl+Return")
         self.resize(520, 420)
         self.expect_screen("build-narrow", "Authorize workspace build", "Cancel", "Authorize")
+        self.key("End")
+        self.expect_screen("prompt-narrow", "Keep every draft", "Revise the story")
+        self.key("Home")
+        self.expect_screen("review-top", "Workspace", "fake-vision")
         self.check(not self.builds() and self.target.read_text() == "Uncommitted paragraph\n",
                    "preview or cancellation started a build")
 

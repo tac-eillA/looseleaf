@@ -58,7 +58,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
     let mut entries = vec![
         Entry::new(
             A::Home,
-            I::Folder,
+            I::Home,
             "Navigate",
             "Home",
             "recent projects start",
@@ -90,7 +90,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         ),
         Entry::new(
             A::Projects,
-            I::History,
+            I::Folder,
             "Project",
             "Project tools",
             "revisions snapshot recovery backup transfer import export sync profiles variables attachments search chats functions",
@@ -130,7 +130,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         ),
         Entry::new(
             A::Supervision,
-            I::History,
+            I::Terminal,
             "Agent",
             "Agent tasks",
             "live tool calls usage tokens cost safe log troubleshoot supervision",
@@ -138,7 +138,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         ),
         Entry::new(
             A::Routing,
-            I::Model,
+            I::Graph,
             "Agent",
             "Model routing",
             "role pin test local inference llama ollama discover",
@@ -250,7 +250,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         ),
         Entry::new(
             A::Help,
-            I::Keyboard,
+            I::Info,
             "Aero",
             "Help and shortcuts",
             "keys keyboard guide",
@@ -761,8 +761,10 @@ impl AeroApp {
         let tips = v_flex().flex_1().min_w(px(0.)).gap(px(12.)).child(guides)
             .child(div().text_size(px(12.5)).text_color(rgb(d::SECONDARY)).line_height(px(18.)).whitespace_normal()
                 .child("Click the canvas before using letter shortcuts. Double-tapping a captured region sends it to the selected vision model."));
+        let scroll = skin::pane_scroll("help-position", 0, window, cx);
         let content = div()
             .id("help-scroll")
+            .track_scroll(&scroll)
             .w_full()
             .flex_1()
             .min_h(px(0.))
@@ -778,7 +780,19 @@ impl AeroApp {
                     .child(tips.when(narrow, |el| el.flex_none().w_full()))
                     .child(keys.when(narrow, |el| el.flex_none().w_full())),
             );
-        surface(page("Help and shortcuts", 1020., narrow).child(content))
+        surface(
+            page("Help and shortcuts", 1020., narrow).child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .child(content)
+                    .child(Scrollbar::vertical(&scroll).scrollbar_show(ScrollbarShow::Scrolling)),
+            ),
+        )
     }
 }
 

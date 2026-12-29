@@ -1,25 +1,12 @@
 //! Local start page. Reading metadata never opens a folder or runs its graph.
 use super::*;
-use crate::icons::{UiIcon, icon};
+use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
 use chrome::{button, col, hint};
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use ui::AeroStyled as _;
 
-fn heading(label: &'static str) -> Div {
-    div()
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
-}
-
-fn secondary(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(12.))
-        .line_height(px(17.))
-        .text_color(col(d::SECONDARY))
-        .child(text.into())
-}
+use hub::{caption as secondary, navigation_row as row, section_title as heading};
 
 fn action(
     id: &'static str,
@@ -32,46 +19,6 @@ fn action(
     button(id, name, Some((glyph, false)), tone, true, 32.)
         .tab_index(0)
         .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(target, w, cx)))
-}
-
-fn row(
-    id: impl Into<ElementId>,
-    glyph: UiIcon,
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    end: UiIcon,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .tab_index(0)
-        .flex()
-        .items_center()
-        .w_full()
-        .min_w_0()
-        .gap(px(12.))
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(7.))
-        .cursor_pointer()
-        .border_1()
-        .border_color(transparent_black())
-        .hover(|s| s.bg(col(d::HOVER)))
-        .focus(|s| s.border_color(col(d::FOCUS)))
-        .child(icon(glyph, 17., col(d::TEXT)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate()
-                        .child(title.into()),
-                )
-                .child(secondary(detail).truncate()),
-        )
-        .child(icon(end, 15., col(d::TERTIARY)))
 }
 
 fn counts(graph: &Graph) -> String {
@@ -223,14 +170,19 @@ impl AeroApp {
                     .tooltip(hint("Load a graph file into the current canvas")),
                 );
         }
-        let mut resume = div().flex().items_center().gap(px(8.)).child(action(
-            "home-graph",
-            "Resume canvas",
-            UiIcon::ArrowRight,
-            Tone::Primary,
-            HubAction::Graph,
-            cx,
-        ));
+        let mut resume = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(action(
+                "home-graph",
+                "Resume canvas",
+                UiIcon::ArrowRight,
+                Tone::Primary,
+                HubAction::Graph,
+                cx,
+            ));
         if self.view == MainView::Tab(Tab::Chat) {
             resume = resume.child(action(
                 "home-resume",
@@ -399,26 +351,41 @@ impl AeroApp {
             )))
             .child(recent)
             .child(
-                action(
-                    "home-projects",
-                    "Project tools",
-                    UiIcon::History,
-                    Tone::Secondary,
-                    HubAction::Projects,
-                    cx,
-                )
-                .justify_start(),
-            )
-            .child(
-                action(
-                    "home-models",
-                    "Choose agent model",
-                    UiIcon::Model,
-                    Tone::Quiet,
-                    HubAction::Models,
-                    cx,
-                )
-                .justify_start(),
+                skin::panel()
+                    .flex()
+                    .flex_col()
+                    .p(px(d::SPACE_1))
+                    .child(
+                        row(
+                            "home-projects",
+                            UiIcon::Folder,
+                            "Project tools",
+                            "Snapshots, profiles and local search.",
+                            UiIcon::ChevronRight,
+                        )
+                        .on_click(cx.listener(|app, _, w, cx| app.open_hub(Hub::Projects, w, cx))),
+                    )
+                    .child(
+                        row(
+                            "home-models",
+                            UiIcon::Model,
+                            "Choose agent model",
+                            if self.model.id.trim().is_empty() {
+                                "Choose a provider and default model.".to_string()
+                            } else {
+                                chrome::model_description(
+                                    source_title(&self.model.source),
+                                    &model_display_label(&self.model),
+                                )
+                            },
+                            UiIcon::ChevronRight,
+                        )
+                        .on_click(
+                            cx.listener(|app, _, w, cx| {
+                                app.run_hub_action(HubAction::Models, w, cx)
+                            }),
+                        ),
+                    ),
             );
         let content = div()
             .flex()

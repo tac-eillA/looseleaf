@@ -62,6 +62,8 @@ macro_rules! ui_icons {
 }
 
 ui_icons! {
+    Home => "icons/aero-home.svg",
+    Terminal => "icons/square-terminal.svg",
     Graph => "icons/aero-graph.svg",
     Chat => "icons/aero-chat.svg",
     Folder => "icons/folder.svg",
@@ -172,6 +174,10 @@ pub fn inherited_icon(icon: UiIcon, size_px: f32) -> Canvas<()> {
 /// Not all entries are original Aero artwork; see
 /// `packaging/THIRD_PARTY_NOTICES.txt` for Feather/Lucide provenance.
 pub const OWN_ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/aero-home.svg",
+        include_bytes!("../assets/icons/aero-home.svg"),
+    ),
     (
         "icons/aero-box.svg",
         include_bytes!("../assets/icons/aero-box.svg"),

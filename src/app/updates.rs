@@ -1,6 +1,10 @@
 use super::*;
+use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
 use aero::updates::{self as releases, Release, Verified};
+use chrome::{button, col};
+use hub::{caption, section_panel, section_title};
+use ui::AeroStyled as _;
 
 #[derive(Default)]
 pub(super) struct Updates {
@@ -62,40 +66,19 @@ impl AeroApp {
     }
 
     pub(super) fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
-        let panel = || {
-            skin::panel()
-                .flex()
-                .flex_none()
-                .flex_col()
-                .gap(px(10.))
-                .p(px(16.))
-                .w_full()
-        };
-        let title = |text: String| {
-            div()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
-        };
-        let text = |text: String| {
-            div()
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .whitespace_normal()
-                .child(text)
-        };
         let state = &self.updates;
+        let download = state.release.as_ref().and_then(Release::download_info);
         let mut controls = div().flex().flex_wrap().items_center().gap(px(8.));
-        let mut info = panel()
-            .child(title(format!("Installed  ·  Aero {}", releases::CURRENT)))
-            .child(text("Check the latest stable release from tac-eillA/aero on GitHub. Aero sends no project data, credentials or model settings.".into()));
-        if let Some(message) = state.busy.or(state.error) {
-            info = info.child(text(message.into()));
+        let mut info = section_panel()
+            .child(section_title(format!("Installed  ·  Aero {}", releases::CURRENT)))
+            .child(caption("Check the latest stable release from tac-eillA/aero on GitHub. Aero sends no project data, credentials or model settings."));
+        if let Some(error) = state.error {
+            info = info.child(caption(error).text_color(col(d::DANGER)));
         }
         if state.scheduled {
-            info = info.child(text("Installation is scheduled. Quit normally to replace ~/.local/bin/aero, then reopen Aero yourself.".into()));
+            info = info.child(caption("Installation is scheduled. Quit normally to replace ~/.local/bin/aero, then reopen Aero yourself.").text_color(col(d::SUCCESS)));
         } else if state.verified.is_some() {
-            info = info.child(text("SHA-256 and architecture verified. Install on quit replaces ~/.local/bin/aero after Aero closes. Only the executable changes.".into()));
+            info = info.child(caption("SHA-256 and architecture verified. Install on quit replaces ~/.local/bin/aero after Aero closes. Only the executable changes.").text_color(col(d::SUCCESS)));
             controls = controls.child(
                 skin::button("install-update", "Install on quit", Tone::Primary)
                     .tab_index(0)
@@ -127,53 +110,99 @@ impl AeroApp {
                     cx.notify();
                 })),
             );
-        } else if state.busy.is_none() {
+        } else {
+            let idle = state.busy.is_none();
             controls = controls.child(
-                skin::button("check-updates", "Check for updates", Tone::Secondary)
-                    .tab_index(0)
-                    .on_click(cx.listener(|app, _, _, cx| app.check_releases(cx))),
+                button(
+                    "check-updates",
+                    state.busy.unwrap_or("Check for updates"),
+                    Some((UiIcon::Refresh, false)),
+                    if download.is_none() {
+                        Tone::Primary
+                    } else {
+                        Tone::Secondary
+                    },
+                    idle,
+                    d::BUTTON_HEIGHT,
+                )
+                .when(idle, |b| {
+                    b.tab_index(0)
+                        .on_click(cx.listener(|app, _, _, cx| app.check_releases(cx)))
+                }),
             );
         }
-        let mut body = div().flex().flex_col().gap(px(14.)).w_full();
+        let mut body = div().flex().flex_col().gap(px(d::SPACE_3)).w_full();
         if let Some(release) = &state.release {
-            if let Some((size, digest)) = release.download_info() {
-                info = info.child(text(format!(
-                    "Aero {}  ·  {:.1} MiB  ·  Linux {}\nGitHub SHA-256\n{}\n{}",
-                    release.version(),
-                    size as f64 / 1048576.,
-                    std::env::consts::ARCH,
-                    &digest[..32],
-                    &digest[32..]
-                )));
+            if let Some((size, digest)) = download {
+                info = info
+                    .child(caption(format!(
+                        "Aero {}  ·  {:.1} MiB  ·  Linux {}  ·  GitHub SHA-256",
+                        release.version(),
+                        size as f64 / 1048576.,
+                        std::env::consts::ARCH,
+                    )))
+                    .child(
+                        skin::well().p(px(d::SPACE_2)).child(
+                            caption(format!("{}\n{}", &digest[..32], &digest[32..]))
+                                .mono(cx)
+                                .text_color(col(d::TEXT)),
+                        ),
+                    );
                 if state.busy.is_none() && state.verified.is_none() && !state.scheduled {
                     controls = controls.child(
-                        skin::button("download-update", "Download and verify", Tone::Primary)
-                            .tab_index(0)
-                            .on_click(cx.listener(|app, _, _, cx| app.download_release(cx))),
+                        button(
+                            "download-update",
+                            "Download and verify",
+                            Some((UiIcon::Download, false)),
+                            Tone::Primary,
+                            true,
+                            d::BUTTON_HEIGHT,
+                        )
+                        .tab_index(0)
+                        .on_click(cx.listener(|app, _, _, cx| app.download_release(cx))),
                     );
                 }
             } else if release.newer() {
-                info = info.child(text("New release available. No matching verified update for this installation. Use your original installation method.".into()));
+                info = info.child(caption("New release available. No matching verified update for this installation. Use your original installation method.").text_color(col(d::WARNING)));
             } else {
-                info = info.child(text("You are up to date.".into()));
+                info = info.child(caption("You are up to date.").text_color(col(d::SUCCESS)));
             }
         }
         body = body.child(info.child(controls));
         if let Some(release) = &state.release {
             body = body.child(
-                panel()
-                    .child(title(format!(
+                section_panel()
+                    .child(section_title(format!(
                         "Latest stable  ·  Aero {}",
                         release.version()
                     )))
-                    .child(text(release.notes().to_string())),
+                    .child(caption(release.notes().to_string()).w_full()),
             );
         }
-        body = body.child(
-            panel()
-                .child(title("What’s in this build".into()))
-                .child(text(releases::NOTES.trim().into())),
-        );
+        let mut changes = section_panel().child(section_title("What’s in this build"));
+        for section in releases::NOTES.trim().split("\n\n") {
+            let (title, details) = section.split_once('\n').unwrap_or((section, ""));
+            changes = changes.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(d::SPACE_1))
+                    .border_t_1()
+                    .border_color(col(d::LINE_SUBTLE))
+                    .pt(px(d::SPACE_3))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .when(!details.is_empty(), |s| s.child(caption(details).w_full())),
+            );
+        }
+        body = body.child(changes);
         hub::content_page(
             "updates",
             "Updates",

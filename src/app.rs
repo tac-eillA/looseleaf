@@ -28,6 +28,7 @@ mod setup;
 mod state;
 mod supervision;
 mod ui;
+pub(crate) use ui::elide_text;
 mod updates;
 
 use std::cell::RefCell;

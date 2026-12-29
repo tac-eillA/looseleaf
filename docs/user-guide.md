@@ -14,6 +14,10 @@ example to the current graph. Adding an example is undoable. Select **Run**
 or **Fetch & run** when you want to execute it. In **Settings**, choose
 **Home** or **Canvas** for subsequent launches. Both restore your work.
 
+The top bar connects Home, Project tools, Automation and Agent tasks.
+Commands, Settings, Activity and Help are on the right. In a narrow window,
+hover over an icon to see its name. Press `Esc` to return to your work.
+
 ![Home showing the starter graph, recent workspaces and examples](home.png)
 
 Press `Ctrl/Cmd+K` and type part of a command, canvas, node or pinned action
@@ -346,7 +350,7 @@ A hosted provider receives the request under its own retention policy.
 ### Choose models by role
 
 Open **Settings → Model routing** or search for **Model routing** with
-`Ctrl/Cmd+K`. Choose a model in the picker, then use **Pin picker** on a
+`Ctrl/Cmd+K`. Choose a model in the picker, then use **Pin current model** on a
 role. An unpinned role follows future picker changes. Pins apply across
 workspaces and survive a restart. Change or remove them here.
 
@@ -403,6 +407,8 @@ In Ask mode, type a message and choose **Context** to inspect the exact
 prompt Aero has assembled. **Send Ask** submits it and **Cancel** preserves
 the draft. The regular **Send** button still sends an Ask directly.
 **Review build** always shows the prompt before **Authorize & send**.
+In either chat review, use `Page Up` and `Page Down` to scroll, or `Home`
+and `End` to jump to the start and end of the request.
 If you change the destination, conversation or context, review again.
 History is limited to 12 entries, 2,000 characters each and 6,000 in total.
 The provider may add its own instructions or read workspace files using

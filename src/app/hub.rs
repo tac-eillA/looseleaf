@@ -4,6 +4,7 @@ use super::*;
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Appearance, Tone};
 use chrome::{button, col, hint};
+use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +23,17 @@ pub(super) enum Hub {
     Help,
     Shortcuts,
     Activity,
+}
+
+impl Hub {
+    fn section(self) -> Self {
+        match self {
+            Self::GitReview => Self::Supervision,
+            Self::Diagnostics | Self::Updates | Self::Routing => Self::Settings,
+            Self::Shortcuts => Self::Help,
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -193,6 +205,15 @@ impl AeroApp {
         self.chat_render.close_history();
         self.automation.dismiss_review();
         self.projects = Default::default();
+        // Transient feedback from the previous view remains in Activity.
+        // Keep persistent errors visible until they are acknowledged.
+        if self
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.kind != BannerKind::Error)
+        {
+            self.banner = None;
+        }
         self.hub = Some(page);
         self.recorder = Default::default();
         self.commands = Default::default();
@@ -308,74 +329,96 @@ impl AeroApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let compact = w.viewport_size().width < px(690.);
+        let width = w.viewport_size().width;
+        let compact = width < px(780.);
         let mut nav = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
-            .px(px(14.))
+            .gap(px(d::SPACE_1))
+            .px(px(d::SPACE_4))
             .h(px(48.))
             .border_b_1()
             .border_color(col(d::LINE))
             .bg(col(d::SHELL))
             .child(chrome::brand_mark())
             .when(!compact || page == Hub::Setup, |s| {
-                s.child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .mr(px(12.))
-                        .child("Aero"),
-                )
+                s.child(section_title("Aero"))
             });
         if page != Hub::Setup {
-            for (i, (label, glyph, target)) in [
-                ("Home", UiIcon::Graph, Hub::Home),
+            let divider = || {
+                div()
+                    .flex_none()
+                    .mx(px(d::SPACE_2))
+                    .w(px(1.))
+                    .h(px(20.))
+                    .bg(col(d::LINE))
+            };
+            nav = nav.child(divider());
+            for (label, glyph, target) in [
+                ("Home", UiIcon::Home, Hub::Home),
+                ("Project tools", UiIcon::Folder, Hub::Projects),
+                ("Automation", UiIcon::Code, Hub::Automation),
+                ("Agent tasks", UiIcon::Terminal, Hub::Supervision),
                 ("Commands", UiIcon::Search, Hub::Commands),
                 ("Settings", UiIcon::Settings, Hub::Settings),
                 ("Activity", UiIcon::History, Hub::Activity),
                 ("Help", UiIcon::Info, Hub::Help),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let tone = if target == page {
+            ] {
+                if target == Hub::Commands {
+                    nav = nav.child(div().flex_1());
+                }
+                let tone = if target == page.section() {
                     Tone::Selected
                 } else {
                     Tone::Quiet
                 };
-                let id = ("hub-nav", i);
-                let btn = if compact {
-                    skin::icon_button(id, glyph, tone, true).tooltip(hint(label))
-                } else {
-                    button(id, label, Some((glyph, false)), tone, true, 30.)
-                };
-                nav = nav.child(
-                    btn.tab_index(0)
-                        .on_click(cx.listener(move |app, _, w, cx| app.open_hub(target, w, cx))),
+                let utility = matches!(
+                    target,
+                    Hub::Commands | Hub::Settings | Hub::Activity | Hub::Help
                 );
-            }
-        }
-        nav = nav.child(div().flex_1()).child(
-            skin::button(
-                "close-hub",
-                if page == Hub::Setup {
-                    "Skip setup"
+                let id = ("hub-nav", target as usize);
+                let btn = if compact || (utility && width < px(d::COMPACT_WIDTH)) {
+                    skin::icon_button(id, glyph, tone, true)
+                        .size(px(d::BUTTON_HEIGHT))
+                        .tooltip(hint(label))
                 } else {
-                    "Close"
-                },
-                Tone::Secondary,
-            )
-            .tab_index(0)
-            .tooltip(hint("Return to your work  ·  Esc"))
-            .on_click(cx.listener(|app, _, w, cx| app.dismiss_hub(w, cx))),
+                    button(
+                        id,
+                        label,
+                        Some((glyph, false)),
+                        tone,
+                        true,
+                        d::BUTTON_HEIGHT,
+                    )
+                };
+                nav = nav.child(btn.tab_index(0).on_click(cx.listener(move |app, _, w, cx| {
+                    if app.hub != Some(target) {
+                        app.open_hub(target, w, cx)
+                    }
+                })));
+            }
+            nav = nav.child(divider());
+        } else {
+            nav = nav.child(div().flex_1());
+        }
+        let close = if page == Hub::Setup {
+            skin::button("close-hub", "Skip setup", Tone::Secondary)
+        } else {
+            skin::icon_button("close-hub", UiIcon::Close, Tone::Quiet, true)
+                .size(px(d::BUTTON_HEIGHT))
+        };
+        nav = nav.child(
+            close
+                .tab_index(0)
+                .tooltip(hint("Return to your work  ·  Esc"))
+                .on_click(cx.listener(|app, _, w, cx| app.dismiss_hub(w, cx))),
         );
         let body = match page {
             Hub::Home => self.render_home(w, cx),
             Hub::Projects => self.render_projects(cx),
             Hub::Automation => self.render_automation(cx),
-            Hub::GitReview => self.render_git_review(cx),
+            Hub::GitReview => self.render_git_review(w, cx),
             Hub::Supervision => self.supervision_page(cx),
             Hub::Updates => self.render_updates(cx),
             Hub::Routing => content_page(
@@ -389,7 +432,7 @@ impl AeroApp {
             Hub::Help => self.render_help(w, cx),
             Hub::Shortcuts => self.shortcuts_page(cx),
             Hub::Diagnostics => self.render_diagnostics(w, cx),
-            Hub::Settings => self.settings_page(w, cx),
+            Hub::Settings => self.settings_page(cx),
             Hub::Activity => self.activity_page(cx),
         };
         skin::shell()
@@ -403,83 +446,170 @@ impl AeroApp {
     }
 }
 
+pub(super) fn section_title(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(col(d::TEXT))
+        .child(text.into())
+}
+
+pub(super) fn caption(text: impl Into<SharedString>) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(d::FONT_SECONDARY))
+        .line_height(px(18.))
+        .text_color(col(d::SECONDARY))
+        .whitespace_normal()
+        .child(text.into())
+}
+
+pub(super) fn section_panel() -> Div {
+    skin::panel()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .p(px(d::SPACE_4))
+        .gap(px(d::SPACE_3))
+}
+
+#[derive(IntoElement)]
+struct ContentPage {
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    body: Div,
+}
+
+impl RenderOnce for ContentPage {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = skin::pane_scroll(self.id, 0, window, cx);
+        let compact =
+            window.viewport_size().width < px(650.) || window.viewport_size().height < px(560.);
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            // A definite width lets GPUI wrap long text on the first layout pass,
+            // including when the page is narrower than the window.
+            .w(window.viewport_size().width.min(px(810.)))
+            .px(px(if compact { d::SPACE_4 } else { d::SPACE_5 }))
+            .pt(px(if compact { d::SPACE_4 } else { 28. }))
+            .pb(px(d::SPACE_5))
+            .gap(px(if compact { d::SPACE_3 } else { d::SPACE_5 }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(d::SPACE_1_5))
+                    .child(
+                        div()
+                            .text_size(px(if compact { 20. } else { 24. }))
+                            .line_height(px(if compact { 26. } else { 34. }))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(d::FONT_BODY))
+                            .line_height(px(20.))
+                            .whitespace_normal()
+                            .text_color(col(d::SECONDARY))
+                            .child(self.subtitle),
+                    ),
+            )
+            .child(self.body);
+        div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(
+                div()
+                    .id(self.id)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .track_scroll(&scroll)
+                    .child(content),
+            )
+            .child(Scrollbar::vertical(&scroll).scrollbar_show(ScrollbarShow::Scrolling))
+    }
+}
+
 pub(super) fn content_page(
     id: &'static str,
     title: &'static str,
     subtitle: &'static str,
     body: Div,
 ) -> AnyElement {
+    ContentPage {
+        id,
+        title,
+        subtitle,
+        body,
+    }
+    .into_any_element()
+}
+
+pub(super) fn navigation_row(
+    id: impl Into<ElementId>,
+    glyph: UiIcon,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    end: UiIcon,
+) -> Stateful<Div> {
     div()
         .id(id)
-        .size_full()
-        .overflow_y_scroll()
+        .tab_index(0)
+        .flex_none()
         .flex()
-        .flex_col()
         .items_center()
+        .w_full()
+        .min_w_0()
+        .gap(px(12.))
+        .px(px(12.))
+        .py(px(10.))
+        .rounded(px(d::RADIUS_CONTROL))
+        .cursor_pointer()
+        .border_1()
+        .border_color(transparent_black())
+        .hover(|s| s.bg(col(d::HOVER)))
+        .active(|s| s.bg(col(d::RAISED)))
+        .focus(|s| s.border_color(col(d::FOCUS)).shadow(skin::focus_ring()))
+        .child(icon(glyph, 17., col(d::TEXT)))
         .child(
             div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(px(14.))
-                .w_full()
-                .max_w(px(810.))
-                .p(px(20.))
-                .child(
-                    div()
-                        .text_size(px(24.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
+                .flex_1()
+                .min_w_0()
                 .child(
                     div()
                         .text_size(px(13.))
-                        .text_color(col(d::SECONDARY))
-                        .child(subtitle),
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(title.into()),
                 )
-                .child(body),
+                .child(caption(detail).w_full().truncate()),
         )
-        .into_any_element()
+        .child(icon(end, 15., col(d::TERTIARY)))
 }
 
-fn row(
-    label: &'static str,
-    note: impl Into<SharedString>,
-    control: impl IntoElement,
-    stacked: bool,
-) -> Div {
+fn preference(label: &'static str, control: Div) -> Div {
     div()
         .flex()
+        .items_center()
+        .justify_between()
         .w_full()
-        .flex_none()
-        .gap(px(12.))
-        .py(px(14.))
-        .px(px(16.))
-        .border_b_1()
-        .border_color(col(d::LINE_SUBTLE))
-        .when(stacked, |s| s.flex_col().items_start())
-        .when(!stacked, |s| s.items_center())
+        .gap(px(d::SPACE_3))
+        .py(px(10.))
+        .px(px(d::SPACE_4))
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .min_w_0()
-                .when(!stacked, |s| s.flex_1())
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(col(d::SECONDARY))
-                        .whitespace_normal()
-                        .child(note.into()),
-                ),
+                .text_size(px(d::FONT_BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
         )
         .child(control)
 }
@@ -491,17 +621,23 @@ fn choice(id: &'static str, label: &'static str, selected: bool) -> Stateful<Div
         if selected {
             Tone::Selected
         } else {
-            Tone::Quiet
+            Tone::Secondary
         },
     )
     .tab_index(0)
 }
 
 impl AeroApp {
-    fn settings_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let compact = window.viewport_size().width < px(625.);
-        let panel = || skin::panel().flex().flex_none().flex_col().w_full();
-        let mut modes = div().flex().flex_none().gap(px(2.));
+    fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let panel = || {
+            skin::panel()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .w_full()
+                .p(px(d::SPACE_1))
+        };
+        let mut modes = div().flex().flex_none().gap(px(d::SPACE_1));
         for (id, mode, label) in [
             ("settings-system", Appearance::System, "System"),
             ("settings-light", Appearance::Light, "Light"),
@@ -516,7 +652,7 @@ impl AeroApp {
                 }),
             ));
         }
-        let mut start = div().flex().flex_none().gap(px(2.));
+        let mut start = div().flex().flex_none().gap(px(d::SPACE_1));
         for (id, label, home) in [
             ("start-graph", "Canvas", false),
             ("start-home", "Home", true),
@@ -526,119 +662,106 @@ impl AeroApp {
                     .on_click(cx.listener(move |app, _, _, cx| app.set_start_home(home, cx))),
             );
         }
-        let link = |label: &'static str, action: HubAction| {
-            button(
-                label,
-                label,
-                Some((UiIcon::ChevronRight, true)),
-                Tone::Secondary,
-                true,
-                32.,
-            )
-            .tab_index(0)
-            .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(action, w, cx)))
+        let link = |glyph, label: &'static str, detail: &str, action| {
+            navigation_row(label, glyph, label, detail.to_owned(), UiIcon::ChevronRight)
+                .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(action, w, cx)))
         };
         let model = if self.model.id.trim().is_empty() {
-            "Choose a provider for chat, builds and workflow proposals.".to_string()
+            "Choose a provider and default model.".to_owned()
         } else {
-            format!(
-                "{}  ·  {}",
+            chrome::model_description(
                 source_title(&self.model.source),
-                model_display_label(&self.model)
+                &model_display_label(&self.model),
             )
         };
-        let mut work = panel()
-            .child(row(
-                "Model",
-                model,
-                link("Choose model", HubAction::Models),
-                compact,
-            ))
-            .child(row(
-                "Model routing",
-                "Choose models for individual roles, discover local servers and test inference.",
-                link("Model routing", HubAction::Routing),
-                compact,
-            ))
-            .child(row(
-                "Speech recognition",
-                "Manage local models, downloads and CPU or GPU preferences in Dictate.",
-                link("Open Dictate", HubAction::Dictate),
-                compact,
-            ));
-        if self.workspace.is_some() {
-            work = work
-                .child(row(
+        let work = if self.workspace.is_some() {
+            panel()
+                .child(link(
+                    UiIcon::History,
                     "Git and checkpoints",
-                    "Inspect this workspace and review files changed during builds.",
-                    link("Review changes", HubAction::GitReview),
-                    compact,
+                    "Inspect files and review changes from builds.",
+                    HubAction::GitReview,
                 ))
-                .child(row(
+                .child(link(
+                    UiIcon::Code,
                     "Automation",
-                    "Review native operations and manage background jobs for this canvas.",
-                    link("Open automation", HubAction::Automation),
-                    compact,
+                    "Review permissions and manage jobs for this canvas.",
+                    HubAction::Automation,
                 ))
-                .child(row(
+                .child(link(
+                    UiIcon::Note,
                     "Workspace memory",
-                    "Review the context included in requests for this project.",
-                    link("Edit memory", HubAction::Memory),
-                    compact,
-                ));
+                    "Edit the context sent with requests for this project.",
+                    HubAction::Memory,
+                ))
         } else {
-            work = work.child(row(
-                "Workspace",
+            panel().child(link(
+                UiIcon::FolderOpen,
+                "Open workspace",
                 "Choose a trusted folder for project memory, chat and builds.",
-                link("Choose folder", HubAction::Workspace),
-                compact,
-            ));
-        }
+                HubAction::Workspace,
+            ))
+        };
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(d::SPACE_3))
+            .child(
+                skin::panel()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .child(preference("Appearance", modes))
+                    .child(chrome::hairline())
+                    .child(preference("Open on launch", start)),
+            )
             .child(
                 panel()
-                    .child(row(
-                        "Appearance",
-                        "Follow the system theme or use a fixed appearance.",
-                        modes,
-                        compact,
+                    .child(link(
+                        UiIcon::Model,
+                        "Choose model",
+                        &model,
+                        HubAction::Models,
                     ))
-                    .child(row(
-                        "On launch",
-                        "Aero restores your work with either option.",
-                        start,
-                        compact,
+                    .child(link(
+                        UiIcon::Graph,
+                        "Model routing",
+                        "Assign models to roles or test a local server.",
+                        HubAction::Routing,
+                    ))
+                    .child(link(
+                        UiIcon::Mic,
+                        "Speech recognition",
+                        "Manage speech models and device preferences in Dictate.",
+                        HubAction::Dictate,
                     )),
             )
             .child(work)
             .child(
                 panel()
-                    .child(row(
+                    .child(link(
+                        UiIcon::Info,
                         "Diagnostics",
                         "Check storage, speech and installed providers.",
-                        link("Run checks", HubAction::Diagnostics),
-                        compact,
+                        HubAction::Diagnostics,
                     ))
-                    .child(row(
+                    .child(link(
+                        UiIcon::Refresh,
                         "Aero updates",
                         "Check for a stable release and read the changelog.",
-                        link("Updates", HubAction::Updates),
-                        compact,
+                        HubAction::Updates,
                     ))
-                    .child(row(
+                    .child(link(
+                        UiIcon::Keyboard,
                         "Keyboard shortcuts",
                         "Change canvas keys or restore their defaults.",
-                        link("Edit shortcuts", HubAction::Shortcuts),
-                        compact,
+                        HubAction::Shortcuts,
                     ))
-                    .child(row(
-                        "Setup and privacy",
-                        "Revisit how local workflows, agents and permissions work.",
-                        link("Replay setup", HubAction::Setup),
-                        compact,
+                    .child(link(
+                        UiIcon::Lock,
+                        "Replay setup",
+                        "Review privacy, tools and first steps.",
+                        HubAction::Setup,
                     )),
             );
         content_page(
@@ -650,33 +773,25 @@ impl AeroApp {
     }
 
     fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut body = div().flex().flex_col().gap(px(8.));
-        body = body.child(row(
-            "Agent tasks",
-            "Live tool events, usage and a safe session log.",
-            skin::button("activity-tasks", "Open tasks", Tone::Secondary)
-                .tab_index(0)
-                .on_click(cx.listener(|app, _, w, cx| app.open_hub(Hub::Supervision, w, cx))),
-            false,
-        ));
+        let mut body = section_panel().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_title("This session"))
+                .when(!self.activity.0.is_empty(), |s| {
+                    s.child(
+                        skin::button("clear-activity", "Clear activity", Tone::Secondary)
+                            .tab_index(0)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.activity.0.clear();
+                                app.dismiss_banner(cx);
+                            })),
+                    )
+                }),
+        );
         if self.activity.0.is_empty() {
-            body = body.child(
-                skin::well()
-                    .p(px(20.))
-                    .text_size(px(14.))
-                    .child("No messages yet."),
-            );
-        } else {
-            body = body.child(
-                div().flex().justify_end().child(
-                    skin::button("clear-activity", "Clear activity", Tone::Secondary)
-                        .tab_index(0)
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.activity.0.clear();
-                            app.dismiss_banner(cx);
-                        })),
-                ),
-            );
+            body = body.child(caption("No messages yet."));
         }
         for (when, kind, text) in &self.activity.0 {
             let (glyph, tone, label) = match kind {
@@ -685,11 +800,13 @@ impl AeroApp {
                 BannerKind::Info => (UiIcon::Info, d::SECONDARY, "Update"),
             };
             body = body.child(
-                skin::panel()
+                div()
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .p(px(14.))
+                    .border_t_1()
+                    .border_color(col(d::LINE_SUBTLE))
+                    .pt(px(d::SPACE_3))
                     .gap(px(6.))
                     .child(
                         div()
@@ -715,8 +832,31 @@ impl AeroApp {
         content_page(
             "activity-page",
             "Activity",
-            "Recent messages in this window. Closing Aero clears the list.",
-            body,
+            "Aero clears these messages when you close the window.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(d::SPACE_3))
+                .child(body)
+                .child(
+                    skin::panel()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .p(px(d::SPACE_1))
+                        .child(
+                            navigation_row(
+                                "activity-tasks",
+                                UiIcon::Terminal,
+                                "Agent tasks",
+                                "View tool events, usage and the session log.",
+                                UiIcon::ChevronRight,
+                            )
+                            .on_click(
+                                cx.listener(|app, _, w, cx| app.open_hub(Hub::Supervision, w, cx)),
+                            ),
+                        ),
+                ),
         )
     }
 }
@@ -724,6 +864,20 @@ impl AeroApp {
 #[cfg(test)]
 mod tests {
     use super::{Activity, BannerKind, Hub, Modifiers, shortcut};
+    #[test]
+    fn nested_tools_keep_their_navigation_section_selected() {
+        for (page, section) in [
+            (Hub::GitReview, Hub::Supervision),
+            (Hub::Routing, Hub::Settings),
+            (Hub::Diagnostics, Hub::Settings),
+            (Hub::Updates, Hub::Settings),
+            (Hub::Shortcuts, Hub::Help),
+        ] {
+            assert_eq!(page.section(), section);
+            assert_eq!(section.section(), section);
+        }
+    }
+
     #[test]
     fn history_is_bounded_newest_first_and_handles_multibyte_text() {
         let mut history = Activity::default();

@@ -39,8 +39,7 @@ const RIGHT_W: f32 = 420.;
 const RIGHT_W_COMPACT: f32 = 320.;
 /// Segments in the live input-level meter.
 const METER_SEGMENTS: usize = 20;
-/// Idle meter segment on the dark pane surface.
-const METER_IDLE: u32 = 0x2A303D;
+const METER_IDLE: u32 = d::LINE_SUBTLE;
 
 /// Short enough to fit the transcript field in a compact layout.
 pub(super) const TRANSCRIPT_PLACEHOLDER: &str = "Dictate, import a WAV, or type/paste here…";
@@ -501,13 +500,23 @@ fn pane_header(title: &'static str, right: AnyElement) -> Div {
 // ---------------------------------------------------------------------------
 
 impl Dictate {
-    fn render_header(&self, cx: &mut Context<Self>, compact: bool) -> Div {
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>, compact: bool) -> Div {
         let gutter = gutter(compact);
         let model = if self.model.id.trim().is_empty() {
             "Local only".to_string()
         } else {
             logic::model_label(&self.model)
         };
+        let model_width = if compact { 96. } else { 340. };
+        let visible = crate::app::elide_text(
+            window,
+            cx,
+            &model,
+            px(model_width - 36.),
+            px(d::FONT_SECONDARY),
+            FontWeight::MEDIUM,
+            false,
+        );
         let model_dot = if self.model.id.trim().is_empty() {
             d::TERTIARY
         } else {
@@ -554,7 +563,11 @@ impl Dictate {
                         h_flex()
                             .h(px(30.))
                             .min_w(px(0.))
-                            .max_w(px(if compact { 96. } else { 340. }))
+                            .id("dictate-model")
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(model.clone()).build(w, cx)
+                            })
+                            .max_w(px(model_width))
                             .px(px(10.))
                             .gap(px(7.))
                             .items_center()
@@ -570,8 +583,8 @@ impl Dictate {
                                     .line_height(px(16.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(solid(d::TEXT))
-                                    .truncate()
-                                    .child(model),
+                                    .whitespace_nowrap()
+                                    .child(visible),
                             ),
                     )
                     .child(
@@ -2914,7 +2927,7 @@ impl Dictate {
                     this.release_talk(window, cx);
                 }
             }))
-            .child(self.render_header(cx, compact).w(viewport.width))
+            .child(self.render_header(window, cx, compact).w(viewport.width))
             .child(
                 skin::pane_deck(
                     stack.as_ref(),

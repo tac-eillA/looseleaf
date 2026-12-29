@@ -125,10 +125,10 @@ class AutomationSmoke(DebuggerSmoke):
         self.click(201, 367)  # Approve & arm
         self.wait_status("armed")
         self.check(not self.output.exists(), "arming ran the shortcut")
-        self.click(84, 352)
+        self.click(84, 323)
         self.expect_screen("paused", "Triggers paused", "Resume triggers")
         self.inert("while paused")
-        self.click(84, 352)  # resume and leave the job in the background
+        self.click(84, 323)  # resume and leave the job in the background
         self.key("Escape")
         self.key("F9")
         # Source adds 6 to 15 minutes, then two wires send 21 to both target inputs.
