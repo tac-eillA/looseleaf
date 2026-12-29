@@ -13,9 +13,9 @@ use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAcces
 use super::ink::{MAX_INK_STROKES, MAX_INK_TOTAL_POINTS};
 use super::unsupported_version_message;
 use super::{
-    Blueprint, Edge, GRAPH_SCHEMA_VERSION, GraphData, MAX_BODY_BYTES, MAX_BUILD_INSTRUCTION_BYTES,
-    MAX_GRAPH_EDGES, MAX_GRAPH_IMAGES, MAX_GRAPH_NODES, MAX_TITLE_BYTES, Node, StoredImage, Stroke,
-    text_limit_message,
+    Blueprint, Bookmark, Edge, Frame, GRAPH_SCHEMA_VERSION, GraphData, MAX_BODY_BYTES,
+    MAX_BOOKMARKS, MAX_BUILD_INSTRUCTION_BYTES, MAX_GRAPH_EDGES, MAX_GRAPH_IMAGES, MAX_GRAPH_NODES,
+    MAX_TITLE_BYTES, Node, NodeId, StoredImage, Stroke, text_limit_message,
 };
 
 /// Deserialize the graph payload directly into [`GraphData`] while enforcing
@@ -148,6 +148,8 @@ impl<'de> Visitor<'de> for GraphDataVisitor {
         let mut edges: Option<Vec<Edge>> = None;
         let mut images: Option<Vec<StoredImage>> = None;
         let mut strokes: Option<Vec<Stroke>> = None;
+        let mut frames = None;
+        let mut bookmarks = None;
 
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
@@ -185,6 +187,18 @@ impl<'de> Visitor<'de> for GraphDataVisitor {
                     }
                     images = Some(map.next_value::<BoundedImages>()?.0);
                 }
+                "frames" => {
+                    if frames.is_some() {
+                        return Err(de::Error::duplicate_field("frames"));
+                    }
+                    frames = Some(map.next_value::<BoundedFrames>()?.0);
+                }
+                "bookmarks" => {
+                    if bookmarks.is_some() {
+                        return Err(de::Error::duplicate_field("bookmarks"));
+                    }
+                    bookmarks = Some(map.next_value::<BoundedBookmarks>()?.0);
+                }
                 "strokes" => {
                     if strokes.is_some() {
                         return Err(de::Error::duplicate_field("strokes"));
@@ -194,7 +208,7 @@ impl<'de> Visitor<'de> for GraphDataVisitor {
                 }
                 _ => {
                     return Err(de::Error::custom(format!(
-                        "unknown field `{key}`, expected one of `version`, `build_instruction`, `nodes`, `edges`, `images`, `strokes`"
+                        "unknown field `{key}`, expected one of `version`, `build_instruction`, `nodes`, `edges`, `images`, `strokes`, `frames`, `bookmarks`"
                     )));
                 }
             }
@@ -214,6 +228,8 @@ impl<'de> Visitor<'de> for GraphDataVisitor {
             edges,
             images,
             strokes: strokes.unwrap_or_default(),
+            frames: frames.unwrap_or_default(),
+            bookmarks: bookmarks.unwrap_or_default(),
         })
     }
 
@@ -365,6 +381,63 @@ bounded_sequence!(
     "image",
     "detach images to reduce the graph size"
 );
+
+bounded_sequence!(
+    BoundedBookmarks,
+    BoundedBookmarksVisitor,
+    Bookmark,
+    MAX_BOOKMARKS,
+    "bookmarks",
+    "bookmark",
+    "remove extra bookmarks"
+);
+
+bounded_sequence!(
+    BoundedMembers,
+    BoundedMembersVisitor,
+    NodeId,
+    MAX_GRAPH_NODES,
+    "frame members",
+    "member",
+    "remove extra members"
+);
+
+pub(super) fn deserialize_members<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<NodeId>, D::Error> {
+    Ok(BoundedMembers::deserialize(deserializer)?.0)
+}
+
+struct BoundedFrames(Vec<Frame>);
+
+impl<'de> Deserialize<'de> for BoundedFrames {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Frames;
+        impl<'de> Visitor<'de> for Frames {
+            type Value = BoundedFrames;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a list of node frames")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut frames = Vec::new();
+                let mut members = 0;
+                while let Some(frame) = seq.next_element::<Frame>()? {
+                    members += frame.nodes.len();
+                    if frame.nodes.len() < 2 || members > MAX_GRAPH_NODES {
+                        return Err(de::Error::custom(
+                            "Each frame must contain at least two nodes and each node may belong to only one frame.",
+                        ));
+                    }
+                    frames.push(frame);
+                }
+                Ok(BoundedFrames(frames))
+            }
+        }
+        deserializer.deserialize_seq(Frames)
+    }
+}
 
 struct PinName(String);
 

@@ -45,6 +45,8 @@ mod budget;
 #[cfg(test)]
 mod budget_tests;
 mod de;
+mod editing;
+pub use editing::{Bookmark, Frame, MAX_BOOKMARKS, NodeClipboard};
 mod ink;
 pub use ink::{InkPoint, Stroke};
 
@@ -1057,6 +1059,8 @@ pub struct Graph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     images: Vec<StoredImage>,
+    frames: Vec<Frame>,
+    bookmarks: Vec<Bookmark>,
     /// Vector ink is shared through an `Arc` so undo/redo snapshots and graph
     /// clones are cheap. Mutations use copy-on-write only when shared.
     strokes: Arc<Vec<Stroke>>,
@@ -1072,6 +1076,8 @@ struct GraphData {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     images: Vec<StoredImage>,
+    frames: Vec<Frame>,
+    bookmarks: Vec<Bookmark>,
     strokes: Vec<Stroke>,
 }
 
@@ -1093,6 +1099,8 @@ impl Graph {
             nodes: Vec::new(),
             edges: Vec::new(),
             images: Vec::new(),
+            frames: Vec::new(),
+            bookmarks: Vec::new(),
             strokes: Arc::new(Vec::new()),
             encoded_len: 0,
         };
@@ -1533,36 +1541,10 @@ impl Graph {
     ///
     /// Edges not touching the node keep their relative order.
     pub fn remove_node(&mut self, node_id: NodeId) -> Result<RemovedNode> {
-        let position = self.nodes.iter().position(|node| node.id == node_id).ok_or_else(|| {
+        let (mut removed, removed_edges) = self.remove_matching(|id| id == node_id);
+        let node = removed.pop().ok_or_else(|| {
             anyhow!("cannot remove node {node_id}: node does not exist (it may already have been removed)")
         })?;
-        let old_node_count = self.nodes.len();
-        let old_edge_count = self.edges.len();
-        let node = self.nodes.remove(position);
-        let removed_node_bytes =
-            budget::array_removed_elements_delta(old_node_count, 1, budget::node_len(&node));
-
-        let mut removed_edges = Vec::new();
-        let mut remaining_edges = Vec::with_capacity(self.edges.len());
-        for edge in self.edges.drain(..) {
-            if edge.from == node_id || edge.to == node_id {
-                removed_edges.push(edge);
-            } else {
-                remaining_edges.push(edge);
-            }
-        }
-        let removed_edge_sum: usize = removed_edges.iter().map(budget::edge_len).sum();
-        let removed_edges_bytes = budget::array_removed_elements_delta(
-            old_edge_count,
-            removed_edges.len(),
-            removed_edge_sum,
-        );
-        self.edges = remaining_edges;
-        let new_len = budget::remove_encoded_bytes(self.encoded_len, removed_node_bytes);
-        let new_len = budget::remove_encoded_bytes(new_len, removed_edges_bytes);
-        self.encoded_len = new_len;
-        self.remove_unreferenced_images();
-
         Ok(RemovedNode {
             node,
             removed_edges,
@@ -2156,6 +2138,8 @@ impl Graph {
                 }
             }
         }
+
+        self.validate_editor_state(&node_ids)?;
 
         let mut image_ids: HashSet<ImageId> = HashSet::with_capacity(self.images.len());
         for image in &self.images {
@@ -3099,6 +3083,10 @@ impl Serialize for Graph {
             images: &'a [StoredImage],
             #[serde(skip_serializing_if = "slice_is_empty")]
             strokes: &'a [Stroke],
+            #[serde(skip_serializing_if = "slice_is_empty")]
+            frames: &'a [Frame],
+            #[serde(skip_serializing_if = "slice_is_empty")]
+            bookmarks: &'a [Bookmark],
         }
 
         GraphRef {
@@ -3108,6 +3096,8 @@ impl Serialize for Graph {
             edges: &self.edges,
             images: &self.images,
             strokes: self.strokes.as_slice(),
+            frames: &self.frames,
+            bookmarks: &self.bookmarks,
         }
         .serialize(serializer)
     }
@@ -3140,6 +3130,8 @@ impl Graph {
             edges: data.edges,
             images: data.images,
             strokes: Arc::new(data.strokes),
+            frames: data.frames,
+            bookmarks: data.bookmarks,
             encoded_len: 0,
         };
         graph.encoded_len = budget::graph_encoded_len(&graph);

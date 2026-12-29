@@ -19,8 +19,8 @@ use std::io;
 use anyhow::{Result, anyhow, bail};
 
 use super::{
-    Blueprint, Edge, Graph, ImageId, ImageMediaType, MAX_GRAPH_FILE_BYTES, Node, NodeEdit, NodeId,
-    NodeKind, StoredImage, Stroke,
+    Blueprint, Bookmark, Edge, Frame, Graph, ImageId, ImageMediaType, MAX_GRAPH_FILE_BYTES, Node,
+    NodeEdit, NodeId, NodeKind, StoredImage, Stroke,
 };
 
 /// Serialized length of a hyphenated, lowercase UUID string including quotes.
@@ -259,6 +259,23 @@ pub(super) fn strokes_field_len(strokes: &[Stroke]) -> usize {
     len
 }
 
+fn optional_sequence_len<T: serde::Serialize>(field: &str, values: &[T]) -> usize {
+    if values.is_empty() {
+        return 0;
+    }
+    let mut counter = ByteCounter(field.len());
+    serde_json::to_writer(&mut counter, values).expect("editor metadata serializes to JSON");
+    counter.0
+}
+
+pub(super) fn frames_field_len(frames: &[Frame]) -> usize {
+    optional_sequence_len(r#","frames":"#, frames)
+}
+
+pub(super) fn bookmarks_field_len(bookmarks: &[Bookmark]) -> usize {
+    optional_sequence_len(r#","bookmarks":"#, bookmarks)
+}
+
 /// Exact compact serialized length of the graph, including the trailing
 /// newline appended by [`super::Graph::to_json`].
 pub(super) fn graph_encoded_len(graph: &Graph) -> usize {
@@ -290,6 +307,8 @@ pub(super) fn graph_encoded_len(graph: &Graph) -> usize {
     }
     len += "]".len();
     len += strokes_field_len(graph.strokes.as_slice());
+    len += frames_field_len(&graph.frames);
+    len += bookmarks_field_len(&graph.bookmarks);
     len += 1; // }
     len += 1; // trailing newline
     len
@@ -319,9 +338,19 @@ fn object_pretty_overhead(level: usize, fields: usize) -> usize {
 /// base64) are identical in both formats, so only structure matters.
 pub(super) fn pretty_overhead(graph: &Graph) -> usize {
     let mut overhead = 0usize;
-    let root_fields =
-        4 + usize::from(graph.build_instruction.is_some()) + usize::from(!graph.strokes.is_empty());
+    let root_fields = 4
+        + usize::from(graph.build_instruction.is_some())
+        + usize::from(!graph.strokes.is_empty())
+        + usize::from(!graph.frames.is_empty())
+        + usize::from(!graph.bookmarks.is_empty());
     overhead += object_pretty_overhead(0, root_fields);
+    overhead += array_pretty_overhead(1, graph.frames.len());
+    for frame in &graph.frames {
+        overhead += object_pretty_overhead(2, 2);
+        overhead += array_pretty_overhead(3, frame.nodes.len());
+    }
+    overhead += array_pretty_overhead(1, graph.bookmarks.len());
+    overhead += object_pretty_overhead(2, 3) * graph.bookmarks.len();
     overhead += array_pretty_overhead(1, graph.nodes.len());
     overhead += array_pretty_overhead(1, graph.edges.len());
     overhead += array_pretty_overhead(1, graph.images.len());

@@ -1,6 +1,8 @@
 //! Reusable functions are induced subgraphs. Extraction and placement are
 //! data-only operations. Both return a checked snapshot without mutating the source.
-use super::{Graph, GraphData, MAX_GRAPH_EDGES, MAX_GRAPH_IMAGES, MAX_GRAPH_NODES, NodeId, budget};
+use super::{
+    Frame, Graph, GraphData, MAX_GRAPH_EDGES, MAX_GRAPH_IMAGES, MAX_GRAPH_NODES, NodeId, budget,
+};
 use crate::design::card::NODE_W;
 use anyhow::{Result, ensure};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,10 @@ impl Graph {
             !selected.is_empty(),
             "Select at least one node to save a function."
         );
+        self.node_fragment(selected)
+    }
+
+    pub(super) fn node_fragment(&self, selected: &[NodeId]) -> Result<Graph> {
         let keep: HashSet<_> = selected.iter().copied().collect();
         let nodes: Vec<_> = self
             .nodes
@@ -74,6 +80,23 @@ impl Graph {
                 .filter(|im| images.contains(&im.id))
                 .cloned()
                 .collect(),
+            frames: self
+                .frames
+                .iter()
+                .filter_map(|frame| {
+                    let nodes: Vec<_> = frame
+                        .nodes
+                        .iter()
+                        .filter(|id| keep.contains(id))
+                        .copied()
+                        .collect();
+                    (nodes.len() >= 2).then_some(Frame {
+                        nodes,
+                        collapsed: frame.collapsed,
+                    })
+                })
+                .collect(),
+            bookmarks: Vec::new(),
             strokes: Vec::new(),
             build_instruction: None,
         })?;
@@ -128,16 +151,19 @@ impl Graph {
             function.strokes().is_empty() && function.build_instruction().is_none(),
             "A saved function cannot contain canvas ink or a build instruction."
         );
+        self.insert_fragment(function, self.function_offset(function)?)
+    }
+
+    pub(super) fn insert_fragment(&self, function: &Graph, (dx, dy): (f64, f64)) -> Result<Graph> {
         ensure!(
             self.node_count() + function.node_count() <= MAX_GRAPH_NODES,
-            "Adding this function would exceed the {MAX_GRAPH_NODES} node limit."
+            "Adding these nodes would exceed the {MAX_GRAPH_NODES} node limit."
         );
         ensure!(
             self.edge_count() + function.edge_count() <= MAX_GRAPH_EDGES,
-            "Adding this function would exceed the {MAX_GRAPH_EDGES} wire limit."
+            "Adding these nodes would exceed the {MAX_GRAPH_EDGES} wire limit."
         );
         function.validate()?;
-        let (dx, dy) = self.function_offset(function)?;
         let mut result = self.clone();
         // Saved IDs are local to their graph. Reuse immutable image bytes
         // even when two documents have assigned the same ID to different data.
@@ -155,7 +181,7 @@ impl Graph {
                 });
                 ensure!(
                     result.image_count() <= MAX_GRAPH_IMAGES,
-                    "Adding this function would exceed the {MAX_GRAPH_IMAGES} image limit."
+                    "Adding these nodes would exceed the {MAX_GRAPH_IMAGES} image limit."
                 );
                 image_ids.insert(im.id, id);
             }
@@ -169,7 +195,7 @@ impl Graph {
             node.y = (f64::from(source.y) + dy) as f32;
             ensure!(
                 node.x + NODE_W > node.x && node.y.is_finite(),
-                "The function is outside the canvas coordinate range."
+                "The new nodes are outside the canvas coordinate range."
             );
             let mut attached = HashSet::new();
             node.image_ids.retain_mut(|id| {
@@ -185,6 +211,12 @@ impl Graph {
             edge.to = ids[&source.to];
             result.edges.push(edge);
         }
+        result
+            .frames
+            .extend(function.frames.iter().map(|frame| Frame {
+                nodes: frame.nodes.iter().map(|id| ids[id]).collect(),
+                collapsed: frame.collapsed,
+            }));
         result.encoded_len = budget::graph_encoded_len(&result);
         result.validate()?;
         Ok(result)
@@ -275,6 +307,54 @@ mod tests {
         assert!(g.function_fragment(&[]).is_err());
         assert!(g.function_fragment(&[a, Uuid::nil()]).is_err());
         assert!(g.function_dependencies(Uuid::nil()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn clipboard_keeps_internal_named_wires_attachments_and_frames_after_deletion() -> Result<()> {
+        let (mut source, [_, a, b, ..]) = process()?;
+        source.group_nodes(&[b, a])?;
+        source.toggle_frame(a)?;
+        let clip = source.copy_nodes(&[b, a])?;
+        let original = source.clone();
+        source.delete_nodes(&[a, b])?;
+        assert_eq!(source.image_count(), 1);
+        assert_eq!(source.edge_count(), 2);
+        assert!(source.frames().is_empty());
+        assert_eq!(Graph::from_json(&source.to_json()?)?, source);
+
+        let mut dest = Graph::new();
+        let ids = dest.paste_nodes(&clip, 50., -10.)?;
+        assert_eq!(ids.len(), 2);
+        assert!(!ids.contains(&a) && !ids.contains(&b));
+        assert_eq!(dest.frames()[0].nodes, ids);
+        assert!(dest.frames()[0].collapsed);
+        assert_eq!(dest.node_count(), 2);
+        assert_eq!(dest.edge_count(), 2);
+        assert_eq!(dest.image_count(), 2);
+        assert!(dest.strokes().is_empty() && dest.build_instruction().is_none());
+        for (edge, old) in dest.edges().iter().zip(original.edges()) {
+            assert_eq!((edge.from, edge.to), (ids[0], ids[1]));
+            assert_ne!(edge.id, old.id);
+            assert_eq!(edge.output, old.output);
+            assert_eq!(edge.input, old.input);
+        }
+        for (id, old) in ids.iter().zip([a, b]) {
+            let new_node = dest.node(*id).unwrap();
+            let old_node = original.node(old).unwrap();
+            assert_eq!(new_node.x, old_node.x + 50.);
+            assert_eq!(new_node.y, old_node.y - 10.);
+            assert_eq!(new_node.blueprint, old_node.blueprint);
+            assert_eq!(new_node.input_values, old_node.input_values);
+            assert_eq!(new_node.image_ids.len(), old_node.image_ids.len());
+        }
+        let next = dest.paste_nodes(&clip, 100., 200.)?;
+        assert_eq!(dest.image_count(), 2);
+        assert_eq!(dest.frames()[1].nodes, next);
+        dest.delete_nodes(&ids)?;
+        assert_eq!(dest.image_count(), 2);
+        assert_eq!(dest.frames()[0].nodes, next);
+        assert_eq!(Graph::from_json(&dest.to_json()?)?, dest);
         Ok(())
     }
 
