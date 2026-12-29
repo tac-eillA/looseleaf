@@ -144,6 +144,25 @@ Options:
 - `--keep` keeps the temporary sandbox, profile and workspace on success.
 - `-h`, `--help` prints usage without opting in.
 
+## Debugger regression
+
+The separate debugger test uses ImageMagick 7 (`magick` and `import`) and
+Tesseract with English recognition data in addition to the tools above. It
+checks the visible results because the debugger keeps run data in memory.
+Run it against a stable release binary.
+
+```sh
+AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_debugger.py \
+  --binary target/release/aero --artifacts /tmp/aero-debugger-results
+```
+
+It steps a pair of wired LuaJIT nodes at 1320 × 860, resizes to 520 × 420,
+finishes the run and checks for 20. A second run must stop at the breakpoint.
+The test resumes it, checks the history comparison and verifies a captured
+fixture offline. It also checks that the saved graph stayed unchanged and
+that no provider generated anything. If a label check fails, compare the
+PNG and recognized text in the artifacts directory.
+
 ## Failure handling
 
 Every wait is bounded. On failure the script stops the app and Xvfb, keeps the
