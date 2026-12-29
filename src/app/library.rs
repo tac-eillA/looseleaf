@@ -350,6 +350,14 @@ impl AeroApp {
     }
 
     fn library_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.role_is_fixed(crate::routing::Role::Generation) {
+            if let Some(Modal::Library(lib)) = self.modal.as_mut() {
+                lib.message =
+                    Some("Change the generation model in Settings → Model routing.".into());
+                cx.notify();
+            }
+            return;
+        }
         if !matches!(&self.modal,Some(Modal::Library(lib)) if !lib.loading && !lib.saving && lib.job.is_none())
         {
             return;
@@ -367,6 +375,7 @@ impl AeroApp {
     }
 
     fn generate_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (model, local) = self.routed(crate::routing::Role::Generation);
         let Some(Modal::Library(lib)) = self.modal.as_mut() else {
             return;
         };
@@ -378,7 +387,7 @@ impl AeroApp {
             cx.notify();
             return;
         }
-        if self.model.id.trim().is_empty() {
+        if model.id.trim().is_empty() {
             self.library_model(window, cx);
             return;
         }
@@ -388,8 +397,6 @@ impl AeroApp {
             cx.notify();
             return;
         }
-        let model = self.model.clone();
-        let local = self.local.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         lib.job = Some(cancel.clone());
         lib.message = None;
@@ -625,9 +632,10 @@ impl AeroApp {
             .when(!busy, |b| {
                 b.on_click(cx.listener(|app, _, w, cx| app.review_draft(w, cx)))
             });
+            let (generation_model, _) = self.routed(crate::routing::Role::Generation);
             let generate_label = if lib.job.is_some() {
                 "Stop"
-            } else if self.model.id.trim().is_empty() {
+            } else if generation_model.id.trim().is_empty() {
                 "Choose model"
             } else {
                 "Generate code"
@@ -656,7 +664,7 @@ impl AeroApp {
             let model = with_focus(
                 button(
                     "node-model",
-                    model_display_label(&self.model),
+                    model_display_label(&generation_model),
                     Some((UiIcon::ChevronDown, true)),
                     Tone::Quiet,
                     !busy,

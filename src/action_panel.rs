@@ -344,6 +344,8 @@ fn transcript_note(has_inputs: bool) -> String {
     }
 }
 
+pub(crate) const CHECKPOINT_NOTE: &str = "Aero checkpoints eligible files for this session only. Large files, links, Git internals and common output folders are excluded. Concurrent edits can appear in Git and checkpoints.";
+
 /// Source- and access-specific tool permission note.
 ///
 /// Pi/Local, OpenCode and Claude Code can run build commands as the user
@@ -1555,7 +1557,11 @@ impl ActionPanel {
 
     fn render_tools(&self, cx: &App) -> Div {
         let has_images = self.phase == PreparePhase::Ready && !self.preview_images.is_empty();
-        let note = tools_note(self.access, self.model.source, has_images);
+        let mut note = tools_note(self.access, self.model.source, has_images);
+        if self.access == Access::Build {
+            note.push(' ');
+            note.push_str(CHECKPOINT_NOTE);
+        }
         let (band, rule, overline, overline_color, body_color, glyph) = match self.access {
             Access::Build => (
                 d::WARNING_SOFT,

@@ -254,6 +254,13 @@ pub enum ComposerMode {
 }
 
 impl ComposerMode {
+    pub fn role(self) -> crate::routing::Role {
+        match self {
+            Self::Ask => crate::routing::Role::Chat,
+            Self::Build => crate::routing::Role::Build,
+        }
+    }
+
     pub fn access(self) -> agent::Access {
         match self {
             Self::Ask => agent::Access::Ask,
@@ -1495,16 +1502,36 @@ pub enum ConfirmKind {
         /// The already-loaded replacement graph, parsed off the UI thread.
         graph: Box<crate::graph::Graph>,
     },
-    /// Explicit authorization for a chat message sent in workspace Build mode.
-    BuildSend {
-        workspace: PathBuf,
-        workspace_name: String,
-        conversation: ConversationId,
-        prompt: String,
-        model_label: String,
-        source_label: String,
-        tools_note: String,
-    },
+    ChatSend(Box<ChatReview>),
+}
+
+/// One frozen review. Confirmation reconstructs the request from the live
+/// composer and rejects any mismatch, including an endpoint or history change.
+#[derive(PartialEq, Eq)]
+pub struct ChatReview {
+    pub request: agent::Request,
+    pub conversation: ConversationId,
+    pub history_count: usize,
+    pub omitted: usize,
+}
+
+pub enum ChatIntent {
+    Send,
+    Preview,
+    Confirm(Box<ChatReview>),
+}
+
+impl ChatIntent {
+    pub fn permits(&self, current: &ChatReview) -> Result<bool, &'static str> {
+        match self {
+            Self::Preview => Ok(false),
+            Self::Send => Ok(current.request.access == agent::Access::Ask),
+            Self::Confirm(approved) if approved.as_ref() == current => Ok(true),
+            Self::Confirm(_) => Err(
+                "The request changed during review. Nothing was sent. Review the current draft again.",
+            ),
+        }
+    }
 }
 
 pub struct ConfirmDialog {
@@ -1543,6 +1570,49 @@ pub struct Banner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_approval_binds_all_context_and_never_authorizes_the_next_send() {
+        let review = ChatReview {
+            request: agent::Request {
+                model: agent::Model {
+                    source: agent::Source::Local,
+                    id: "role".into(),
+                    label: "role".into(),
+                },
+                workspace: PathBuf::from("sample"),
+                prompt: "Workspace memory:\nred\n\nUser request:\nchange".into(),
+                images: Vec::new(),
+                access: agent::Access::Build,
+                local: agent::LocalConfig {
+                    base_url: "http://127.0.0.1:1234/v1".into(),
+                    key_env: String::new(),
+                },
+            },
+            conversation: ConversationId::new(),
+            history_count: 0,
+            omitted: 0,
+        };
+        assert_eq!(ChatIntent::Send.permits(&review), Ok(false));
+        let mut current = ChatReview {
+            request: review.request.clone(),
+            ..review
+        };
+        let confirm = ChatIntent::Confirm(Box::new(review));
+        assert_eq!(confirm.permits(&current), Ok(true));
+        assert_eq!(ChatIntent::Send.permits(&current), Ok(false));
+        current.request.local.base_url.push('2');
+        assert!(confirm.permits(&current).is_err());
+        current.request.local.base_url.pop();
+        current.request.prompt.push('!');
+        assert!(confirm.permits(&current).is_err());
+        current.request.prompt.pop();
+        current.conversation = ConversationId::new();
+        assert!(confirm.permits(&current).is_err());
+        current.request.access = agent::Access::Ask;
+        assert_eq!(ChatIntent::Preview.permits(&current), Ok(false));
+        assert_eq!(ChatIntent::Send.permits(&current), Ok(true));
+    }
 
     #[test]
     fn rescue_copy_requires_the_exact_current_graph_outside_the_autosave_slot() {

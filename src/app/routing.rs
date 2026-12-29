@@ -66,6 +66,10 @@ impl AeroApp {
         }
     }
 
+    pub(super) fn role_is_fixed(&self, role: Role) -> bool {
+        self.routing.blocked || self.routing.routes.pins.contains_key(&role)
+    }
+
     pub(super) fn routed(&self, role: Role) -> (Model, LocalConfig) {
         if self.routing.blocked {
             // The common agent preflight rejects an empty model before launch.

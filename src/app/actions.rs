@@ -31,6 +31,7 @@ use super::state::{
 /// panel opens, before Run is dispatched, or before a direct action is sent.
 #[derive(Clone)]
 pub(super) struct FrozenRun {
+    pub role: crate::routing::Role,
     pub workspace: PathBuf,
     pub memory: String,
     pub guidance: Option<String>,
@@ -240,12 +241,13 @@ impl AeroApp {
             .unwrap_or("");
         let active_canvas_id = self.canvas_book.as_ref().map(|book| book.active_id());
         let active_graph = self.editor.read(cx).graph();
+        let (model, local) = self.routed(frozen.role);
         frozen.stale_reason(
             workspace,
             memory,
             self.guidance.as_deref(),
-            &self.model,
-            &self.local,
+            &model,
+            &local,
             active_canvas_id,
             active_graph,
         )
@@ -350,7 +352,13 @@ impl AeroApp {
             self.sync_rail(cx);
             return;
         }
-        if self.model.id.trim().is_empty() {
+        let role = if saved.build {
+            crate::routing::Role::Build
+        } else {
+            crate::routing::Role::Chat
+        };
+        let (model, local) = self.routed(role);
+        if model.id.trim().is_empty() {
             self.model_attention = true;
             self.open_picker(window, cx);
             if self.view == MainView::Picker {
@@ -392,8 +400,9 @@ impl AeroApp {
                 workspace: ws.path.clone(),
                 memory: ws.memory.clone(),
                 guidance: self.guidance.clone(),
-                model: self.model.clone(),
-                local: self.local.clone(),
+                role,
+                model,
+                local,
                 active_canvas_id: book.active_id(),
                 active_graph: self.editor.read(cx).graph().clone(),
             };
@@ -1642,6 +1651,7 @@ mod tests {
     fn frozen_run_guard_rejects_workspace_memory_model_canvas_or_graph_changes() {
         let graph = Graph::new();
         let frozen = FrozenRun {
+            role: crate::routing::Role::Chat,
             workspace: PathBuf::from("/tmp/workspace-a"),
             memory: "memory".to_string(),
             guidance: Some("guidance".to_string()),

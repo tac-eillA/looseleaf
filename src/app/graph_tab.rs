@@ -782,7 +782,13 @@ impl AeroApp {
 
         let help = if self.workspace.is_none() {
             "Choose a workspace before building"
-        } else if self.model.id.trim().is_empty() {
+        } else if self
+            .routed(crate::routing::Role::Build)
+            .0
+            .id
+            .trim()
+            .is_empty()
+        {
             "Choose a model before building"
         } else {
             "Review the full prompt before authorizing a build"
@@ -2243,7 +2249,8 @@ impl AeroApp {
         };
         let workspace = ws.path.clone();
         let memory = ws.memory.clone();
-        if self.model.id.trim().is_empty() {
+        let (model, local) = self.routed(crate::routing::Role::Build);
+        if model.id.trim().is_empty() {
             self.model_attention = true;
             self.info("Choose a model before building the graph.", cx);
             return;
@@ -2257,8 +2264,8 @@ impl AeroApp {
             workspace,
             title: title.clone(),
             canvas_id,
-            model: self.model.clone(),
-            local: self.local.clone(),
+            model,
+            local,
             guidance: self.guidance.clone(),
             memory,
         };
@@ -2385,13 +2392,14 @@ impl AeroApp {
             }
             PreviewCompletionGate::Proceed => {}
         }
+        let (model, local) = self.routed(crate::routing::Role::Build);
         if let Some(reason) = guard.stale_reason(
             self.editor.read(cx).graph(),
             self.workspace.as_ref().map(|ws| ws.path.as_path()),
             &self.graph_doc.title,
             self.canvas_book.as_ref().map(|book| book.active_id()),
-            &self.model,
-            &self.local,
+            &model,
+            &local,
             self.guidance.as_deref(),
             self.workspace
                 .as_ref()
@@ -2402,7 +2410,7 @@ impl AeroApp {
             self.info(reason, cx);
             return;
         }
-        if self.model.id.trim().is_empty() {
+        if model.id.trim().is_empty() {
             self.model_attention = true;
             self.info("Choose a model before building the graph.", cx);
             return;
@@ -2573,11 +2581,12 @@ impl AeroApp {
             );
             return;
         }
-        if self.model.id.trim().is_empty() {
+        let (model, local) = self.routed(crate::routing::Role::Build);
+        if model.id.trim().is_empty() {
             self.error("No model is selected, so the build was not sent.", cx);
             return;
         }
-        if self.model != dialog.model || self.local != dialog.local {
+        if model != dialog.model || local != dialog.local {
             self.error(
                 "The model or endpoint changed while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,

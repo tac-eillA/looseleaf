@@ -388,7 +388,11 @@ impl AeroApp {
 
         let tools_panel = warning_band(
             "TOOL CAPABILITY · BUILD · REQUESTS WORKSPACE WRITES",
-            dialog.tools_note.clone(),
+            format!(
+                "{} {}",
+                dialog.tools_note,
+                crate::action_panel::CHECKPOINT_NOTE
+            ),
             cx,
         );
 
@@ -787,8 +791,8 @@ impl AeroApp {
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let ConfirmKind::BuildSend { .. } = &confirm.kind {
-            return self.render_build_send_confirm(confirm, max_w, max_h, cx);
+        if let ConfirmKind::ChatSend(_) = &confirm.kind {
+            return self.render_chat_confirm(confirm, max_w, max_h, cx);
         }
 
         let (title, accent, headline, details, confirm_label): (
@@ -836,7 +840,7 @@ impl AeroApp {
                 ],
                 "Open & replace",
             ),
-            ConfirmKind::BuildSend { .. } => unreachable!("handled above"),
+            ConfirmKind::ChatSend(_) => unreachable!("handled above"),
         };
         let destructive = matches!(confirm.kind, ConfirmKind::DeleteChat { .. });
 
@@ -954,82 +958,73 @@ impl AeroApp {
             .into_any_element()
     }
 
-    /// Confirmation shown before any chat message is sent in workspace Build
-    /// mode. Read-only Ask messages never reach this dialog.
-    fn render_build_send_confirm(
+    /// Optional for Ask, mandatory for every Build.
+    fn render_chat_confirm(
         &self,
         confirm: &ConfirmDialog,
         max_w: Pixels,
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ConfirmKind::BuildSend {
-            workspace,
-            workspace_name,
-            prompt,
-            model_label,
-            source_label,
-            tools_note,
-            ..
-        } = &confirm.kind
-        else {
-            unreachable!("render_build_send_confirm requires a BuildSend confirmation");
+        let ConfirmKind::ChatSend(review) = &confirm.kind else {
+            unreachable!()
         };
-
-        let workspace_value = div()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(col(d::TEXT))
-                    .child(workspace_name.to_string()),
-            )
-            .child(
-                div()
-                    .mono(cx)
-                    .text_size(px(11.5))
-                    .line_height(px(17.))
-                    .text_color(col(d::SECONDARY))
-                    .child(workspace.display().to_string()),
-            )
-            .into_any_element();
-
+        let request = &review.request;
+        let build = request.access == crate::agent::Access::Build;
+        let model = &request.model;
         let facts = div()
             .flex()
             .flex_col()
-            .child(fact_row("Workspace", workspace_value))
+            .child(fact_row(
+                "Workspace",
+                mono_value(request.workspace.display().to_string(), cx),
+            ))
             .child(hairline())
             .child(fact_row(
                 "Model",
                 ui_value(format!(
-                    "{source_label} · {model_label} · Build · requests workspace edits"
+                    "{} · {}",
+                    model.source.title(),
+                    model_display_label(model)
+                )),
+            ))
+            .child(hairline())
+            .child(fact_row(
+                "History",
+                ui_value(format!(
+                    "{} included · {} omitted · long entries may be shortened",
+                    review.history_count, review.omitted
                 )),
             ))
             .child(hairline())
             .child(fact_row(
                 "Access",
-                ui_value("May run commands and create, edit or delete files in this folder — not read-only."),
-            ));
-
-        let tools_panel = warning_band(
-            "TOOL CAPABILITY · BUILD · NO PER-TOOL APPROVAL",
-            tools_note.clone(),
-            cx,
-        );
-
+                ui_value(if build {
+                    "May run commands and create, edit or delete files."
+                } else {
+                    "Ask can inspect workspace files with read-only tools."
+                }),
+            ))
+            .when(build, |el| {
+                el.child(warning_band(
+                    "BUILD · NO PER-TOOL APPROVAL",
+                    format!(
+                        "{} {}",
+                        super::graph_tab::build_tools_note(&model.source),
+                        crate::action_panel::CHECKPOINT_NOTE
+                    ),
+                    cx,
+                ))
+            });
         let message_panel = div()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(section_heading("Message to send", cx))
+            .child(section_heading("Full prompt from Aero", cx))
             .child(
                 div()
                     .id("confirm-build-message-scroll")
-                    .max_h(px(110.))
+                    .max_h(px(240.))
                     .overflow_y_scroll()
                     .rounded(px(8.))
                     .border_1()
@@ -1040,7 +1035,7 @@ impl AeroApp {
                     .text_size(px(12.5))
                     .line_height(px(19.))
                     .text_color(col(d::TEXT))
-                    .child(prompt.to_string()),
+                    .child(request.prompt.clone()),
             );
 
         let scroll_area = div()
@@ -1055,7 +1050,6 @@ impl AeroApp {
                     .gap(px(14.))
                     .p(px(16.))
                     .child(facts)
-                    .child(tools_panel)
                     .child(message_panel),
             );
 
@@ -1070,8 +1064,12 @@ impl AeroApp {
             .child(
                 modal_frame(620., max_w, max_h)
                     .child(modal_header(
-                        d::WARNING,
-                        "Authorize workspace build",
+                        if build { d::WARNING } else { d::ACCENT },
+                        if build {
+                            "Authorize workspace build"
+                        } else {
+                            "Review chat context"
+                        },
                         Some("NOT SENT YET"),
                         Some(close),
                         cx,
@@ -1079,7 +1077,7 @@ impl AeroApp {
                     .child(scroll_area)
                     .child(
                         modal_footer()
-                            .child(modal_note("Nothing is sent until you authorize. Cancel keeps your message in the composer."))
+                            .child(modal_note("Cancel keeps your draft."))
                             .child(with_focus(
                                 button(
                                     "build-send-cancel",
@@ -1099,15 +1097,21 @@ impl AeroApp {
                             .child(with_focus(
                                 button(
                                     "build-send-authorize",
-                                    "Authorize & send",
+                                    if build {
+                                        "Authorize & send"
+                                    } else {
+                                        "Send Ask"
+                                    },
                                     Some((UiIcon::ArrowRight, true)),
                                     Tone::Primary,
                                     true,
                                     34.,
                                 )
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.confirm_modal(window, cx)
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.confirm_modal(window, cx)
+                                    },
+                                )),
                                 &self.focus_modal_primary,
                             )),
                     ),
@@ -1137,22 +1141,9 @@ impl AeroApp {
                 self.apply_opened_graph(path, *graph, window, cx);
             }
             Modal::Confirm(ConfirmDialog {
-                kind:
-                    ConfirmKind::BuildSend {
-                        workspace,
-                        conversation,
-                        prompt,
-                        ..
-                    },
+                kind: ConfirmKind::ChatSend(review),
             }) => {
-                self.dispatch_prompt(
-                    workspace,
-                    conversation,
-                    prompt,
-                    ComposerMode::Build,
-                    window,
-                    cx,
-                );
+                self.prepare_chat(ChatIntent::Confirm(review), window, cx);
             }
             other => {
                 // Not a confirmation; put it back untouched.
