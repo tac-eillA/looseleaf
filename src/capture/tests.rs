@@ -1699,3 +1699,17 @@ fn system_card_with_image_and_long_title_keeps_preview_and_image_count() {
         );
     }
 }
+
+#[test]
+fn collapsed_cards_and_incident_wires_do_not_reappear_in_capture() {
+    let mut graph = Graph::starter();
+    let ids: Vec<_> = graph.nodes().iter().take(2).map(|n| n.id).collect();
+    let area = region(0., 0., 1030., 620.);
+    graph.group_nodes(&ids).unwrap();
+    let visible = render_region(&graph, area).unwrap();
+    graph.toggle_frame(ids[0]).unwrap();
+    let folded = render_region(&graph, area).unwrap();
+    assert_ne!(visible, folded);
+    graph.delete_nodes(&ids).unwrap();
+    assert_eq!(folded, render_region(&graph, area).unwrap());
+}

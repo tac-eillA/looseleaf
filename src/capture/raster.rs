@@ -5,7 +5,7 @@
 //! API, clipboard, or external process is involved.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -1027,6 +1027,17 @@ fn draw_wire_arrow(
     Ok(())
 }
 
+// Region captures may be sent to a model. Never rasterize folded text,
+// attached thumbnails or wires using the original, now hidden, positions.
+fn folded_nodes(graph: &Graph) -> HashSet<NodeId> {
+    graph
+        .frames()
+        .iter()
+        .filter(|f| f.collapsed)
+        .flat_map(|f| f.nodes.iter().copied())
+        .collect()
+}
+
 pub(crate) fn draw_wires(
     canvas: &mut Pixmap,
     graph: &Graph,
@@ -1042,8 +1053,11 @@ pub(crate) fn draw_wires(
     // Resolve endpoints with a single O(nodes) index instead of scanning the
     // node store per edge. This keeps far-away wire-heavy graphs linear.
     let mut node_index: HashMap<NodeId, &Node> = HashMap::with_capacity(graph.node_count());
+    let hidden = folded_nodes(graph);
     for node in graph.nodes() {
-        node_index.insert(node.id, node);
+        if !hidden.contains(&node.id) {
+            node_index.insert(node.id, node);
+        }
     }
     let mut visible = 0usize;
     for edge in graph.edges() {
@@ -1837,8 +1851,12 @@ pub(crate) fn draw_cards(
     let mut visible = 0usize;
     let mut card_mask = Mask::new(canvas.width(), canvas.height())
         .ok_or_else(|| anyhow::anyhow!("could not allocate a card clip mask"))?;
+    let hidden = folded_nodes(graph);
     for node in graph.nodes() {
         budget.check_cancel()?;
+        if hidden.contains(&node.id) {
+            continue;
+        }
         let nx = f64::from(node.x);
         let ny = f64::from(node.y);
         if !(nx.is_finite() && ny.is_finite()) {
