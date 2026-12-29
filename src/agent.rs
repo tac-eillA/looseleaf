@@ -310,6 +310,7 @@ pub(crate) const PROPOSAL_SYSTEM_PROMPT: &str = "You are a text-only data transf
 
 enum RunKind {
     Ordinary,
+    SupervisedBuild(crate::supervision_git::History),
     Proposal {
         /// Codex home resolved once during synchronous proposal preflight so
         /// the global-instructions guard and the child process use the same
@@ -326,6 +327,16 @@ enum RunKind {
 /// panics or emits `Done` itself.
 pub fn start(request: Request) -> Run {
     spawn_run(request, RunKind::Ordinary)
+}
+
+/// Start an approved UI request. Only a workspace-writing build needs a
+/// checkpoint. Take it on the worker before any adapter process can start,
+/// and finish comparing files before reporting completion.
+pub fn start_supervised(request: Request, history: crate::supervision_git::History) -> Run {
+    match request.access {
+        Access::Ask => start(request),
+        Access::Build => spawn_run(request, RunKind::SupervisedBuild(history)),
+    }
 }
 
 /// Start an ordinary run that shares cancellation with `cancel`.
@@ -409,7 +420,7 @@ fn spawn_run_with_control(
 ) -> Run {
     let (tx, rx) = mpsc::channel();
     let limits = match kind {
-        RunKind::Ordinary => EventLimits::ordinary(),
+        RunKind::Ordinary | RunKind::SupervisedBuild(_) => EventLimits::ordinary(),
         RunKind::Proposal { .. } => EventLimits::proposal(),
     };
     let shared = Arc::new(Shared::new_with_control_and_limits(
@@ -446,6 +457,18 @@ fn spawn_run_with_control(
                     }
                     match kind {
                         RunKind::Ordinary => route_run(&request, &ctx),
+                        RunKind::SupervisedBuild(history) => {
+                            ctx.emit(Event::Status("Taking a workspace checkpoint…".into()));
+                            history.around_build(&request.workspace, || {
+                                if ctx.cancelled() {
+                                    return Ok(());
+                                }
+                                ctx.emit(Event::Status("Checkpoint ready · starting build".into()));
+                                let result = route_run(&request, &ctx);
+                                ctx.emit(Event::Status("Comparing workspace changes…".into()));
+                                result
+                            })
+                        }
                         RunKind::Proposal { codex_home } => {
                             route_proposal(&request, &ctx, codex_home)
                         }
