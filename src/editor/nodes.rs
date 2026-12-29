@@ -541,15 +541,19 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
                 .child(tag),
         );
     }
-    footer = footer.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_right()
-            .text_color(rgb(tint))
-            .child(status),
-    );
+    // At minimum zoom the kind and a multi-word status no longer fit
+    // side by side. Keep the kind legible and leave details to the inspector.
+    if w >= 130. || spec.node.blueprint.is_some() {
+        footer = footer.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .text_color(rgb(tint))
+                .child(status),
+        );
+    }
 
     let selected = spec.selected;
     let mut card = div()

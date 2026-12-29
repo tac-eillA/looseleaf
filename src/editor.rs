@@ -691,7 +691,7 @@ pub struct Editor {
     grid: bool,
     guides: bool,
     axes: [Option<f32>; 2],
-    folded: HashMap<NodeId, geometry::WorldRect>,
+    folded: HashMap<NodeId, editing::FoldedFrame>,
     minimap: bool,
     bookmark: Option<usize>,
     tutorial: Option<navigation::Lesson>,
@@ -912,7 +912,7 @@ impl Editor {
         let Some(rect) = self
             .folded
             .get(&id)
-            .copied()
+            .map(|frame| frame.rect)
             .or_else(|| self.graph.node(id).map(model::node_rect))
         else {
             return;
@@ -1346,7 +1346,7 @@ impl Editor {
             .find(|node| {
                 self.folded
                     .get(&node.id)
-                    .copied()
+                    .map(|frame| frame.rect)
                     .unwrap_or_else(|| model::node_rect(node))
                     .contains(wx, wy)
             })
@@ -1358,23 +1358,16 @@ impl Editor {
         let to = self.graph.node(edge.to)?;
         let a = self.folded.get(&edge.from);
         let b = self.folded.get(&edge.to);
-        if a.is_some()
-            && a == b
-            && self.graph.frames().iter().any(|frame| {
-                frame.collapsed
-                    && frame.nodes.contains(&edge.from)
-                    && frame.nodes.contains(&edge.to)
-            })
-        {
+        if a.is_some() && a == b {
             return None;
         }
         let start = a.map_or_else(
             || model::edge_position(from, PortSide::Output, edge.output.as_deref()),
-            |r| r.port(PortSide::Output),
+            |frame| frame.rect.port(PortSide::Output),
         );
         let end = b.map_or_else(
             || model::edge_position(to, PortSide::Input, edge.input.as_deref()),
-            |r| r.port(PortSide::Input),
+            |frame| frame.rect.port(PortSide::Input),
         );
         Some(wire_points(start, end, &self.viewport))
     }

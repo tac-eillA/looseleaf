@@ -125,7 +125,7 @@ impl Editor {
                 let rect = self
                     .folded
                     .get(&node.id)
-                    .copied()
+                    .map(|frame| frame.rect)
                     .unwrap_or_else(|| model::node_rect(node));
                 (map.rect_screen(&rect), model::kind_accent(node.kind))
             })
@@ -256,22 +256,21 @@ impl Editor {
         } else {
             return items;
         };
-        items.push(
+        // Keep the small-window count clear of the centered run bar, the
+        // minimap and the last row of a fitted graph.
+        let placement = if self.tutorial.is_none() && width < 620. {
             div()
-                .absolute()
-                .when(self.tutorial.is_some() || width >= 620., |bar| {
-                    bar.top(px(self.tools_top() + 54.))
-                })
-                .when(self.tutorial.is_none() && width < 620., |bar| {
-                    bar.bottom(px(if width < 500. { 128. } else { 68. }))
-                })
+                .left(px(16.))
+                .bottom(px(if width < 500. { 128. } else { 68. }))
+        } else {
+            div()
+                .top(px(self.tools_top() + 54.))
                 .left_0()
                 .right_0()
                 .flex()
                 .justify_center()
-                .child(strip)
-                .into_any_element(),
-        );
+        };
+        items.push(placement.absolute().child(strip).into_any_element());
         items
     }
 }

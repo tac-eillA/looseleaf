@@ -90,8 +90,8 @@ pub(super) fn visible_bounds(graph: &Graph) -> WorldBounds {
         .flat_map(|f| f.nodes.iter())
         .collect();
     bounds_with_ink(graph, |node| {
-        if let Some(rect) = folded.get(&node.id) {
-            return *rect;
+        if let Some(frame) = folded.get(&node.id) {
+            return frame.rect;
         }
         let mut rect = node_rect(node);
         if grouped.contains(&node.id) {

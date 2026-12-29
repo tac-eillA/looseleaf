@@ -43,7 +43,15 @@ fn frame_bounds(graph: &Graph) -> Vec<WorldBounds> {
     bounds
 }
 
-pub(super) fn folded_rects(graph: &Graph) -> HashMap<NodeId, WorldRect> {
+// Coincident frames are distinct. An edge crossing between them should
+// remain visible even if both headers happen to occupy the same rectangle.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct FoldedFrame {
+    member: NodeId,
+    pub(super) rect: WorldRect,
+}
+
+pub(super) fn folded_rects(graph: &Graph) -> HashMap<NodeId, FoldedFrame> {
     let mut folded = HashMap::new();
     if graph.frames().iter().any(|f| f.collapsed) {
         for (frame, b) in graph.frames().iter().zip(frame_bounds(graph)) {
@@ -55,7 +63,13 @@ pub(super) fn folded_rects(graph: &Graph) -> HashMap<NodeId, WorldRect> {
                     h: 64.,
                 };
                 for &id in &frame.nodes {
-                    folded.insert(id, rect);
+                    folded.insert(
+                        id,
+                        FoldedFrame {
+                            member: frame.nodes[0],
+                            rect,
+                        },
+                    );
                 }
             }
         }
@@ -71,7 +85,7 @@ fn box_members(graph: &Graph, from: (f32, f32), to: (f32, f32)) -> Vec<NodeId> {
         .filter_map(|node| {
             let r = folded
                 .get(&node.id)
-                .copied()
+                .map(|frame| frame.rect)
                 .unwrap_or_else(|| model::node_rect(node));
             (r.x <= from.0.max(to.0)
                 && r.right() >= from.0.min(to.0)
@@ -228,7 +242,7 @@ impl Editor {
         use arrange::Arrange as A;
         let before = self.graph.clone();
         let mut selection = None;
-        let mut fit = false;
+        let mut fit = self.auto_fit && matches!(command, Group | Ungroup | Collapse);
         match command {
             Delete => {
                 self.graph.delete_nodes(&self.selected)?;
@@ -400,6 +414,7 @@ impl Editor {
         if self.graph.frames().is_empty() {
             return items;
         }
+        let selected: HashSet<_> = self.selected.iter().copied().collect();
         for (i, (frame, b)) in self
             .graph
             .frames()
@@ -423,7 +438,7 @@ impl Editor {
             if x + w < 0. || y + h < 0. || x > self.canvas_size.0 || y > self.canvas_size.1 {
                 continue;
             }
-            let active = self.selected.contains(&member);
+            let active = selected.contains(&member);
             let mut panel = div()
                 .absolute()
                 .left(px(x))
@@ -500,16 +515,20 @@ impl Editor {
                                 return;
                             };
                             let mut ids = this.selected.clone();
-                            let all = frame.nodes.iter().all(|id| ids.contains(id));
+                            let selected: HashSet<_> = ids.iter().copied().collect();
+                            let all = frame.nodes.iter().all(|id| selected.contains(id));
                             if ev.modifiers.shift {
                                 if all {
-                                    ids.retain(|id| !frame.nodes.contains(id));
+                                    let members: HashSet<_> = frame.nodes.iter().copied().collect();
+                                    ids.retain(|id| !members.contains(id));
                                 } else {
-                                    for &id in &frame.nodes {
-                                        if !ids.contains(&id) {
-                                            ids.push(id);
-                                        }
-                                    }
+                                    ids.extend(
+                                        frame
+                                            .nodes
+                                            .iter()
+                                            .filter(|id| !selected.contains(id))
+                                            .copied(),
+                                    );
                                 }
                                 this.select_nodes(ids, window, cx);
                             } else {
