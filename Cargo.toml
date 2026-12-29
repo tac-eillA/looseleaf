@@ -14,6 +14,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 anyhow = "1"
 sha2 = "0.10"
+semver = "1"
 base64 = "0.23"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "7"
@@ -53,6 +54,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19.0"
+xattr = "0.2.3"
 transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e", features = ["vulkan"] }
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31", features = ["system", "dlopen"] }

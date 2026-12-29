@@ -1,0 +1,11 @@
+Agent supervision
+Review context, choose models by role, inspect tasks and usage, and review Git changes after approved builds. Check for updates when you choose.
+
+Automation and voice
+Review per-canvas recipes, manage triggers and jobs, and use push-to-talk for chat and node descriptions.
+
+Workflows and projects
+Step through LuaJIT branches, test reusable functions, recover canvas snapshots and search local work.
+
+Canvas and setup
+Organize groups, frames and saved views, customize shortcuts, and use Home, Help and local diagnostics.

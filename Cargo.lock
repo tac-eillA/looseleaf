@@ -38,6 +38,7 @@ dependencies = [
  "roxmltree 0.21.3",
  "rubato",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -56,6 +57,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "x11rb",
+ "xattr",
  "zbus",
  "zeroize",
 ]
