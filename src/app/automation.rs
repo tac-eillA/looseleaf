@@ -281,6 +281,11 @@ impl AeroApp {
             && w.is_window_active()
             && self.hub.is_none_or(|p| p == Hub::Automation)
             && self.modal.is_none()
+            && !self.build_preview_pending
+            && !self.workspace_menu_open
+            && !self.canvas_menu_open
+            && !self.is_transition_busy()
+            && !self.is_canvas_op_busy()
             && !self.rail_dialog_open(cx)
             && matches!(self.view, MainView::Tab(_))
             && let Some(job) = &self.automation.job
@@ -340,6 +345,9 @@ impl AeroApp {
             }
             if pending.review.uses_graph {
                 content = content.child(note("The frozen branch can read its saved inputs. Later steps can send the result outside Aero. Only the automation variable is supplied."));
+            }
+            if let Some(input) = pending.initial_input() {
+                content = content.child(note(format!("Starting value  ·  {input}")).mono(cx));
             }
             for (i, scope) in pending.review.scopes.iter().enumerate() {
                 content = content
@@ -471,27 +479,85 @@ impl AeroApp {
     }
 }
 
+fn starter_recipes() -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        ("Read CSV", serde_json::from_str(SAMPLE).unwrap()),
+        (
+            "File → JSON",
+            json!({"steps":[{"call":{"op":"read_file","path":"input.json"}},{"call":{"op":"parse_json"}}]}),
+        ),
+        (
+            "Save file",
+            json!({"input":"Hello","steps":[{"call":{"op":"create_file","path":"hello.txt"}}]}),
+        ),
+        (
+            "SQLite → CSV",
+            json!({"steps":[{"call":{"op":"sqlite_rows","path":"data.db","table":"items"}},{"call":{"op":"format_csv"}}]}),
+        ),
+        (
+            "RSS",
+            json!({"steps":[{"call":{"op":"rss","url":"https://example.org/feed.xml"}}]}),
+        ),
+        (
+            "HTTPS",
+            json!({"steps":[{"call":{"op":"http_get","url":"https://example.org/data"}}]}),
+        ),
+        (
+            "Post JSON",
+            json!({"input":{"ready":true},"steps":[{"call":{"op":"http_post","url":"https://example.org/submit"}}]}),
+        ),
+        (
+            "GitHub",
+            json!({"steps":[{"call":{"op":"github_issues","owner":"example","repo":"demo","credential":"issues"}}]}),
+        ),
+        (
+            "Mail draft",
+            json!({"input":{"subject":"Update","body":"Ready for review"},"steps":[{"call":{"op":"mail_draft","to":"team@example.org"}}]}),
+        ),
+        (
+            "Calendar",
+            json!({"input":{"summary":"Review","start":"2027-01-04T10:00:00Z","end":"2027-01-04T10:30:00Z"},"steps":[{"call":{"op":"calendar_event","path":"review.ics"}}]}),
+        ),
+        (
+            "Browser",
+            json!({"steps":[{"call":{"op":"open_browser","url":"https://example.org"}}]}),
+        ),
+        (
+            "Condition & loop",
+            json!({"input":true,"steps":[{"branch":{"pointer":"","equals":true,"then":[{"repeat":{"times":3,"steps":[{"delay_ms":250}]}}],"otherwise":[{"call":{"op":"format_json"}}]}}]}),
+        ),
+        (
+            "Watch file",
+            json!({"trigger":{"kind":"file","path":"notes.txt"},"steps":[{"retry":{"attempts":3,"wait_ms":250,"steps":[{"call":{"op":"read_file","path":"notes.txt"}}]}}]}),
+        ),
+        (
+            "Schedule",
+            json!({"trigger":{"kind":"schedule","seconds":60},"notify":true,"steps":[{"delay_ms":100}]}),
+        ),
+        (
+            "Webhook",
+            json!({"trigger":{"kind":"webhook","port":8025,"credential":"local-hook"},"steps":[{"delay_ms":100}]}),
+        ),
+        (
+            "F9 shortcut",
+            json!({"trigger":{"kind":"shortcut"},"input":{"ready":true},"steps":[{"pick":"/ready"}]}),
+        ),
+    ]
+}
+
 fn examples(graph: &Graph, cx: &Context<AeroApp>) -> Div {
     let mut choices = row();
-    for (index,(label,value)) in [
-        ("Read CSV",serde_json::from_str(SAMPLE).unwrap()),
-        ("File → JSON",json!({"steps":[{"call":{"op":"read_file","path":"input.json"}},{"call":{"op":"parse_json"}}]})),
-        ("Save file",json!({"input":"Hello","steps":[{"call":{"op":"create_file","path":"hello.txt"}}]})),
-        ("SQLite → CSV",json!({"steps":[{"call":{"op":"sqlite_rows","path":"data.db","table":"items"}},{"call":{"op":"format_csv"}}]})),
-        ("RSS",json!({"steps":[{"call":{"op":"rss","url":"https://example.org/feed.xml"}}]})),
-        ("HTTPS",json!({"steps":[{"call":{"op":"http_get","url":"https://example.org/data"}}]})),
-        ("GitHub",json!({"steps":[{"call":{"op":"github_issues","owner":"example","repo":"demo","credential":"issues"}}]})),
-        ("Mail draft",json!({"input":{"subject":"Update","body":"Ready for review"},"steps":[{"call":{"op":"mail_draft","to":"team@example.org"}}]})),
-        ("Calendar",json!({"input":{"summary":"Review","start":"2027-01-04T10:00:00Z","end":"2027-01-04T10:30:00Z"},"steps":[{"call":{"op":"calendar_event","path":"review.ics"}}]})),
-        ("Browser",json!({"steps":[{"call":{"op":"open_browser","url":"https://example.org"}}]})),
-        ("Condition & loop",json!({"input":true,"steps":[{"branch":{"pointer":"","equals":true,"then":[{"repeat":{"times":3,"steps":[{"delay_ms":250}]}}],"otherwise":[{"call":{"op":"format_json"}}]}}]})),
-        ("Watch file",json!({"trigger":{"kind":"file","path":"notes.txt"},"steps":[{"retry":{"attempts":3,"wait_ms":250,"steps":[{"call":{"op":"read_file","path":"notes.txt"}}]}}]})),
-        ("Schedule",json!({"trigger":{"kind":"schedule","seconds":60},"notify":true,"steps":[{"delay_ms":100}]})),
-        ("Webhook",json!({"trigger":{"kind":"webhook","port":8025,"credential":"local-hook"},"steps":[{"delay_ms":100}]})),
-        ("F9 shortcut",json!({"trigger":{"kind":"shortcut"},"input":{"ready":true},"steps":[{"pick":"/ready"}]})),
-    ].into_iter().enumerate() {
-        choices = choices.child(button(("job-example",index),label,Tone::Secondary,cx,move|app,w,cx|
-            app.automation.example(serde_json::to_string_pretty(&value).unwrap(),w,cx)));
+    for (index, (label, value)) in starter_recipes().into_iter().enumerate() {
+        choices = choices.child(button(
+            ("job-example", index),
+            label,
+            Tone::Secondary,
+            cx,
+            move |app, w, cx| {
+                app.automation
+                    .example(serde_json::to_string_pretty(&value).unwrap(), w, cx)
+            },
+        ));
     }
     let mut list = div()
         .w_full()
@@ -534,4 +600,16 @@ fn examples(graph: &Graph, cx: &Context<AeroApp>) -> Div {
         "Use one of the first 32 outputs. The branch includes its prerequisites."
     }));
     list.child(branches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Graph, starter_recipes};
+    #[test]
+    fn every_starter_recipe_can_be_reviewed_without_an_account_or_network() {
+        for (name, value) in starter_recipes() {
+            crate::automation::flow::Recipe::parse(&value.to_string(), &Graph::new())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
 }

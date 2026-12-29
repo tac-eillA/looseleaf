@@ -144,6 +144,10 @@ impl Pending {
         }
     }
 
+    pub fn initial_input(&self) -> Option<String> {
+        self.recipe.initial_input()
+    }
+
     pub fn notifications(&self) -> bool {
         self.recipe.notify
     }
@@ -168,6 +172,12 @@ impl Pending {
             ensure!(
                 (16..=256).contains(&credentials[credential].len()),
                 "Use a 16–256 character webhook token."
+            );
+            ensure!(
+                !credentials
+                    .iter()
+                    .any(|(name, token)| name != credential && token == &credentials[credential]),
+                "Use a separate token for the webhook."
             );
         }
         let state = Arc::new(Control::default());

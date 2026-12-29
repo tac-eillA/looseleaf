@@ -114,3 +114,58 @@ fn webhook_secret_is_ephemeral_and_approval_requires_all_references() {
     assert!(pending.serve(&journal, secrets, &control).unwrap() == Status::Stopped);
     assert!(!std::fs::read_to_string(path).unwrap().contains(token));
 }
+
+#[test]
+fn trigger_credential_must_be_distinct_from_remote_bearer_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = disk::canonicalize(dir.path()).unwrap();
+    let path = workspace.join("automation.json");
+    let (journal, _) = Journal::open(path.clone()).unwrap();
+    let recipe = json!({
+        "trigger":{"kind":"webhook","port":8025,"credential":"local"},
+        "steps":[{"call":{"op":"http_get","url":"https://example.invalid","credential":"remote"}}]
+    })
+    .to_string();
+    let pending = Pending::prepare(recipe, &Graph::new(), &workspace).unwrap();
+    let secrets = ["local", "remote"]
+        .into_iter()
+        .map(|name| {
+            (
+                name.into(),
+                Zeroizing::new("fixture-token-do-not-share".to_owned()),
+            )
+        })
+        .collect();
+    assert!(pending.approve(journal, secrets).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn job_persists_running_before_work_and_stop_interrupts_delay() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = disk::canonicalize(dir.path()).unwrap();
+    let path = workspace.join("automation.json");
+    let (journal, _) = Journal::open(path.clone()).unwrap();
+    let recipe = json!({"input":12,"steps":[{"delay_ms":30000}]}).to_string();
+    let pending = Pending::prepare(recipe, &Graph::new(), &workspace).unwrap();
+    assert_eq!(pending.initial_input().as_deref(), Some("12"));
+    let job = pending.approve(journal, Credentials::new()).unwrap();
+    let wait = |condition: &dyn Fn() -> bool| {
+        let until = Instant::now() + Duration::from_secs(3);
+        while !condition() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let status = || {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+            .map(|record| record.status)
+    };
+    wait(&|| status() == Some(Status::Running));
+    job.stop();
+    wait(&|| job.finished());
+    assert!(status() == Some(Status::Stopped));
+    assert!(job.progress().unwrap().output.is_empty());
+}

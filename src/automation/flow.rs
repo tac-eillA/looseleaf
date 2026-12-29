@@ -118,6 +118,10 @@ impl Recipe {
         Ok((recipe, review))
     }
 
+    pub fn initial_input(&self) -> Option<String> {
+        (!self.input.is_null()).then(|| self.input.to_string())
+    }
+
     pub fn run(
         &self,
         graph: &Graph,
