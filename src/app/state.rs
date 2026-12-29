@@ -1523,6 +1523,7 @@ pub struct MessageDialog {
 }
 
 pub enum Modal {
+    Library(Box<super::library::Library>),
     Build(Box<BuildDialog>),
     Memory(Box<MemoryDialog>),
     Confirm(ConfirmDialog),

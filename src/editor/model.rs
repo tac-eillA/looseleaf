@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
-use crate::editor::geometry::{VisualKind, WorldBounds, WorldRect};
+use crate::editor::geometry::{PortSide, VisualKind, WorldBounds, WorldRect};
 use crate::graph::{
     Edge, Graph, ImageId, MAX_IMAGE_BYTES, Node, NodeEdit, NodeId, NodeKind, StoredImage,
     ValidatedImage,
@@ -41,7 +41,35 @@ pub fn visual_kind(kind: NodeKind) -> VisualKind {
 }
 
 pub fn node_rect(node: &Node) -> WorldRect {
-    WorldRect::new(node.x, node.y, visual_kind(node.kind))
+    let mut rect = WorldRect::new(node.x, node.y, visual_kind(node.kind));
+    if let Some(bp) = &node.blueprint {
+        rect.h += d::card::pin_rows(bp) as f32 * d::card::PIN_ROW;
+    }
+    rect
+}
+
+pub fn pins(node: &Node, side: PortSide) -> Option<&[String]> {
+    node.blueprint.as_ref().map(|bp| match side {
+        PortSide::Input => bp.inputs.as_slice(),
+        PortSide::Output => bp.outputs.as_slice(),
+    })
+}
+
+pub fn pin_name(node: &Node, side: PortSide, pin: usize) -> Option<&str> {
+    pins(node, side)?.get(pin).map(String::as_str)
+}
+
+pub fn pin_position(node: &Node, side: PortSide, pin: usize) -> (f32, f32) {
+    let mut pos = node_rect(node).port(side);
+    if node.blueprint.is_some() {
+        pos.1 = node.y + d::card::pin_y(pin);
+    }
+    pos
+}
+
+pub fn edge_position(node: &Node, side: PortSide, name: Option<&str>) -> (f32, f32) {
+    let pin = pins(node, side).map_or(0, |names| d::card::pin_index(names, name));
+    pin_position(node, side, pin)
 }
 
 /// World-space bounds of everything the canvas draws: node cards plus the
@@ -127,7 +155,6 @@ pub(crate) const CARD_PREVIEW_MAX_BYTES: usize = 1024;
 thread_local! {
     static INLINE_PREFIX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PREVIEW_PREFIX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static BODY_METRIC_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DISPLAY_CACHE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -135,7 +162,6 @@ thread_local! {
 pub(crate) fn reset_card_text_work() {
     INLINE_PREFIX_WORK.with(|c| c.set(0));
     PREVIEW_PREFIX_WORK.with(|c| c.set(0));
-    BODY_METRIC_WORK.with(|c| c.set(0));
     DISPLAY_CACHE_HITS.with(|c| c.set(0));
 }
 
@@ -145,11 +171,6 @@ pub(crate) fn card_text_work() -> (usize, usize) {
         INLINE_PREFIX_WORK.with(|c| c.get()),
         PREVIEW_PREFIX_WORK.with(|c| c.get()),
     )
-}
-
-#[cfg(test)]
-pub(crate) fn card_body_metric_work() -> usize {
-    BODY_METRIC_WORK.with(|c| c.get())
 }
 
 #[cfg(test)]
@@ -389,9 +410,8 @@ pub(crate) fn card_preview_prefix(body: &str, max_chars: usize, max_bytes: usize
     out
 }
 
-/// Card text and body metrics for one node, derived only from the node's
-/// kind, title, and body. Reused across renders while those fields are
-/// unchanged so pointer-only redraws do not re-split/count every visible body.
+/// Bounded card text derived from the node's kind, title, and body.
+/// Pointer-only redraws reuse the collapsed prefix without rescanning the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeDisplay {
     /// Trimmed, inline-normalized and bounded title (or the empty-title
@@ -401,8 +421,6 @@ pub struct NodeDisplay {
     /// Bounded collapsed one-line preview prefix of the body, sufficient for
     /// every visible line at any card width/zoom.
     pub preview: String,
-    pub body_lines: usize,
-    pub body_chars: usize,
 }
 
 impl NodeDisplay {
@@ -418,8 +436,6 @@ impl NodeDisplay {
                 true,
             )
         };
-        #[cfg(test)]
-        BODY_METRIC_WORK.with(|c| c.set(c.get().saturating_add(node.body.len().saturating_mul(2))));
         Self {
             title,
             title_empty,
@@ -428,12 +444,6 @@ impl NodeDisplay {
                 CARD_PREVIEW_MAX_CHARS,
                 CARD_PREVIEW_MAX_BYTES,
             ),
-            body_lines: node
-                .body
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count(),
-            body_chars: node.body.chars().count(),
         }
     }
 }
@@ -535,15 +545,6 @@ impl NodeDisplayCache {
     #[cfg(test)]
     fn rebuild_count(&self) -> usize {
         self.rebuilds
-    }
-}
-
-/// "1 image" / "3 images" / "".
-pub fn plural_images(count: usize) -> String {
-    match count {
-        0 => String::new(),
-        1 => "1 image".to_string(),
-        n => format!("{n} images"),
     }
 }
 
@@ -650,10 +651,21 @@ pub fn edge_accent(graph: &Graph, edge: &Edge) -> u32 {
 /// Reject connections that must never be offered, with a short reason. Full
 /// validation (including the exact cycle path) still happens in
 /// [`Graph::connect`]; this helper only powers hover feedback while wiring.
+#[cfg(test)]
 pub fn connection_precheck(
     graph: &Graph,
     from: crate::graph::NodeId,
     to: crate::graph::NodeId,
+) -> Result<(), String> {
+    pin_precheck(graph, from, 0, to, 0)
+}
+
+pub fn pin_precheck(
+    graph: &Graph,
+    from: NodeId,
+    output: usize,
+    to: NodeId,
+    input: usize,
 ) -> Result<(), String> {
     let Some(source) = graph.node(from) else {
         return Err("the source node no longer exists".to_string());
@@ -670,7 +682,22 @@ pub fn connection_precheck(
             display_title(source)
         ));
     }
-    if graph.edges().iter().any(|e| e.from == from && e.to == to) {
+    let out_name = pin_name(source, PortSide::Output, output);
+    let in_name = pin_name(target, PortSide::Input, input);
+    if let Some(name) = in_name
+        && graph
+            .edges()
+            .iter()
+            .any(|e| e.to == to && e.input.as_deref() == Some(name))
+    {
+        return Err(format!("input “{name}” already has a wire"));
+    }
+    if graph.edges().iter().any(|e| {
+        e.from == from
+            && e.to == to
+            && e.output.as_deref() == out_name
+            && e.input.as_deref() == in_name
+    }) {
         return Err(format!(
             "{} already depends on {}",
             display_title(target),
@@ -1710,8 +1737,6 @@ mod tests {
         assert_eq!(display.title, "Title");
         assert!(!display.title_empty);
         assert_eq!(display.preview, "first · second line");
-        assert_eq!(display.body_lines, 2);
-        assert_eq!(display.body_chars, 24);
         assert_eq!(cache.rebuild_count(), 1);
 
         // Repeated renders (pointer-only drawing/hover) reuse the entry.
@@ -1749,7 +1774,6 @@ mod tests {
         cache.invalidate(id);
         let display = cache.get_or_update(graph.node(id).unwrap());
         assert_eq!(display.preview, "one · two · three");
-        assert_eq!(display.body_lines, 3);
         assert_eq!(cache.rebuild_count(), 2);
 
         // A title edit updates the display title and empty flag.
@@ -1815,7 +1839,6 @@ mod tests {
         let old = cache.get_or_update(graph.node(id).unwrap()).clone();
         assert!(old.preview.starts_with("alpha x"));
         assert!(old.preview.len() <= CARD_PREVIEW_MAX_BYTES);
-        assert_eq!(old.body_chars, old_body.len());
         assert_eq!(cache.rebuild_count(), 1);
 
         // A same-length body edit and same-length title edit must invalidate
@@ -1836,12 +1859,11 @@ mod tests {
         assert_eq!(edited.title, "Bravo title");
         assert!(edited.preview.starts_with("bravo x"));
         assert!(edited.preview.len() <= CARD_PREVIEW_MAX_BYTES);
-        assert_eq!(edited.body_chars, new_body.len());
         assert_eq!(cache.rebuild_count(), 2);
-        assert!(card_body_metric_work() > 0);
+        assert!((1..=CARD_PREVIEW_MAX_CHARS + 1).contains(&card_text_work().1));
 
         // Repeated unchanged renders stay on the O(1) lookup path with no
-        // text, body-metric, or validation work.
+        // text or validation work.
         reset_card_text_work();
         for _ in 0..100 {
             let hit = cache.get_or_update(graph.node(id).unwrap());
@@ -1850,7 +1872,6 @@ mod tests {
         assert_eq!(card_cache_hits(), 100);
         assert_eq!(cache.rebuild_count(), 2);
         assert_eq!(card_text_work(), (0, 0));
-        assert_eq!(card_body_metric_work(), 0);
 
         // A replacement document can reuse the same node id with different
         // content (new canvas / proposal / load / undo-redo). Clearing drops
@@ -1871,7 +1892,6 @@ mod tests {
         let replaced = cache.get_or_update(replacement.node(id).unwrap()).clone();
         assert_eq!(replaced.title, "Replacement");
         assert_eq!(replaced.preview, "replacement body");
-        assert_eq!(replaced.body_lines, 1);
         assert_eq!(cache.rebuild_count(), 3);
 
         // Even title-only placeholder changes for an empty title are tied to
@@ -1972,6 +1992,7 @@ mod tests {
             .edit_node(
                 edited,
                 NodeEdit {
+                    blueprint: None,
                     kind: Some(NodeKind::Note),
                     title: Some("Replacement".to_string()),
                     body: Some("replacement body".to_string()),
@@ -2036,7 +2057,6 @@ mod tests {
         let edited = cache.get_or_update(graph.node(id).unwrap()).clone();
         assert_eq!(edited.title, "Edited");
         assert_eq!(edited.preview, "👨\u{200D}👩\u{200D}👧 界 · second");
-        assert_eq!(edited.body_lines, 2);
         assert_eq!(cache.rebuild_count(), 2);
 
         // Undo restores the pre-edit snapshot (same node id, older content):
@@ -2367,15 +2387,12 @@ mod tests {
         assert!(display.title.ends_with('…'));
         assert!(display.preview.chars().count() <= CARD_PREVIEW_MAX_CHARS);
         assert!(display.preview.len() <= CARD_PREVIEW_MAX_BYTES);
-        assert_eq!(display.body_chars, 1024 * 1024);
-        assert_eq!(display.body_lines, 1);
         let (inline_work, preview_work) = card_text_work();
         assert!(inline_work <= CARD_TITLE_MAX_CHARS + 1);
         assert!(
             preview_work <= CARD_PREVIEW_MAX_CHARS * 2,
             "preview prefix scanned {preview_work} chars of a 1 MiB body"
         );
-        assert!(card_body_metric_work() >= 1024 * 1024);
         let first_title = display.title.clone();
         let first_preview = display.preview.clone();
         assert_eq!(cache.rebuild_count(), 1);
@@ -2387,15 +2404,12 @@ mod tests {
             let again = cache.get_or_update(graph.node(id).unwrap());
             assert_eq!(again.title, first_title);
             assert_eq!(again.preview, first_preview);
-            assert_eq!(again.body_chars, 1024 * 1024);
         }
         assert_eq!(cache.rebuild_count(), 1);
         assert_eq!(card_cache_hits(), 50);
         assert_eq!(card_text_work(), (0, 0));
-        assert_eq!(card_body_metric_work(), 0);
 
-        // Real edits invalidate and refresh both the bounded prefix and
-        // metrics; nothing stale from the previous title/body survives.
+        // After an edit both the title and the bounded prefix refresh.
         graph
             .edit_node(
                 id,
@@ -2412,7 +2426,6 @@ mod tests {
         assert_eq!(display.preview, "Fresh body • updated");
         assert!(!display.title.contains('W'));
         assert!(!display.preview.contains("word"));
-        assert_eq!(display.body_chars, "Fresh body • updated".chars().count());
         assert_eq!(cache.rebuild_count(), 2);
     }
 

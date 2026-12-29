@@ -10,7 +10,8 @@
 //! instruction may contain `{{name}}` parameters, where `name` consists of
 //! ASCII letters, digits, and underscores. Values are substituted literally
 //! once in a single pass. Image references such as `{{image:1}}` and unrelated
-//! brace syntax are left untouched.
+//! brace syntax are left untouched. Custom-node code is included verbatim and
+//! never scanned for placeholders.
 //!
 //! Preparation is bounded before allocating expanded prompt text or copying
 //! image payloads: selected workflow text plus input values are capped at
@@ -25,7 +26,7 @@ use std::fmt::{self, Write as _};
 use anyhow::{Result, anyhow, bail};
 
 use crate::agent::{Access, Attachment};
-use crate::graph::{Graph, ImageId, ImageMediaType, Node, NodeId, NodeKind, StoredImage};
+use crate::graph::{Edge, Graph, ImageId, ImageMediaType, Node, NodeId, NodeKind, StoredImage};
 
 // Keep these in step with the agent's request limits in `agent.rs`.
 const MAX_IMAGES: usize = 16;
@@ -60,6 +61,9 @@ struct Scope<'a> {
     /// Incoming prerequisite positions per selected node, sorted ascending by
     /// dependency-order position. Indices refer to `nodes`.
     prerequisites: Vec<Vec<usize>>,
+    /// Named wires between selected nodes, in original graph order with
+    /// zero-based positions local to this workflow.
+    connections: Vec<(&'a Edge, usize, usize)>,
     /// `true` when compiling the whole saved canvas.
     whole_canvas: bool,
     /// The selected target function, if any.
@@ -289,7 +293,13 @@ fn select_scope<'a>(graph: &'a Graph, target: Option<NodeId>) -> Result<Scope<'a
             }
         }
         validate_selected_nodes(&nodes, graph, Some(target_id))?;
-        Ok(build_scope(nodes, &incoming, false, Some(target_node)))
+        Ok(build_scope(
+            nodes,
+            graph.edges(),
+            &incoming,
+            false,
+            Some(target_node),
+        ))
     } else {
         if graph.nodes().is_empty() {
             bail!(
@@ -311,12 +321,13 @@ fn select_scope<'a>(graph: &'a Graph, target: Option<NodeId>) -> Result<Scope<'a
             );
         }
         validate_selected_nodes(&nodes, graph, None)?;
-        Ok(build_scope(nodes, &incoming, true, None))
+        Ok(build_scope(nodes, graph.edges(), &incoming, true, None))
     }
 }
 
 fn build_scope<'a>(
     nodes: Vec<&'a Node>,
+    edges: &'a [Edge],
     incoming: &HashMap<NodeId, Vec<NodeId>>,
     whole_canvas: bool,
     target: Option<&'a Node>,
@@ -336,7 +347,19 @@ fn build_scope<'a>(
                 .filter_map(|from| position_by_id.get(from).copied())
                 .collect();
             list.sort_unstable();
+            list.dedup();
             list
+        })
+        .collect();
+    let connections = edges
+        .iter()
+        .filter(|edge| edge.has_ports())
+        .filter_map(|edge| {
+            Some((
+                edge,
+                *position_by_id.get(&edge.from)?,
+                *position_by_id.get(&edge.to)?,
+            ))
         })
         .collect();
     let target_position = target.map(|target_node| {
@@ -348,6 +371,7 @@ fn build_scope<'a>(
     Scope {
         nodes,
         prerequisites,
+        connections,
         whole_canvas,
         target,
         target_position,
@@ -559,6 +583,16 @@ fn selected_text_bytes(graph: &Graph, scope: &Scope<'_>) -> Result<usize> {
     for node in &scope.nodes {
         add(node.title.len())?;
         add(node.body.len())?;
+        if let Some(blueprint) = &node.blueprint {
+            add(blueprint.code.len())?;
+            for pin in blueprint.inputs.iter().chain(&blueprint.outputs) {
+                add(pin.len())?;
+            }
+        }
+    }
+    for (edge, _, _) in &scope.connections {
+        add(edge.output.as_deref().map_or(0, str::len))?;
+        add(edge.input.as_deref().map_or(0, str::len))?;
     }
     Ok(total)
 }
@@ -993,6 +1027,14 @@ fn render_prompt(
     }
     writer.push_str("\n")?;
 
+    if !scope.connections.is_empty() {
+        writer.push_str("## Port connections\n\n")?;
+        for &(edge, source, target) in &scope.connections {
+            writer.write_parts(|sink| edge.write_connection(sink, source + 1, target + 1))?;
+        }
+        writer.push_str("\n")?;
+    }
+
     writer.push_str("## Workflow nodes\n\n")?;
     let mut image_cursor = 0usize;
     for (index, node) in scope.nodes.iter().enumerate() {
@@ -1028,6 +1070,10 @@ fn render_prompt(
         }
         if !fields.body_metrics[index].ends_with_newline {
             writer.push_str("\n")?;
+        }
+
+        if let Some(blueprint) = &node.blueprint {
+            writer.write_parts(|sink| blueprint.write_brief(sink))?;
         }
 
         let has_node_images = image_plan
@@ -1561,6 +1607,121 @@ mod tests {
         assert!(guard_pos < helper_pos && helper_pos < target_pos);
         let _ = (system_image, helper_image, _target_image);
         assert_eq!(graph, original, "prepare must not mutate the graph");
+    }
+
+    #[test]
+    fn custom_nodes_keep_literal_code_and_only_the_selected_connections() {
+        use crate::graph::{Blueprint, NodeEdit};
+
+        let mut graph = Graph::new();
+        let mut add = |title: &str, text: &str, code: &str| {
+            let id = graph
+                .add_node(NodeKind::Function, title, text, 0., 0.)
+                .unwrap();
+            graph
+                .edit_node(
+                    id,
+                    NodeEdit {
+                        blueprint: Some(Some(Blueprint {
+                            inputs: vec!["x".into(), "y".into()],
+                            outputs: vec!["a".into(), "b".into()],
+                            code: code.into(),
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            id
+        };
+        let reverse = "return function(input) return {a = input.y, b = input.x} end";
+        add("Unrelated", "Outside selection", reverse);
+        let source = add(
+            "Source",
+            "Make {{item}}.",
+            "return function(input) return {a = '{{item}}', b = '{{only_code}}'} end",
+        );
+        let target = add("Target", "Swap the outputs.", reverse);
+        let downstream = add(
+            "Later",
+            "Outside selection",
+            "return function(input) return {a = 'private'} end",
+        );
+        graph.connect(source, target).unwrap();
+        graph
+            .connect_ports(source, Some("b".into()), target, Some("y".into()))
+            .unwrap();
+        graph.connect(target, downstream).unwrap();
+
+        assert_eq!(parameters(&graph, Some(target)).unwrap(), ["item"]);
+        let values = inputs(&[("item", "labels")]);
+        for mode in [Access::Ask, Access::Build] {
+            let prepared = prepare(&graph, Some(target), &values, mode).unwrap();
+            assert_eq!(prepared.node_count, 2);
+            let prompt = prepared.prompt;
+            assert!(prompt.contains("Make labels."));
+            assert!(prompt.contains("'{{item}}', b = '{{only_code}}'"));
+            assert!(prompt.contains("Inputs: `x`, `y`"));
+            assert!(prompt.contains("Outputs: `a`, `b`"));
+            assert!(prompt.contains("Node 1 output `a` → Node 2 input `x`"));
+            assert!(prompt.contains("Node 1 output `b` → Node 2 input `y`"));
+            assert!(!prompt.contains("depends on 1, 1"));
+            assert!(!prompt.contains("Node 3"));
+            assert!(!prompt.contains("private"));
+            assert!(!prompt.contains("Outside selection"));
+        }
+        let whole = prepare(&graph, None, &values, Access::Ask).unwrap();
+        assert!(
+            whole
+                .prompt
+                .contains("Node 3 output `a` → Node 4 input `x`")
+        );
+        assert!(whole.prompt.contains("private"));
+    }
+
+    #[test]
+    fn selected_source_counts_toward_workflow_input_and_prompt_limits() {
+        use crate::graph::{Blueprint, NodeEdit};
+
+        let mut graph = Graph::new();
+        let mut last = None;
+        // Each newline contributes four extra bytes of Markdown indentation.
+        for number in 1..=MAX_INPUT_BYTES / Blueprint::MAX_CODE_BYTES {
+            let id = graph
+                .add_node(NodeKind::Function, "Test", "Check source", 0., 0.)
+                .unwrap();
+            graph
+                .edit_node(
+                    id,
+                    NodeEdit {
+                        blueprint: Some(Some(Blueprint {
+                            inputs: vec![],
+                            outputs: vec![],
+                            code: format!("--{}x", "\n".repeat(Blueprint::MAX_CODE_BYTES - 3)),
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            last = Some(id);
+            if number == 32 {
+                assert!(parameters(&graph, None).is_ok());
+                let err = prepare(&graph, None, &BTreeMap::new(), Access::Ask).unwrap_err();
+                assert!(err.to_string().contains("prompt limit"), "{err}");
+            }
+        }
+        assert!(
+            parameters(&graph, None)
+                .unwrap_err()
+                .to_string()
+                .contains("input limit")
+        );
+        assert!(
+            prepare(&graph, None, &BTreeMap::new(), Access::Build)
+                .unwrap_err()
+                .to_string()
+                .contains("input limit")
+        );
+        assert!(prepare(&graph, last, &BTreeMap::new(), Access::Ask).is_ok());
     }
 
     #[test]

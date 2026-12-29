@@ -87,7 +87,7 @@ const SOURCES: [SourceInfo; SOURCE_COUNT] = [
         kicker: "LOCAL ENDPOINT",
         title: "Local via Pi",
         route: "OpenAI-compatible · /v1",
-        guidance: "A separate OpenAI-compatible server routed through Pi. Point it at a base URL that includes /v1, for example Ollama, LM Studio, or llama.cpp. Its base URL and optional key-env name live in the Local endpoint panel.",
+        guidance: "Connect an OpenAI-compatible server such as Ollama, LM Studio, or llama.cpp through Pi. Include /v1 in the base URL.",
         empty: "The endpoint answered, but listed no models. Check that the server has models loaded, then press Refresh, or enter a custom model ID below.",
         failure: "Could not discover models from this endpoint. Check that the server is running and that the base URL includes /v1 when your server expects it, then press Refresh, or enter a custom model ID below.",
     },
@@ -96,7 +96,7 @@ const SOURCES: [SourceInfo; SOURCE_COUNT] = [
         kicker: "PI REGISTRY",
         title: "Configured Pi models",
         route: "includes local Loom models",
-        guidance: "Lists the models already configured in Pi, including your hosted Loom local models and any other Pi providers. Nothing needs to be added or re-entered here: pick a model and apply. This is separate from the local OpenAI-compatible endpoint.",
+        guidance: "Use models from your Pi configuration, including local models hosted by Loom.",
         empty: "Pi reported no configured models. Check your Pi configuration, then press Refresh, or enter a custom model ID below.",
         failure: "Pi could not list its configured models. Confirm Pi is installed and its configuration is valid, then press Refresh, or enter a custom model ID below.",
     },
@@ -105,7 +105,7 @@ const SOURCES: [SourceInfo; SOURCE_COUNT] = [
         kicker: "OPENCODE",
         title: "OpenCode",
         route: "local CLI session",
-        guidance: "Shows the models exposed by your local OpenCode setup. If the list is empty or unavailable, make sure OpenCode is installed, signed in, and has a provider configured, then press Refresh.",
+        guidance: "Use your OpenCode sign-in and configured providers. Refresh the list after making changes in OpenCode.",
         empty: "OpenCode returned no models. Check your OpenCode provider and login setup, then press Refresh, or enter a custom model ID below.",
         failure: "OpenCode could not list models. Check that it is installed and signed in, then press Refresh, or enter a custom model ID below.",
     },
@@ -114,7 +114,7 @@ const SOURCES: [SourceInfo; SOURCE_COUNT] = [
         kicker: "CODEX / CHATGPT",
         title: "ChatGPT via Codex",
         route: "Codex default + catalog",
-        guidance: "Reads the models available through your Codex sign-in. Codex discovery includes a default choice that lets Codex pick the account default; the remaining entries come from its model catalog. No chat request is sent from this picker.",
+        guidance: "Use your Codex sign-in. Choose the default to let Codex pick the model for your account.",
         empty: "Codex returned no models. Check your Codex setup and run codex login if needed, then press Refresh, or enter a custom model ID below.",
         failure: "Codex could not provide its model list. Check that the Codex CLI is installed and signed in with codex login, then press Refresh, or enter a custom model ID below.",
     },
@@ -998,20 +998,15 @@ impl Picker {
             .border_b_1()
             .border_color(solid(d::LINE_SUBTLE))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(0.))
-                    .child(overline(&mono, "AERO // MODELS", solid(d::TERTIARY)))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid(d::TEXT))
-                            .truncate()
-                            .child("Choose a model"),
-                    ),
+                v_flex().flex_1().min_w_0().gap(px(0.)).child(
+                    div()
+                        .text_size(px(18.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(solid(d::TEXT))
+                        .truncate()
+                        .child("Choose a model"),
+                ),
             )
             .child(
                 h_flex()
@@ -1054,9 +1049,36 @@ impl Picker {
             )
     }
 
+    /// Keep the source switcher visible above the model list when the
+    /// navigation column would squeeze the search and endpoint fields.
+    fn render_source_tabs(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .w_full()
+            .gap(px(4.))
+            .children(SOURCES.iter().enumerate().map(|(index, info)| {
+                let source = info.source;
+                let label = match source {
+                    Source::Local => "Local via Pi",
+                    Source::Pi => "Pi",
+                    Source::OpenCode => "OpenCode",
+                    Source::OpenAI => "Codex",
+                };
+                let tone = if self.source == source {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                };
+                skin::button(("picker-source", index), label, tone)
+                    .flex_1()
+                    .px(px(6.))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.choose_source(source, window, cx);
+                    }))
+            }))
+    }
+
     fn render_source_rail(&self, cx: &mut Context<Self>, compact: bool) -> Div {
-        let mono = cx.theme().mono_font_family.clone();
-        let active_index = source_index(self.source);
         let active_info = info_for(self.source);
         let nav_w = if compact { 204. } else { 224. };
 
@@ -1082,16 +1104,6 @@ impl Picker {
                 base.bg(solid(d::SELECTED))
                     .border_color(solid(d::ACCENT_BORDER))
                     .cursor_default()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .top(px(8.))
-                            .bottom(px(8.))
-                            .w(px(2.))
-                            .rounded_r(px(2.))
-                            .bg(solid(d::ACCENT)),
-                    )
             } else {
                 base.bg(solid(d::PANEL))
                     .border_color(solid(d::PANEL))
@@ -1102,7 +1114,6 @@ impl Picker {
             row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.choose_source(source, window, cx);
             }))
-            .child(skin::led(if is_selected { d::ACCENT } else { d::TERTIARY }))
             .child(
                 v_flex()
                     .flex_1()
@@ -1156,27 +1167,13 @@ impl Picker {
                             .gap(px(4.))
                             .p(px(8.))
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .justify_between()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .px(px(6.))
-                                    .pt(px(4.))
-                                    .pb(px(4.))
-                                    .child(overline(&mono, "SOURCES", solid(d::TERTIARY)))
-                                    .child(
-                                        div()
-                                            .font_family(mono.clone())
-                                            .text_size(px(11.))
-                                            .line_height(px(15.))
-                                            .text_color(solid(d::TERTIARY))
-                                            .child(format!(
-                                                "{:02} / {:02}",
-                                                active_index + 1,
-                                                SOURCE_COUNT
-                                            )),
-                                    ),
+                                div()
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(solid(d::SECONDARY))
+                                    .child("Providers"),
                             )
                             .children(cards)
                             .child(
@@ -1188,50 +1185,14 @@ impl Picker {
                                     .bg(solid(d::LINE_SUBTLE)),
                             )
                             .child(
-                                v_flex()
+                                div()
                                     .w_full()
-                                    .gap(px(6.))
-                                    .px(px(6.))
-                                    .pb(px(6.))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .justify_between()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(overline(
-                                                &mono,
-                                                "ROUTING NOTES",
-                                                solid(d::TERTIARY),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .font_family(mono.clone())
-                                                    .text_size(px(11.))
-                                                    .line_height(px(15.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(solid(d::TERTIARY))
-                                                    .child("LIST ONLY"),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .text_size(px(12.5))
-                                            .line_height(px(17.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(solid(d::TEXT))
-                                            .child(active_info.title),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .text_size(px(11.5))
-                                            .line_height(px(17.))
-                                            .text_color(solid(d::SECONDARY))
-                                            .child(active_info.guidance),
-                                    ),
+                                    .px(px(10.))
+                                    .pb(px(8.))
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(solid(d::SECONDARY))
+                                    .child(active_info.guidance),
                             ),
                     ),
             )
@@ -1254,20 +1215,24 @@ impl Picker {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .child(self.render_display(
-                cx,
-                pane.check,
-                pane.target,
-                pane.filtered.len(),
-                layout.compact,
-            ))
-            .child(self.render_endpoint(
-                window,
-                cx,
-                pane.check,
-                layout.compact,
-                layout.stack_endpoint,
-            ))
+            .when(window.viewport_size().height >= px(580.), |panel| {
+                panel.child(self.render_display(
+                    cx,
+                    pane.check,
+                    pane.target,
+                    pane.filtered.len(),
+                    layout.compact,
+                ))
+            })
+            .when(self.source == Source::Local, |panel| {
+                panel.child(self.render_endpoint(
+                    window,
+                    cx,
+                    pane.check,
+                    layout.compact,
+                    layout.stack_endpoint,
+                ))
+            })
             .child(self.render_browser(
                 window,
                 cx,
@@ -1291,26 +1256,22 @@ impl Picker {
         let status = self.status_view(check, filtered_count);
         let gutter = if compact { 12. } else { 16. };
 
-        let (kicker, name, route, name_color) = match target {
+        let (name, route, name_color) = match target {
             Some(target) => (
-                if target.is_custom {
-                    "TARGET // CUSTOM ID"
-                } else {
-                    "TARGET"
-                },
                 model_label(&target.model).to_string(),
-                if target.model.id.trim().is_empty() {
-                    format!("{} / configured default", info.kicker)
+                if target.is_custom {
+                    format!("{} · Custom model ID", info.title)
+                } else if target.model.id.trim().is_empty() {
+                    format!("{} · Configured default", info.title)
                 } else {
-                    format!("{} / {}", info.kicker, target.model.id)
+                    format!("{} · {}", info.title, target.model.id)
                 },
                 d::TEXT,
             ),
             None => (
-                "TARGET",
-                "No model selected".to_string(),
-                format!("Choose from {} or type an ID.", info.title),
-                d::SECONDARY,
+                info.title.to_string(),
+                "Choose a model below or enter its ID.".to_string(),
+                d::TEXT,
             ),
         };
 
@@ -1329,15 +1290,6 @@ impl Picker {
                     .flex_1()
                     .min_w_0()
                     .gap(px(0.))
-                    .child(overline(
-                        &mono,
-                        kicker,
-                        if target.is_some() {
-                            solid(d::ACCENT)
-                        } else {
-                            solid(d::TERTIARY)
-                        },
-                    ))
                     .child(
                         div()
                             .text_size(px(18.))
@@ -1460,15 +1412,8 @@ impl Picker {
 
         let dot = if check.is_valid() {
             d::SUCCESS
-        } else if self.source == Source::Local {
+        } else {
             d::DANGER
-        } else {
-            d::WARNING
-        };
-        let (note, note_color) = if self.source != Source::Local && !check.is_valid() {
-            ("LAST VALID KEPT", d::WARNING)
-        } else {
-            ("NO INFERENCE", d::TERTIARY)
         };
 
         let base_field = EndpointField {
@@ -1546,8 +1491,8 @@ impl Picker {
                             .text_size(px(11.))
                             .line_height(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid(note_color))
-                            .child(note),
+                            .text_color(solid(d::TERTIARY))
+                            .child("Discovery only"),
                     ),
             )
             .child(fields)
@@ -1634,7 +1579,7 @@ impl Picker {
                     d::ACCENT,
                     format!("DISCOVERING {}", info.kicker),
                     format!(
-                        "Asking {} for its model list in the background. The picker stays responsive, no inference is sent, and a custom model ID below works immediately.",
+                        "Looking for models from {}. You can enter a model ID now.",
                         info.title
                     ),
                     None,
@@ -1646,10 +1591,8 @@ impl Picker {
                     Some(
                         self.error
                             .as_deref()
-                            .map(|error| format!("DETAIL // {}", compact_error(error)))
-                            .unwrap_or_else(|| {
-                                "DETAIL // No further details were returned.".to_string()
-                            }),
+                            .map(compact_error)
+                            .unwrap_or_else(|| "No further details were returned.".to_string()),
                     ),
                 ),
                 Phase::Ready => (
@@ -1969,9 +1912,8 @@ impl Picker {
                     d::WARNING,
                     d::SECONDARY,
                     format!(
-                        "Ready to apply {} · {}. Local edits not saved; last valid endpoint kept.",
-                        model_label(&target.model),
-                        info.title
+                        "Ready to use {}. Your last valid local endpoint will be kept.",
+                        truncate_chars(model_label(&target.model), 32)
                     ),
                 )
             } else if target.is_custom {
@@ -1985,9 +1927,8 @@ impl Picker {
                     d::SUCCESS,
                     d::SECONDARY,
                     format!(
-                        "Ready to apply {} · {}",
-                        model_label(&target.model),
-                        info.title
+                        "Ready to use {}",
+                        truncate_chars(model_label(&target.model), 40)
                     ),
                 )
             }
@@ -2072,7 +2013,9 @@ impl Render for Picker {
         let gutter = if compact { 12. } else { 16. };
         let nav_w = if compact { 204. } else { 224. };
         let gap = if compact { 12. } else { 16. };
-        let stack_endpoint = viewport.width - px(2. * gutter + nav_w + gap) < px(700.);
+        let tabs = viewport.width < px(790.) || viewport.height < px(640.);
+        let nav = if tabs { 0. } else { nav_w + gap };
+        let stack_endpoint = viewport.width - px(2. * gutter + nav) < px(700.);
         let pane = RightPane {
             check: &check,
             target: target.as_ref(),
@@ -2082,6 +2025,32 @@ impl Render for Picker {
         let pane_layout = PaneLayout {
             compact,
             stack_endpoint,
+        };
+
+        let right = self.render_right(window, cx, &pane, pane_layout);
+        let body = if tabs {
+            let models = if self.source == Source::Local {
+                let scroll = skin::pane_scroll("local-models", 0, window, cx);
+                let height = if stack_endpoint { 510. } else { 440. };
+                skin::pane_deck(Some(&scroll), gap, [("", right, height)])
+            } else {
+                right
+            };
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap(px(8.))
+                .child(self.render_source_tabs(cx))
+                .child(models)
+        } else {
+            skin::pane_deck(
+                None,
+                gap,
+                [
+                    ("Sources", self.render_source_rail(cx, compact), 0.),
+                    ("Models", right, 0.),
+                ],
+            )
         };
 
         skin::shell()
@@ -2095,19 +2064,7 @@ impl Render for Picker {
                 this.emit_close(cx);
             }))
             .child(self.render_header(cx, compact))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .gap(px(gap))
-                    .px(px(gutter))
-                    .py(px(if compact { 10. } else { 12. }))
-                    .child(self.render_source_rail(cx, compact))
-                    .child(self.render_right(window, cx, &pane, pane_layout)),
-            )
+            .child(body.px(px(gutter)).py(px(if compact { 10. } else { 12. })))
             .child(self.render_footer(cx, &check, target.as_ref(), compact))
     }
 }

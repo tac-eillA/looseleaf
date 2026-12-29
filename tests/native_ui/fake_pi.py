@@ -115,7 +115,8 @@ def main():
         "Interpret the attached hand-drawn sketch" in prompt
         and "Do NOT use any tools" in prompt
     )
-    record["kind"] = "proposal" if is_capture else "unexpected"
+    is_node = prompt.startswith("Generate a single LuaJIT 2.1 node")
+    record["kind"] = "proposal" if is_capture else ("node" if is_node else "unexpected")
     record["prompt"] = prompt
     record["prompt_chars"] = len(prompt)
 
@@ -150,7 +151,7 @@ def main():
 
     append_log(os.environ["AERO_FAKE_PI_LOG"], record)
 
-    if record["kind"] != "proposal":
+    if record["kind"] not in ("proposal", "node"):
         emit(
             {
                 "type": "message_end",
@@ -164,7 +165,10 @@ def main():
         )
         return 0
 
-    text = json.dumps(PROPOSAL)
+    text = (
+        "return function(input) return { total = input.a + input.b } end"
+        if is_node else json.dumps(PROPOSAL)
+    )
     emit({"type": "message_start", "message": {"role": "assistant", "content": []}})
     emit(
         {

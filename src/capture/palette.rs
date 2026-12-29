@@ -15,7 +15,6 @@ pub const GRAPH: u32 = d::GRAPH;
 pub const NODE: u32 = d::NODE;
 pub const SUNKEN: u32 = d::SUNKEN;
 pub const LINE: u32 = d::LINE;
-pub const LINE_SUBTLE: u32 = d::LINE_SUBTLE;
 pub const TEXT: u32 = d::TEXT;
 pub const SECONDARY: u32 = d::SECONDARY;
 pub const TERTIARY: u32 = d::TERTIARY;

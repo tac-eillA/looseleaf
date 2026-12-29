@@ -1,7 +1,6 @@
 //! Application shell for aero.
 //!
-//! `AeroApp` owns the window's top-level view: the chrome header, the LCD
-//! status strip, the central Graph / Chat / model-picker panels, modal
+//! `AeroApp` owns the window's top-level view: the header, the central Graph / Chat / model-picker panels, modal
 //! dialogs, and all orchestration between `store`, `editor`, `agent` and the
 //! UI. Panel rendering lives in sibling modules under `src/app/`.
 
@@ -13,6 +12,7 @@ mod chrome;
 mod dialogs;
 mod graph_tab;
 mod key_guard;
+mod library;
 mod persist;
 mod state;
 mod ui;
@@ -303,6 +303,9 @@ pub struct AeroApp {
     rail_dialog_open_state: bool,
     recents: Vec<PathBuf>,
     workspace_menu_open: bool,
+    rail_hidden: bool,
+    narrow_rail_open: bool,
+    focus_rail_toggle: FocusHandle,
     /// Scroll position for the workspace menu's bounded recent list.
     workspace_menu_scroll: ScrollHandle,
     /// Monotonic id of the newest async workspace load; stale loads are ignored.
@@ -333,6 +336,7 @@ pub struct AeroApp {
     view: MainView,
     return_tab: Tab,
     picker: Option<Entity<Picker>>,
+    library_after_picker: Option<Box<library::Library>>,
     picker_sub: Option<Subscription>,
     /// The model picker was opened by Dictate when no model was selected;
     /// choosing a model proceeds to Dictate instead of staying on the tab.
@@ -515,6 +519,9 @@ impl AeroApp {
             rail_dialog_open_state: false,
             recents: Vec::new(),
             workspace_menu_open: false,
+            rail_hidden: false,
+            narrow_rail_open: false,
+            focus_rail_toggle: cx.focus_handle().tab_stop(true),
             workspace_menu_scroll: ScrollHandle::new(),
             workspace_load_seq: 0,
             chat_write_seq: 0,
@@ -530,6 +537,7 @@ impl AeroApp {
             view: MainView::Tab(Tab::Graph),
             return_tab: Tab::Graph,
             picker: None,
+            library_after_picker: None,
             picker_sub: None,
             dictate_after_picker: false,
             dictate: None,
@@ -997,21 +1005,12 @@ impl AeroApp {
         }
         match result {
             Ok(models) if !models.is_empty() => {
-                let count = models.len();
                 self.model = models[0].clone();
                 self.model_attention = false;
                 if let Err(err) = self.persist_prefs(cx) {
                     self.error(
                         format!(
                             "Using {} for now, but the choice couldn't be saved: {err:#}",
-                            model_display_label(&self.model)
-                        ),
-                        cx,
-                    );
-                } else if count > 1 {
-                    self.info(
-                        format!(
-                            "Found {count} Pi models. Using {} — click the model chip to choose another.",
                             model_display_label(&self.model)
                         ),
                         cx,
@@ -1236,6 +1235,7 @@ impl AeroApp {
     /// Drop the picker entity/subscription and every pending continuation
     /// without touching `view` or focus.
     fn discard_picker(&mut self) {
+        self.library_after_picker = None;
         self.picker_sub = None;
         self.picker = None;
         self.dictate_after_picker = false;
@@ -1265,6 +1265,9 @@ impl AeroApp {
     }
 
     fn close_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(library) = self.library_after_picker.take() {
+            self.modal = Some(Modal::Library(library));
+        }
         self.selection_after_picker = false;
         self.action_after_picker = None;
         if self.view == MainView::Picker {
@@ -1424,7 +1427,6 @@ impl AeroApp {
                 if self.view == MainView::Dictate || self.dictate.is_some() {
                     self.close_dictate(cx);
                     self.refocus_active_panel(cx);
-                    self.info("Closed Dictate without changing the graph.", cx);
                 }
             }
         }
@@ -1686,7 +1688,6 @@ impl AeroApp {
                 if self.is_selecting() {
                     self.close_selection(cx);
                     self.refocus_active_panel(cx);
-                    self.info("Closed the captured region without changing the graph.", cx);
                 }
             }
             SelectionEvent::ChooseModel => {
@@ -1810,7 +1811,6 @@ impl AeroApp {
         } else {
             self.close_selection(cx);
             self.focus_active_panel_in(window, cx);
-            self.info("Closed the captured region without changing the graph.", cx);
         }
     }
 
@@ -1850,6 +1850,9 @@ impl AeroApp {
                 && next < self.recents.len().min(self.focus_workspace_rows.len())
             {
                 self.workspace_menu_scroll.scroll_to_item(next);
+            }
+            if let Some(Modal::Library(library)) = self.modal.as_ref() {
+                library.reveal_focus(&handles[next], self, cx);
             }
             handles[next].focus(window);
         }
@@ -2099,6 +2102,17 @@ impl AeroApp {
         }
         if self.modal.is_some() {
             self.dismiss_modal(window, cx);
+            return;
+        }
+        if self.view == MainView::Tab(Tab::Chat) && self.chat_render.close_history() {
+            self.focus_active_panel_in(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.narrow_rail_open {
+            self.narrow_rail_open = false;
+            self.focus_active_panel_in(window, cx);
+            cx.notify();
             return;
         }
         if self.view == MainView::Picker {
@@ -3009,6 +3023,16 @@ fn short_activity(text: &str) -> String {
 impl Render for AeroApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_handle = Some(window.window_handle());
+        if window.viewport_size().width >= px(d::SIDEBAR_BREAKPOINT)
+            || self.view != MainView::Tab(Tab::Graph)
+        {
+            self.narrow_rail_open = false;
+        }
+        if window.viewport_size().width >= px(d::SIDEBAR_BREAKPOINT)
+            || self.view != MainView::Tab(Tab::Chat)
+        {
+            self.chat_render.close_history();
+        }
         // Never leave a hidden workspace-menu backdrop/guard mounted behind a
         // modal or rail dialog: it would consume presses meant for the modal.
         if self.modal.is_some() || self.rail_dialog_open(cx) {
@@ -3109,9 +3133,8 @@ impl Render for AeroApp {
             .text_color(chrome::col(d::TEXT))
             .overflow_hidden()
             .child(self.render_header(window, cx))
-            .child(self.render_status_strip(window, cx))
-            .child(main)
-            .child(self.render_footer(window, cx));
+            .children(self.render_status_strip())
+            .child(main);
 
         root = root.child(shell);
         if let Some(overlay) = self.render_canvas_busy_overlay(cx) {

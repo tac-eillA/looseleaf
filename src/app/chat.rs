@@ -11,15 +11,15 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::ActiveTheme as _;
 use gpui_component::input::InputState;
+use gpui_component::{ActiveTheme as _, tooltip::Tooltip};
 
 use aero::canvases::{CanvasBook, CanvasGraph, GraphRevision, LoadedCanvasGraph};
 use aero::design as d;
 
 use crate::agent;
 use crate::graph::Graph;
-use crate::icons::{UiIcon, icon};
+use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
 use crate::store::{
     AgentContext, ContextLimits, Conversation, ConversationId, ConversationSummary, EntryKind,
@@ -36,8 +36,6 @@ use super::persist;
 use super::state::*;
 use super::ui::{self, AeroStyled as _};
 
-const TRANSCRIPT_EMPTY_HEADING: &str = "Ready when you are";
-const COMPOSER_PLACEHOLDER: &str = "Ask about this workspace or describe a change…";
 const MEMORY_PLACEHOLDER: &str =
     "Notes for aero about this workspace — conventions, goals, commands, what to avoid…";
 
@@ -926,6 +924,10 @@ fn elide_cache_hash(
 /// Bounded rendering caches for the chat tab: a variable-height virtual list,
 /// lightweight row metadata and bounded parsed-markdown/sidebar-elision caches.
 pub(super) struct ChatRenderState {
+    // Keep the wide preference independent of the compact history view, so
+    // resizing through the breakpoint never silently changes the preference.
+    sidebar_collapsed: bool,
+    history_open: bool,
     transcript_list: ListState,
     transcript: RefCell<TranscriptRenderCache>,
     sidebar_elide: RefCell<SidebarElideCache>,
@@ -934,10 +936,17 @@ pub(super) struct ChatRenderState {
 impl ChatRenderState {
     pub(super) fn new() -> Self {
         Self {
+            sidebar_collapsed: false,
+            history_open: false,
             transcript_list: ListState::new(0, ListAlignment::Bottom, px(240.)),
             transcript: RefCell::new(TranscriptRenderCache::default()),
             sidebar_elide: RefCell::new(SidebarElideCache::default()),
         }
+    }
+
+    /// Dismiss the compact history screen without changing the desktop sidebar.
+    pub(super) fn close_history(&mut self) -> bool {
+        std::mem::take(&mut self.history_open)
     }
 
     /// Programmatically jump the real virtual transcript list to the bottom.
@@ -1310,22 +1319,14 @@ const PROSE_MEASURE_MAX: f32 = 680.0;
 const TURN_GAP: f32 = 26.0;
 /// Vertical rhythm between rows that belong to the same turn.
 const ROW_GAP: f32 = 8.0;
-/// Shell bands above/below main (header 48 + context strip 30 + footer 24).
-const SHELL_BANDS_HEIGHT: f32 = 48.0 + 30.0 + 24.0;
-/// Width reserved by the Ask/Build segmented control inside composer row 1.
-const COMPOSER_SEGMENT_RESERVED_WIDTH: f32 = 232.0;
-/// User bubble / action card border token (1px over `bg.user-bubble`).
-const USER_BUBBLE_BORDER: u32 = 0x303646;
-/// Inline-code background token from the brief (`#1B202A`).
-const INLINE_CODE_BG: u32 = 0x1B202A;
-/// Sidebar panel inset, row inset and trailing delete target.
-const SIDEBAR_PADDING: f32 = 12.0;
-const SIDEBAR_ROW_PAD_X: f32 = 10.0;
-const SIDEBAR_ROW_BORDER: f32 = 2.0;
-const SIDEBAR_ROW_GAP: f32 = 2.0;
-const SIDEBAR_DELETE_SIZE: f32 = 28.0;
-/// Sidebar meta row lead LED (6px) + gap (5px) that share the row with the text.
-const SIDEBAR_META_LEAD_WIDTH: f32 = 11.0;
+/// Fixed control budgets include the two 10px gaps in the composer.
+const COMPOSER_CONTROLS_WIDTH: f32 = 148. + 124. + 20.;
+const SIDEBAR_WIDTH: f32 = 222.;
+const SIDEBAR_PADDING: f32 = 10.;
+const SIDEBAR_ROW_PAD_X: f32 = 10.;
+const SIDEBAR_ROW_ICON: f32 = 16.;
+const SIDEBAR_ROW_GAP: f32 = 9.;
+const SIDEBAR_DELETE_SIZE: f32 = 30.;
 /// Gap between title, build badge and metadata in the chat toolbar.
 const TOOLBAR_GAP: f32 = 8.0;
 /// Minimum title budget kept when the toolbar metadata would otherwise win.
@@ -1348,22 +1349,16 @@ fn token_a(hex: u32, alpha: f32) -> Hsla {
 
 /// Pure, testable geometry for the chat tab at a given client size.
 ///
-/// The chat tab owns the 16/12px outer gutter, the 228/204px sidebar, the
-/// 760px reading column and the centered 760px composer. Compact mode begins
-/// below [`d::COMPACT_WIDTH`].
+/// The sidebar is flush with the shell. At narrow widths chat and history
+/// share the same space, so the transcript never becomes a narrow strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ChatLayout {
     compact: bool,
-    viewport_width: f32,
-    viewport_height: f32,
-    main_height: f32,
-    gutter_x: f32,
-    gutter_top: f32,
-    gutter_bottom: f32,
+    compact_history: bool,
+    sidebar_visible: bool,
+    short: bool,
     sidebar_width: f32,
     sidebar_text_width: f32,
-    sidebar_meta_text_width: f32,
-    gap: f32,
     column_width: f32,
     column_height: f32,
     content_box_max: f32,
@@ -1385,7 +1380,7 @@ struct ChatLayout {
     composer_inner_width: f32,
     composer_helper_width: f32,
     composer_row_gap: f32,
-    composer_row1_h: f32,
+    stacked_hint: bool,
     composer_input_min_h: f32,
     composer_input_line_h: f32,
     composer_input_pad_y: f32,
@@ -1397,21 +1392,18 @@ struct ChatLayout {
 }
 
 fn sidebar_row_text_width(sidebar_width: f32) -> f32 {
+    // One outer hairline, leading icon and trailing time / delete affordance.
     (sidebar_width
-        - 2.0 * SIDEBAR_PADDING
-        - 2.0 * SIDEBAR_ROW_PAD_X
-        - SIDEBAR_ROW_BORDER
+        - 1.
+        - 2. * SIDEBAR_PADDING
+        - SIDEBAR_ROW_PAD_X
+        - SIDEBAR_ROW_ICON
         - SIDEBAR_ROW_GAP
-        - SIDEBAR_DELETE_SIZE)
-        .max(0.0)
+        - SIDEBAR_DELETE_SIZE
+        - 8.)
+        .max(0.)
 }
 
-fn sidebar_meta_text_width(sidebar_width: f32) -> f32 {
-    (sidebar_row_text_width(sidebar_width) - SIDEBAR_META_LEAD_WIDTH).max(0.0)
-}
-
-/// Tight sidebar timestamp (`now`, `4m`, `2h`) so the full entry count stays
-/// legible in the compact 204px sidebar; the toolbar keeps the fuller wording.
 fn sidebar_time_label(timestamp_ms: u64) -> String {
     let full = relative_time(timestamp_ms);
     if full == "just now" {
@@ -1441,64 +1433,79 @@ fn toolbar_text_budgets(available: f32, badge_width: Option<f32>, meta_natural: 
     (title, meta)
 }
 
-fn chat_layout(viewport_width: f32, viewport_height: f32) -> ChatLayout {
+fn chat_layout(viewport_width: f32, viewport_height: f32, sidebar_collapsed: bool) -> ChatLayout {
     let compact = viewport_width < d::COMPACT_WIDTH;
-    let gutter_x = if compact { 12.0 } else { 16.0 };
-    let gutter_top = if compact { 10.0 } else { 12.0 };
-    let gutter_bottom = 8.0;
-    let sidebar_width = if compact { 204.0 } else { 228.0 };
-    let gap = if compact { 10.0 } else { 12.0 };
-    let column_width = (viewport_width - 2.0 * gutter_x - sidebar_width - gap).max(0.0);
-    let main_height = (viewport_height - SHELL_BANDS_HEIGHT).max(0.0);
-    let column_height = (main_height - gutter_top - gutter_bottom).max(0.0);
-
+    let compact_history = viewport_width < d::SIDEBAR_BREAKPOINT;
+    let sidebar_visible = !compact_history && !sidebar_collapsed;
+    let sidebar_width = if compact_history {
+        viewport_width
+    } else {
+        SIDEBAR_WIDTH
+    };
+    let column_width = (viewport_width - if sidebar_visible { sidebar_width } else { 0. }).max(0.);
+    let column_height = (viewport_height - d::HEADER_HEIGHT).max(0.);
+    let short = column_height < 500.;
     let content_box_max = column_width.min(READING_COLUMN_MAX);
-    let transcript_pad_x = if compact { 14.0 } else { 20.0 };
-    let transcript_top = if compact { 14.0 } else { 20.0 };
-    let transcript_bottom = if compact { 14.0 } else { 16.0 };
-    let content_inner_width = (content_box_max - 2.0 * transcript_pad_x).max(0.0);
+    let transcript_pad_x = if compact { 14. } else { 20. };
+    let transcript_top = if short { 10. } else { 20. };
+    let transcript_bottom = if short { 10. } else { 16. };
+    let content_inner_width = (content_box_max - 2. * transcript_pad_x).max(0.);
     let prose_max_width = content_inner_width.min(PROSE_MEASURE_MAX);
 
-    let toolbar_height = 44.0;
-    let toolbar_inner_width = content_inner_width;
+    let toolbar_height = if short { 42. } else { 52. };
+    let toolbar_inner_width = (content_inner_width
+        - if sidebar_visible {
+            0.
+        } else {
+            d::ICON_BUTTON + TOOLBAR_GAP
+        })
+    .max(0.);
 
     let composer_side_pad = transcript_pad_x;
-    let composer_width = READING_COLUMN_MAX.min((column_width - 2.0 * composer_side_pad).max(0.0));
-    let composer_pad_x = 12.0;
-    let composer_pad_y = 8.0;
-    let composer_inner_width = (composer_width - 2.0 * composer_pad_x).max(0.0);
-    let composer_helper_width =
-        (composer_inner_width - COMPOSER_SEGMENT_RESERVED_WIDTH - 8.0).max(0.0);
-    let composer_row_gap = 6.0;
-    let composer_row1_h = 28.0;
-    let composer_input_min_h = if compact { 40.0 } else { 44.0 };
-    let composer_input_line_h = if compact { 19.0 } else { 20.0 };
-    let composer_input_pad_y = if compact { 1.0 } else { 2.0 };
-    let composer_input_max_h = 144.0;
-    let composer_button_h = 32.0;
-    let composer_card_height = composer_pad_y * 2.0
-        + composer_row1_h
-        + composer_row_gap
+    let composer_width = READING_COLUMN_MAX.min((column_width - 2. * composer_side_pad).max(0.));
+    let composer_pad_x = 12.;
+    let composer_pad_y = if short { 8. } else { 12. };
+    let composer_inner_width = (composer_width - 2. * composer_pad_x - 2.).max(0.);
+    let stacked_hint = composer_inner_width < COMPOSER_CONTROLS_WIDTH + 340.;
+    let composer_helper_width = if stacked_hint {
+        composer_inner_width
+    } else {
+        composer_inner_width - COMPOSER_CONTROLS_WIDTH
+    };
+    let composer_row_gap = if short { 6. } else { 10. };
+    let composer_input_min_h = if short { 42. } else { 52. };
+    let composer_input_line_h = 21.;
+    let composer_input_pad_y = if short { 0. } else { 2. };
+    let composer_input_max_h = if short { 88. } else { 144. };
+    let composer_button_h = 32.;
+    let composer_card_height = 2.
+        + composer_pad_y * 2.
         + composer_input_min_h
         + composer_row_gap
-        + composer_button_h;
-    let composer_top_gap = 8.0;
-    let composer_bottom_pad = if compact { 12.0 } else { 16.0 };
+        + composer_button_h
+        + if stacked_hint {
+            16. + composer_row_gap
+        } else {
+            0.
+        };
+    let composer_top_gap = 8.;
+    let composer_bottom_pad = if short {
+        10.
+    } else if compact {
+        16.
+    } else {
+        24.
+    };
     let composer_block_height = composer_top_gap + composer_card_height + composer_bottom_pad;
-    let transcript_height = (column_height - toolbar_height - composer_block_height).max(0.0);
+    let transcript_height = (column_height - toolbar_height - composer_block_height).max(0.);
 
     ChatLayout {
         compact,
-        viewport_width,
-        viewport_height,
-        main_height,
-        gutter_x,
-        gutter_top,
-        gutter_bottom,
+        compact_history,
+        sidebar_visible,
+        short,
         sidebar_width,
         sidebar_text_width: sidebar_row_text_width(sidebar_width),
-        sidebar_meta_text_width: sidebar_meta_text_width(sidebar_width),
-        gap,
         column_width,
         column_height,
         content_box_max,
@@ -1508,7 +1515,13 @@ fn chat_layout(viewport_width: f32, viewport_height: f32) -> ChatLayout {
         content_inner_width,
         prose_max_width,
         user_bubble_fraction: if compact { 0.86 } else { 0.78 },
-        action_card_fraction: if compact { 0.9 } else { 0.82 },
+        action_card_fraction: if compact_history {
+            1.
+        } else if compact {
+            0.95
+        } else {
+            0.86
+        },
         toolbar_height,
         toolbar_inner_width,
         composer_side_pad,
@@ -1520,7 +1533,7 @@ fn chat_layout(viewport_width: f32, viewport_height: f32) -> ChatLayout {
         composer_inner_width,
         composer_helper_width,
         composer_row_gap,
-        composer_row1_h,
+        stacked_hint,
         composer_input_min_h,
         composer_input_line_h,
         composer_input_pad_y,
@@ -1534,46 +1547,9 @@ fn chat_layout(viewport_width: f32, viewport_height: f32) -> ChatLayout {
 
 // -- Small chat-only presentation helpers -----------------------------------
 
-/// 28px matte secondary button with a leading line icon (sidebar New / memory).
-fn sidebar_action_button(
-    id: impl Into<ElementId>,
-    kind: UiIcon,
-    label: &'static str,
-    cx: &App,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(28.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .rounded(px(d::RADIUS_CONTROL))
-        .border_1()
-        .border_color(token(d::LINE))
-        .bg(token(d::RAISED))
-        .text_color(token(d::TEXT))
-        .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(token(d::HOVER))
-                .border_color(token(d::LINE_STRONG))
-        })
-        .active(|style| {
-            style
-                .bg(token(d::SECONDARY_PRESSED))
-                .border_color(token(d::LINE))
-        })
-        .child(icon(kind, 14., token(d::SECONDARY)))
-        .child(
-            div()
-                .ui_font(cx)
-                .text_size(px(11.5))
-                .line_height(px(16.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
+fn chat_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 /// Quiet inline text action (action-prompt toggle) with a chevron icon.
@@ -1594,6 +1570,9 @@ fn quiet_text_button(
         .rounded(px(d::RADIUS_CONTROL))
         .text_color(token(d::SECONDARY))
         .cursor_pointer()
+        .focusable()
+        .tab_stop(true)
+        .focus(|style| style.shadow(skin::focus_ring()))
         .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
         .active(|style| style.bg(token(d::RAISED)))
         .child(icon(kind, 14., token(d::SECONDARY)))
@@ -1610,19 +1589,19 @@ fn quiet_text_button(
 fn stamp_text(text: String, cx: &App) -> Div {
     div()
         .flex_none()
-        .mono(cx)
-        .text_size(px(11.))
-        .line_height(px(15.))
+        .ui_font(cx)
+        .text_size(px(12.))
+        .line_height(px(16.))
         .text_color(token(d::TERTIARY))
         .child(text)
 }
 
-fn mono_tag(text: impl Into<SharedString>, color: u32, cx: &App) -> Div {
+fn chat_tag(text: impl Into<SharedString>, color: u32, cx: &App) -> Div {
     div()
         .flex_none()
-        .mono(cx)
-        .text_size(px(11.))
-        .line_height(px(15.))
+        .ui_font(cx)
+        .text_size(px(12.))
+        .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(token(color))
         .whitespace_nowrap()
@@ -1633,41 +1612,12 @@ fn state_tag(text: impl Into<SharedString>, color: u32, cx: &App) -> Div {
     div()
         .w_full()
         .min_w(px(0.))
-        .mono(cx)
-        .text_size(px(11.))
-        .line_height(px(15.))
+        .ui_font(cx)
+        .text_size(px(12.))
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(token(color))
         .child(text.into())
-}
-
-/// Crisp 2px focus ring matching `skin` buttons for focusable chat segments.
-fn chat_focus_ring() -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: token(d::FOCUS),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(2.),
-    }]
-}
-
-fn shortcut_kbd(label: &str, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .h(px(18.))
-        .px(px(5.))
-        .flex()
-        .items_center()
-        .rounded(px(d::RADIUS_TAG))
-        .border_1()
-        .border_color(token(d::LINE))
-        .bg(token(d::SUNKEN))
-        .mono(cx)
-        .text_size(px(10.5))
-        .line_height(px(15.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(token(d::SECONDARY))
-        .child(label.to_string())
 }
 
 impl AeroApp {
@@ -1679,85 +1629,61 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let layout = chat_layout(viewport.width / px(1.), viewport.height / px(1.));
+        let layout = chat_layout(
+            viewport.width / px(1.),
+            viewport.height / px(1.),
+            self.chat_render.sidebar_collapsed,
+        );
+        let root = div().size_full().min_h(px(0.)).flex().bg(token(d::SHELL));
         if self.workspace.is_none() {
-            return div()
-                .size_full()
-                .min_h(px(0.))
-                .px(px(layout.gutter_x))
-                .pt(px(layout.gutter_top))
-                .pb(px(layout.gutter_bottom))
-                .flex()
-                .child(self.render_chat_without_workspace(cx));
+            return root.child(self.render_chat_without_workspace(cx));
         }
-        div()
-            .size_full()
-            .min_h(px(0.))
-            .px(px(layout.gutter_x))
-            .pt(px(layout.gutter_top))
-            .pb(px(layout.gutter_bottom))
-            .flex()
-            .gap(px(layout.gap))
-            .child(self.render_chat_sidebar(window, cx, layout))
-            .child(self.render_chat_column(window, cx, layout))
+        if layout.compact_history && self.chat_render.history_open {
+            return root.child(self.render_chat_sidebar(window, cx, layout));
+        }
+        root.when(layout.sidebar_visible, |root| {
+            root.child(self.render_chat_sidebar(window, cx, layout))
+        })
+        .child(self.render_chat_column(window, cx, layout))
     }
 
     fn render_chat_without_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(10.))
             .p(px(24.))
+            .gap(px(12.))
+            .ui_font(cx)
+            .text_center()
+            .child(icon(UiIcon::FolderOpen, 34., token(d::ACCENT)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(skin::led(d::WARNING))
-                    .child(
-                        div()
-                            .mono(cx)
-                            .text_size(px(11.))
-                            .line_height(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(token(d::WARNING))
-                            .child("No workspace yet"),
-                    ),
-            )
-            .child(
-                div()
-                    .ui_font(cx)
-                    .text_size(px(20.))
-                    .line_height(px(24.))
+                    .mt(px(4.))
+                    .text_size(px(24.))
+                    .line_height(px(30.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(token(d::TEXT))
-                    .text_center()
-                    .child("Choose a workspace folder to start chatting"),
+                    .child("Open a project to chat"),
             )
             .child(
                 div()
-                    .max_w(px(470.))
-                    .text_center()
-                    .ui_font(cx)
-                    .text_size(px(13.))
-                    .line_height(px(20.))
+                    .max_w(px(380.))
+                    .text_size(px(14.))
+                    .line_height(px(21.))
                     .text_color(token(d::SECONDARY))
-                    .child("Chats, memory and graph autosave belong to a folder you trust. aero never falls back to a scratch folder or sends anything until you choose one and press Send."),
+                    .child("Choose a folder you trust. Each workspace keeps its own conversations and project instructions."),
             )
             .child(
-                div().mt(px(6.)).child(
-                    skin::button("chat-empty-choose", "Choose folder…", Tone::Primary).on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.choose_workspace_folder(window, cx);
-                        }),
-                    ),
-                ),
+                skin::button("chat-empty-choose", "Choose folder", Tone::Primary)
+                    .mt(px(8.))
+                    .focusable()
+                    .tab_stop(true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.choose_workspace_folder(window, cx);
+                    })),
             )
     }
 
@@ -1770,188 +1696,212 @@ impl AeroApp {
         let Some(ws) = self.workspace.as_ref() else {
             return div();
         };
-        let memory_chars = ws.memory.trim().chars().count();
-
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let has_memory = !ws.memory.trim().is_empty();
+        let mut rows = Vec::with_capacity(ws.convs.len());
         for (index, chat) in ws.convs.iter().enumerate() {
             let active = ws.active_conv == Some(chat.id);
-            let is_graph_build = chat.name.starts_with("Graph build")
+            let build = chat.name.starts_with("Graph build")
                 || chat.name.starts_with(ACTION_BUILD_CHAT_PREFIX);
-            let is_action = is_action_chat_name(&chat.name);
+            let glyph = if build {
+                UiIcon::Graph
+            } else if is_action_chat_name(&chat.name) {
+                UiIcon::Play
+            } else {
+                UiIcon::Chat
+            };
             let chat_id = chat.id;
-            let entry_count = if active {
-                self.displayed_entry_count()
-            } else {
-                chat.entry_count
-            };
-            let meta = format!(
-                "{} · {} entr{}",
-                sidebar_time_label(chat.updated_at_ms),
-                entry_count,
-                if entry_count == 1 { "y" } else { "ies" }
-            );
-            let title_weight = if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            };
-            // Width-derived elision from the real 228/204px sidebar geometry:
-            // panel inset, row inset, 2px active border, gap and 28px delete.
-            let text_width = px(layout.sidebar_text_width);
             let title = self.chat_render.elide_sidebar_text(
                 window,
                 cx,
                 &chat.name,
                 ElideStyle {
-                    max_width: text_width,
-                    font_size: px(12.5),
-                    weight: title_weight,
+                    max_width: px(layout.sidebar_text_width),
+                    font_size: px(13.),
+                    weight: FontWeight::MEDIUM,
                     mono: false,
                 },
             );
-            let meta = self.chat_render.elide_sidebar_text(
-                window,
-                cx,
-                &meta,
-                ElideStyle {
-                    max_width: px(layout.sidebar_meta_text_width),
-                    font_size: px(11.),
-                    weight: FontWeight::NORMAL,
-                    mono: true,
-                },
-            );
-
-            let dot_color = if is_graph_build {
-                d::WARNING
-            } else if is_action || active {
-                d::ACCENT
-            } else {
-                d::TERTIARY
-            };
-
-            let main = div()
+            let open = div()
                 .id(("chat-row", index))
                 .flex_1()
                 .min_w(px(0.))
+                .h_full()
                 .flex()
-                .flex_col()
-                .gap(px(2.))
-                .px(px(SIDEBAR_ROW_PAD_X))
-                .py(px(8.))
+                .items_center()
+                .gap(px(SIDEBAR_ROW_GAP))
+                .pl(px(SIDEBAR_ROW_PAD_X))
                 .rounded(px(d::RADIUS_CONTROL))
-                .border_l_2()
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.shadow(skin::focus_ring()))
                 .cursor_pointer()
-                .when(active, |this| {
-                    this.bg(token(d::SELECTED))
-                        .border_color(token(d::ACCENT))
-                        .text_color(token(d::TEXT))
-                })
-                .when(!active, |this| {
-                    this.border_color(token_a(0x000000, 0.0))
-                        .text_color(token(d::SECONDARY))
-                        .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
+                .when(title != chat.name, |row| {
+                    row.tooltip(chat_tip(chat.name.clone()))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.switch_chat(chat_id, window, cx);
+                    this.chat_render.close_history();
+                    if active {
+                        this.focus_prompt(window, cx);
+                        cx.notify();
+                    } else {
+                        this.switch_chat(chat_id, window, cx);
+                    }
                 }))
+                .child(icon(
+                    glyph,
+                    SIDEBAR_ROW_ICON,
+                    token(if build {
+                        d::WARNING
+                    } else if active {
+                        d::ACCENT_TEXT
+                    } else {
+                        d::TERTIARY
+                    }),
+                ))
                 .child(
                     div()
-                        .w_full()
+                        .flex_1()
                         .min_w(px(0.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .truncate()
                         .ui_font(cx)
-                        .text_size(px(12.5))
-                        .line_height(px(17.))
-                        .font_weight(title_weight)
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::MEDIUM)
                         .child(title),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .min_w(px(0.))
-                        .child(skin::led(dot_color))
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .mono(cx)
-                                .text_size(px(11.))
-                                .line_height(px(15.))
-                                .text_color(token(d::TERTIARY))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(meta),
-                        ),
                 );
 
-            // Destructive remove stays quiet and neutral at rest; the rose
-            // danger treatment only appears on hover so it never competes with
-            // the chat titles.
+            // Keep the row width stable. The timestamp gives way to Delete on
+            // hover or keyboard focus, and deletion still requires confirmation.
             let delete = div()
                 .id(("chat-del", index))
-                .flex_none()
                 .size(px(SIDEBAR_DELETE_SIZE))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(d::RADIUS_CONTROL))
-                .border_1()
-                .border_color(token_a(0x000000, 0.0))
+                .bg(token(if active { d::SELECTED } else { d::HOVER }))
+                .text_color(token(d::SECONDARY))
+                .opacity(0.)
+                .group_hover("chat-entry", |style| style.opacity(1.))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.opacity(1.).shadow(skin::focus_ring()))
                 .cursor_pointer()
-                .hover(|style| {
-                    style
-                        .bg(token(d::DANGER_SOFT))
-                        .border_color(token(d::DANGER))
-                })
+                .hover(|style| style.bg(token(d::DANGER_SOFT)).text_color(token(d::DANGER)))
+                .tooltip(chat_tip("Delete chat"))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.request_delete_chat(chat_id, window, cx);
                 }))
-                .child(icon(UiIcon::Close, 14., token(d::TERTIARY)));
+                .child(inherited_icon(UiIcon::Trash, 14.));
 
             rows.push(
                 div()
+                    .group("chat-entry")
                     .w_full()
-                    .min_w(px(0.))
+                    .h(px(36.))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(SIDEBAR_ROW_GAP))
-                    .child(main)
-                    .child(delete)
-                    .into_any_element(),
+                    .pr(px(4.))
+                    .rounded(px(d::RADIUS_CONTROL))
+                    .when(active, |row| {
+                        row.bg(token(d::SELECTED)).text_color(token(d::ACCENT_TEXT))
+                    })
+                    .when(!active, |row| {
+                        row.text_color(token(d::SECONDARY))
+                            .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
+                    })
+                    .child(open)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .size(px(SIDEBAR_DELETE_SIZE))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(11.))
+                                    .text_color(token(d::TERTIARY))
+                                    .group_hover("chat-entry", |style| style.opacity(0.))
+                                    .child(sidebar_time_label(chat.updated_at_ms)),
+                            )
+                            .child(delete),
+                    ),
             );
         }
 
-        let memory_dot = skin::led(if memory_chars > 0 {
-            d::SUCCESS
+        let close = skin::icon_button(
+            "hide-chats",
+            if layout.compact_history {
+                UiIcon::ArrowLeft
+            } else {
+                UiIcon::PanelLeft
+            },
+            Tone::Quiet,
+            true,
+        )
+        .focusable()
+        .tab_stop(true)
+        .tooltip(chat_tip(if layout.compact_history {
+            "Back to chat"
         } else {
-            d::TERTIARY
-        });
-
-        skin::panel()
+            "Hide sidebar"
+        }))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if layout.compact_history {
+                this.chat_render.close_history();
+            } else {
+                this.chat_render.sidebar_collapsed = true;
+            }
+            this.focus_prompt(window, cx);
+            cx.notify();
+        }));
+        let new = skin::icon_button("chat-new", UiIcon::Plus, Tone::Quiet, true)
+            .focusable()
+            .tab_stop(true)
+            .tooltip(chat_tip(if cfg!(target_os = "macos") {
+                "New chat  ⌘N"
+            } else {
+                "New chat  Ctrl+N"
+            }))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.new_chat(window, cx);
+            }));
+        div()
             .w(px(layout.sidebar_width))
             .flex_none()
             .h_full()
+            .bg(token(d::PANEL))
+            .border_r_1()
+            .border_color(token(d::LINE_SUBTLE))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(SIDEBAR_PADDING))
+            .pt(px(14.))
+            .pb(px(10.))
+            .px(px(SIDEBAR_PADDING))
+            .gap(px(4.))
             .child(
                 div()
+                    .h(px(32.))
+                    .pl(px(10.))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
                     .flex_none()
-                    .child(skin::label("Chats"))
-                    .child(div().flex_1())
                     .child(
-                        sidebar_action_button("chat-new", UiIcon::Plus, "New", cx).on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.new_chat(window, cx);
-                            }),
-                        ),
-                    ),
+                        div()
+                            .flex_1()
+                            .ui_font(cx)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(token(d::TERTIARY))
+                            .child("Chats"),
+                    )
+                    .child(new)
+                    .child(close),
             )
             .child(
                 div()
@@ -1964,40 +1914,57 @@ impl AeroApp {
             .child(
                 div()
                     .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .pt(px(10.))
+                    .pt(px(8.))
                     .border_t_1()
                     .border_color(token(d::LINE_SUBTLE))
                     .child(
                         div()
+                            .id("chat-memory")
+                            .w_full()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .child(skin::label("Workspace memory"))
-                            .child(div().flex_1())
-                            .child(memory_dot),
-                    )
-                    .child(
-                        sidebar_action_button("chat-memory", UiIcon::Pencil, "Edit memory…", cx)
-                            .w_full()
-                            .justify_start()
+                            .gap(px(9.))
+                            .rounded(px(d::RADIUS_CONTROL))
+                            .p(px(10.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(token(d::HOVER)))
+                            .focusable()
+                            .tab_stop(true)
+                            .focus(|style| style.shadow(skin::focus_ring()))
+                            .tooltip(chat_tip("Edit workspace memory"))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_memory_dialog(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .ui_font(cx)
-                            .text_size(px(11.))
-                            .line_height(px(15.))
-                            .text_color(token(d::TERTIARY))
-                            .child(if memory_chars > 0 {
-                                format!("{memory_chars} chars · added to prompts")
-                            } else {
-                                "Empty · not added to prompts".to_string()
-                            }),
+                            }))
+                            .child(icon(UiIcon::Note, 16., token(d::TERTIARY)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .ui_font(cx)
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(px(18.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(token(d::SECONDARY))
+                                            .child("Workspace memory"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .line_height(px(16.))
+                                            .text_color(token(d::TERTIARY))
+                                            .child(if has_memory {
+                                                "Included in prompts"
+                                            } else {
+                                                "Add instructions"
+                                            }),
+                                    ),
+                            )
+                            .child(icon(UiIcon::Pencil, 14., token(d::TERTIARY))),
                     ),
             )
     }
@@ -2008,13 +1975,25 @@ impl AeroApp {
         cx: &mut Context<Self>,
         layout: ChatLayout,
     ) -> impl IntoElement {
-        div()
+        let empty = self.displayed_entry_count() == 0;
+        let column = div()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
             .h_full()
             .flex()
-            .flex_col()
+            .flex_col();
+        if empty {
+            // Keep the virtual list's history and anchor in sync even though
+            // the new-chat composer is centered outside the list.
+            self.sync_transcript_view();
+            return column
+                .when(!layout.sidebar_visible, |column| {
+                    column.child(self.render_chat_toolbar(window, cx, layout))
+                })
+                .child(self.render_transcript_empty_state(layout, cx));
+        }
+        column
             .child(self.render_chat_toolbar(window, cx, layout))
             .child(self.render_transcript(cx, layout))
             .child(self.render_composer(cx, layout))
@@ -2047,17 +2026,26 @@ impl AeroApp {
             .as_ref()
             .map(|c| relative_time(c.updated_at_ms))
             .unwrap_or_default();
-        let entry_noun = if entry_count == 1 { "entry" } else { "entries" };
-        let meta_text = format!("{entry_count} {entry_noun} · updated {updated}");
+        let meta_text = if entry_count == 0 {
+            String::new()
+        } else {
+            format!("Updated {updated}")
+        };
         let badge_label = graph_build_badge(graph_build_active);
         let badge_width = is_graph_build.then(|| {
-            // 6px warning LED + 5px internal gap + measured mono-semibold tag.
+            // 6px warning LED + 5px internal gap + measured semibold tag.
             6.0 + 5.0
-                + (ui::text_width(window, cx, badge_label, px(11.), FontWeight::SEMIBOLD, true)
-                    / px(1.))
+                + (ui::text_width(
+                    window,
+                    cx,
+                    badge_label,
+                    px(12.),
+                    FontWeight::SEMIBOLD,
+                    false,
+                ) / px(1.))
         });
         let meta_natural =
-            ui::text_width(window, cx, &meta_text, px(11.), FontWeight::NORMAL, true) / px(1.);
+            ui::text_width(window, cx, &meta_text, px(12.), FontWeight::NORMAL, false) / px(1.);
         let (title_budget, meta_budget) =
             toolbar_text_budgets(layout.toolbar_inner_width, badge_width, meta_natural);
         let title = self.chat_render.elide_sidebar_text(
@@ -2066,7 +2054,7 @@ impl AeroApp {
             &name,
             ElideStyle {
                 max_width: px(title_budget),
-                font_size: px(13.5),
+                font_size: px(15.),
                 weight: FontWeight::SEMIBOLD,
                 mono: false,
             },
@@ -2077,9 +2065,9 @@ impl AeroApp {
             &meta_text,
             ElideStyle {
                 max_width: px(meta_budget),
-                font_size: px(11.),
+                font_size: px(12.),
                 weight: FontWeight::NORMAL,
-                mono: true,
+                mono: false,
             },
         );
 
@@ -2090,8 +2078,9 @@ impl AeroApp {
             .flex()
             .justify_center()
             .bg(token(d::SHELL))
-            .border_b_1()
-            .border_color(token(d::LINE_SUBTLE))
+            .when(entry_count > 0, |this| {
+                this.border_b_1().border_color(token(d::LINE_SUBTLE))
+            })
             .child(
                 div()
                     .w_full()
@@ -2101,6 +2090,22 @@ impl AeroApp {
                     .flex()
                     .items_center()
                     .gap(px(TOOLBAR_GAP))
+                    .when(!layout.sidebar_visible, |bar| {
+                        bar.child(
+                            skin::icon_button("show-chats", UiIcon::PanelLeft, Tone::Quiet, true)
+                                .focusable()
+                                .tab_stop(true)
+                                .tooltip(chat_tip("Show chats"))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    if layout.compact_history {
+                                        this.chat_render.history_open = true;
+                                    } else {
+                                        this.chat_render.sidebar_collapsed = false;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -2108,8 +2113,8 @@ impl AeroApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .ui_font(cx)
-                            .text_size(px(13.5))
-                            .line_height(px(19.))
+                            .text_size(px(15.))
+                            .line_height(px(22.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(token(d::TEXT))
                             .child(title),
@@ -2122,7 +2127,7 @@ impl AeroApp {
                                 .items_center()
                                 .gap(px(5.))
                                 .child(skin::led(d::WARNING))
-                                .child(mono_tag(
+                                .child(chat_tag(
                                     badge_label,
                                     if graph_build_active {
                                         d::WARNING
@@ -2140,8 +2145,8 @@ impl AeroApp {
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .mono(cx)
-                            .text_size(px(11.))
+                            .ui_font(cx)
+                            .text_size(px(12.))
                             .line_height(px(15.))
                             .text_color(token(d::TERTIARY))
                             .child(meta),
@@ -2234,7 +2239,8 @@ impl AeroApp {
         let mut is_live = false;
         let mut pending_row = false;
         let inner: AnyElement = match meta.source {
-            RowSource::EmptyState => self.render_transcript_empty_state(weak, layout, cx),
+            // An empty conversation renders its own centered composer instead.
+            RowSource::EmptyState => return div().into_any_element(),
             RowSource::PendingIndicator => {
                 let Some(run) = self.visible_live_run() else {
                     return div().into_any_element();
@@ -2344,119 +2350,129 @@ impl AeroApp {
 
     fn render_transcript_empty_state(
         &self,
-        weak: &WeakEntity<Self>,
         layout: ChatLayout,
-        cx: &App,
-    ) -> AnyElement {
-        let suggestions: [(&'static str, &'static str); 3] = [
-            ("SUM", "Summarize this workspace"),
-            ("MAP", "What are the main entry points?"),
-            ("TIP", "Suggest a small first improvement"),
-        ];
-        let mut chips: Vec<AnyElement> = Vec::new();
-        for (index, (tag, text)) in suggestions.into_iter().enumerate() {
-            chips.push(
-                div()
-                    .id(("suggestion", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(d::RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(token(d::LINE))
-                    .cursor_pointer()
-                    .hover(|style| {
-                        style
-                            .border_color(token(d::LINE_STRONG))
-                            .bg(token(d::HOVER))
-                    })
-                    .on_click({
-                        let weak = weak.clone();
-                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                            let weak = weak.clone();
-                            window.defer(cx, move |window, cx| {
-                                if let Some(entity) = weak.upgrade() {
-                                    entity.update(cx, |app, cx| {
-                                        app.use_suggestion(text, window, cx);
-                                    });
-                                }
-                            });
-                        }
-                    })
-                    .child(mono_tag(tag, d::ACCENT, cx))
-                    .child(
-                        div()
-                            .ui_font(cx)
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .text_color(token(d::SECONDARY))
-                            .child(text),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        div()
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let building = self.composer_mode == ComposerMode::Build;
+        let suggestions = if building {
+            [
+                (
+                    UiIcon::Code,
+                    "Add tests",
+                    "Add tests for the main workflow. Cover the happy path and one useful failure case.",
+                ),
+                (
+                    UiIcon::Note,
+                    "Update docs",
+                    "Update the README to reflect how to install, run and test this project.",
+                ),
+                (
+                    UiIcon::Search,
+                    "Fix a bug",
+                    "Find and fix a small reproducible bug. Include a regression test.",
+                ),
+            ]
+        } else {
+            [
+                (
+                    UiIcon::Graph,
+                    "Project overview",
+                    "Explain how this project is organized and where the main entry points are.",
+                ),
+                (
+                    UiIcon::Code,
+                    "Run locally",
+                    "How do I set up and run this project locally?",
+                ),
+                (
+                    UiIcon::Search,
+                    "Find tests",
+                    "Where are the tests for the main workflow, and how do I run them?",
+                ),
+            ]
+        };
+        // Only offer starters on a blank prompt. Keep their space so the
+        // input and caret don't jump as soon as someone starts typing.
+        let show_starters = self.prompt_input.read(cx).value().is_empty();
+        let starters = div()
             .w_full()
-            .min_w(px(0.))
+            .min_h(px(32.))
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(6.))
+            .px(px(12.))
+            .when(show_starters, |row| {
+                row.children(suggestions.into_iter().enumerate().map(
+                    |(index, (glyph, label, text))| {
+                        div()
+                            .id(("suggestion", index))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .rounded(px(d::RADIUS_CONTROL))
+                            .text_color(token(d::SECONDARY))
+                            .ui_font(cx)
+                            .text_size(px(12.5))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
+                            .focusable()
+                            .tab_stop(true)
+                            .focus(|style| style.shadow(skin::focus_ring()))
+                            .tooltip(chat_tip(text))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.use_suggestion(text, window, cx);
+                            }))
+                            .child(inherited_icon(glyph, 15.))
+                            .child(label)
+                    },
+                ))
+            });
+        div()
+            .id("chat-welcome")
+            .flex_1()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .py(px(if layout.compact { 40. } else { 64. }))
-            .px(px(4.))
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
             .child(
                 div()
+                    .flex_1()
+                    .min_h(px(if layout.short { 230. } else { 330. }))
+                    .w_full()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(6.))
-                    .child(skin::led(d::ACCENT))
-                    .child(skin::label("New conversation")),
-            )
-            .child(
-                div()
-                    .ui_font(cx)
-                    .text_size(px(20.))
-                    .line_height(px(24.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(token(d::TEXT))
-                    .text_center()
-                    .child(TRANSCRIPT_EMPTY_HEADING),
-            )
-            .child(
-                div()
-                    .max_w(px(520.))
-                    .text_center()
-                    .ui_font(cx)
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(token(d::SECONDARY))
-                    .child("Ask a question in read-only Ask mode, switch to Build to let the agent edit this workspace, or design a graph and press “Build graph” to send its compiled brief here."),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .flex()
-                    .flex_wrap()
                     .justify_center()
-                    .gap(px(6.))
-                    .children(chips),
+                    .py(px(12.))
+                    .when(!layout.short, |col| {
+                        col.child(div().mb(px(12.)).child(icon(
+                            UiIcon::Chat,
+                            30.,
+                            token(d::ACCENT),
+                        )))
+                    })
+                    .child(
+                        div()
+                            .mb(px(if layout.short { 4. } else { 16. }))
+                            .ui_font(cx)
+                            .text_size(px(if layout.short { 21. } else { 26. }))
+                            .line_height(px(34.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(token(d::TEXT))
+                            .text_center()
+                            .child(if building {
+                                "What would you like to change?"
+                            } else {
+                                "What would you like to know?"
+                            }),
+                    )
+                    .child(self.render_composer(cx, layout))
+                    .child(starters),
             )
-            .child(
-                div()
-                    .mt(px(2.))
-                    .max_w(px(520.))
-                    .text_center()
-                    .ui_font(cx)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .text_color(token(d::TERTIARY))
-                    .child("Pick a starter above to fill the composer — nothing is sent until you press Send."),
-            )
-            .into_any_element()
     }
 
     fn copy_button(
@@ -2466,17 +2482,21 @@ impl AeroApp {
         weak: &WeakEntity<Self>,
         _cx: &App,
     ) -> Stateful<Div> {
-        skin::icon_button(id, UiIcon::Copy, Tone::Quiet, true).on_click({
-            let weak = weak.clone();
-            move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
+        skin::icon_button(id, UiIcon::Copy, Tone::Quiet, true)
+            .tooltip(chat_tip("Copy message"))
+            .focusable()
+            .tab_stop(true)
+            .on_click({
                 let weak = weak.clone();
-                let _ = weak.update(cx, |app, cx| {
-                    if let Some(text) = app.transcript_row_text_owned(source) {
-                        app.copy_text(text, cx);
-                    }
-                });
-            }
-        })
+                move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
+                    let weak = weak.clone();
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(text) = app.transcript_row_text_owned(source) {
+                            app.copy_text(text, cx);
+                        }
+                    });
+                }
+            })
     }
 
     fn render_transcript_row_content(
@@ -2545,11 +2565,11 @@ impl AeroApp {
                 .gap(px(6.))
                 .flex_none()
                 .child(skin::led(semantic))
-                .child(mono_tag(
+                .child(chat_tag(
                     if entry.build {
-                        "ACTION BUILD"
+                        "Build action"
                     } else {
-                        "ACTION · ASK"
+                        "Ask action"
                     },
                     semantic,
                     cx,
@@ -2570,7 +2590,7 @@ impl AeroApp {
                 .gap(px(6.))
                 .rounded(px(d::RADIUS_MODAL))
                 .border_1()
-                .border_color(token(USER_BUBBLE_BORDER))
+                .border_color(token(d::LINE))
                 .bg(token(d::USER_BUBBLE))
                 .px(px(14.))
                 .py(px(10.))
@@ -2583,7 +2603,7 @@ impl AeroApp {
                             GRAPH_BUILD_HISTORICAL_LABEL
                         }
                     } else {
-                        "READ-ONLY WORKFLOW RUN"
+                        "Read-only workflow"
                     },
                     if entry.build && active_build {
                         d::WARNING
@@ -2690,7 +2710,7 @@ impl AeroApp {
                 .gap(px(6.))
                 .flex_none()
                 .child(skin::led(d::WARNING))
-                .child(mono_tag("GRAPH BUILD", d::WARNING, cx));
+                .child(chat_tag("Graph build", d::WARNING, cx));
             if let Some(stamp) = stamp {
                 header = header.child(stamp_text(stamp, cx));
             }
@@ -2707,7 +2727,7 @@ impl AeroApp {
                 .gap(px(6.))
                 .rounded(px(d::RADIUS_MODAL))
                 .border_1()
-                .border_color(token(USER_BUBBLE_BORDER))
+                .border_color(token(d::LINE))
                 .bg(token(d::USER_BUBBLE))
                 .px(px(14.))
                 .py(px(10.))
@@ -2816,17 +2836,15 @@ impl AeroApp {
                 div()
                     .max_w(relative(layout.user_bubble_fraction))
                     .min_w(px(0.))
-                    .rounded(px(d::RADIUS_MODAL))
-                    .border_1()
-                    .border_color(token(USER_BUBBLE_BORDER))
+                    .rounded(px(16.))
                     .bg(token(d::USER_BUBBLE))
-                    .px(px(14.))
-                    .py(px(10.))
+                    .px(px(16.))
+                    .py(px(11.))
                     .child(
                         div()
                             .ui_font(cx)
-                            .text_size(px(13.))
-                            .line_height(px(20.))
+                            .text_size(px(14.))
+                            .line_height(px(22.))
                             .text_color(token(d::TEXT))
                             .child(text.to_string()),
                     ),
@@ -2856,14 +2874,14 @@ impl AeroApp {
                     .items_center()
                     .gap(px(6.))
                     .flex_none()
-                    .child(icon(UiIcon::Sparkles, 14., token(d::TERTIARY)))
+                    .child(icon(UiIcon::Sparkles, 17., token(d::ACCENT)))
                     .child(
                         div()
                             .ui_font(cx)
-                            .text_size(px(11.5))
-                            .line_height(px(16.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(token(d::TERTIARY))
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(token(d::TEXT))
                             .child("aero"),
                     );
                 if let Some(ms) = meta.timestamp_ms {
@@ -2914,8 +2932,8 @@ impl AeroApp {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .mono(cx)
-                            .text_size(px(11.5))
+                            .ui_font(cx)
+                            .text_size(px(12.5))
                             .line_height(px(18.))
                             .text_color(token(if meta.is_status {
                                 d::TERTIARY
@@ -3036,26 +3054,16 @@ impl AeroApp {
                     .text_color(token(d::TEXT))
                     .child(format!("{label} · {}s", run.elapsed_secs())),
             )
-            .child(skin::led(d::TERTIARY))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .mono(cx)
-                    .text_size(px(11.5))
+                    .ui_font(cx)
+                    .text_size(px(12.5))
                     .line_height(px(18.))
                     .text_color(token(d::SECONDARY))
                     .child(activity),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .ui_font(cx)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .text_color(token(d::TERTIARY))
-                    .child("Stop cancels safely"),
             )
             .into_any_element()
     }
@@ -3063,7 +3071,7 @@ impl AeroApp {
     fn render_composer(&self, cx: &mut Context<Self>, layout: ChatLayout) -> impl IntoElement {
         let running = self.is_running();
         let has_workspace = self.workspace.is_some();
-        let input_value = self.prompt_input.read(cx).value().to_string();
+        let input_value = self.prompt_input.read(cx).value();
         let input_empty = input_value.is_empty();
         let has_text = !input_value.trim().is_empty();
         let model_ready = !self.model.id.trim().is_empty();
@@ -3086,200 +3094,93 @@ impl AeroApp {
             .is_some_and(|conversation| {
                 has_build_history(&conversation.name, &conversation.entries)
             });
-        let mode_hint = if mode == ComposerMode::Ask && graph_build_history {
-            "Next message only: Ask is read-only; the build above already ran with edit access."
-        } else {
+        let mode_hint = if running {
+            "Chat, workspace and model are locked during this run."
+        } else if mode == ComposerMode::Build {
             mode.hint()
-        };
-
-        let disabled_send = if !has_workspace {
-            "Choose a workspace first"
-        } else if !model_ready {
-            "Choose a model first"
-        } else if !has_text && !running {
-            "Type a message to send"
+        } else if graph_build_history {
+            "The next message is read-only. The earlier build had edit access."
         } else {
-            ""
+            "Read-only access"
         };
-
-        let segment = |id: &'static str,
-                       seg_mode: ComposerMode,
-                       label: &'static str,
-                       dot_color: u32|
-         -> Stateful<Div> {
-            let active = mode == seg_mode;
-            let locked = running && !active;
-            let interactive = !running;
-            let mut el = div()
-                .id(id)
-                .flex_none()
-                .h(px(24.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .rounded(px(d::RADIUS_CONTROL))
-                .border_1();
-            if active {
-                el = el
-                    .bg(token(d::SELECTED))
-                    .border_color(token(d::ACCENT_BORDER))
-                    .text_color(token(d::ACCENT_TEXT));
-            } else if locked {
-                // Locked mode: disabled ink, no hover, pointer, click or focus.
-                el = el
-                    .border_color(token_a(0x000000, 0.0))
-                    .bg(token_a(0x000000, 0.0))
-                    .text_color(token(d::DISABLED));
-            } else {
-                el = el
-                    .border_color(token_a(0x000000, 0.0))
-                    .bg(token_a(0x000000, 0.0))
-                    .text_color(token(d::SECONDARY))
-                    .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)));
-            }
-            if interactive {
-                // Native GPUI focusable button: mouse focus/click works and
-                // Enter/Space only activate this segment while it is focused.
-                el = el
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .focus(|style| {
-                        style
-                            .border_color(token(d::FOCUS))
-                            .shadow(chat_focus_ring())
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.set_composer_mode(seg_mode, window, cx);
-                    }));
-            }
-            el.child(skin::led(if active {
-                dot_color
-            } else if locked {
-                d::DISABLED
-            } else {
-                d::TERTIARY
-            }))
-            .child(
+        let hint = || {
+            div()
+                .min_w(px(0.))
+                .ui_font(cx)
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .whitespace_normal()
+                .text_color(token(if !running && mode == ComposerMode::Build {
+                    d::WARNING
+                } else {
+                    d::TERTIARY
+                }))
+                .child(mode_hint)
+        };
+        let segment =
+            |id: &'static str, seg_mode: ComposerMode, label: &'static str, glyph: UiIcon| {
+                let active = mode == seg_mode;
+                let building = seg_mode == ComposerMode::Build;
                 div()
+                    .id(id)
+                    .h(px(28.))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.))
+                    .rounded(px(d::RADIUS_CONTROL))
                     .ui_font(cx)
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(active, |button| {
+                        button
+                            .bg(token(if building {
+                                d::WARNING_SOFT
+                            } else {
+                                d::SELECTED
+                            }))
+                            .text_color(token(if building { d::WARNING } else { d::ACCENT_TEXT }))
                     })
-                    .child(label),
-            )
-        };
-
-        let ask = segment("mode-ask", ComposerMode::Ask, "Ask · read-only", d::ACCENT);
-        let build = segment(
-            "mode-build",
-            ComposerMode::Build,
-            "Build · workspace",
-            d::WARNING,
-        );
-
-        let helper: AnyElement = if mode == ComposerMode::Build {
-            // Build is a workspace-write mode: keep the full caution legible
-            // inside the composer at every width. Plain wrapped warning text
-            // (two 14px lines fit the 28px row) with no icon element.
-            let text = if running {
-                "Chat, workspace and model are locked until the run ends or you press Stop."
-            } else {
-                mode_hint
+                    .when(!active, |button| {
+                        button.text_color(token(if running { d::DISABLED } else { d::SECONDARY }))
+                    })
+                    .when(!running, |button| {
+                        button
+                            .focusable()
+                            .tab_stop(true)
+                            .cursor_pointer()
+                            .when(!active, |button| {
+                                button.hover(|style| {
+                                    style.bg(token(d::HOVER)).text_color(token(d::TEXT))
+                                })
+                            })
+                            .focus(|style| style.shadow(skin::focus_ring()))
+                            .tooltip(chat_tip(seg_mode.hint()))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.set_composer_mode(seg_mode, window, cx);
+                            }))
+                    })
+                    .child(inherited_icon(glyph, 14.))
+                    .child(label)
             };
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .whitespace_normal()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(token(if running { d::SECONDARY } else { d::WARNING }))
-                        .child(text),
-                )
-                .into_any_element()
-        } else if running {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .min_w(px(0.))
-                .child(icon(UiIcon::Lock, 12., token(d::TERTIARY)))
-                .child(
-                    div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::SECONDARY))
-                        .child("Chat, workspace and model are locked until the run ends or you press Stop."),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::TERTIARY))
-                        .child(mode_hint),
-                )
-                .into_any_element()
-        };
-
-        let row1 = div()
-            .h(px(layout.composer_row1_h))
+        let modes = div()
+            .w(px(148.))
+            .h(px(layout.composer_button_h))
             .flex_none()
-            .w_full()
-            .min_w(px(0.))
+            .p(px(2.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(28.))
-                    .px(px(2.))
-                    .py(px(1.))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .rounded(px(d::RADIUS_NODE))
-                    .bg(token(d::SUNKEN))
-                    .border_1()
-                    .border_color(token(d::LINE_SUBTLE))
-                    .child(ask)
-                    .child(build),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .overflow_hidden()
-                    .child(helper),
-            );
+            .gap(px(2.))
+            .rounded(px(d::RADIUS_NODE))
+            .bg(token(d::SUNKEN))
+            .child(segment("mode-ask", ComposerMode::Ask, "Ask", UiIcon::Chat))
+            .child(segment(
+                "mode-build",
+                ComposerMode::Build,
+                "Build",
+                UiIcon::Code,
+            ));
 
         let input_row = div()
             .relative()
@@ -3301,10 +3202,14 @@ impl AeroApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .ui_font(cx)
-                        .text_size(px(13.5))
+                        .text_size(px(14.))
                         .line_height(px(layout.composer_input_line_h))
                         .text_color(token(d::PLACEHOLDER))
-                        .child(COMPOSER_PLACEHOLDER),
+                        .child(if mode == ComposerMode::Build {
+                            "Describe the change you want to make…"
+                        } else {
+                            "Ask about this workspace…"
+                        }),
                 )
             })
             .child(
@@ -3318,110 +3223,21 @@ impl AeroApp {
                     .min_w(px(0.))
                     .px(px(1.))
                     .py(px(layout.composer_input_pad_y))
-                    .text_size(px(13.5))
+                    .text_size(px(14.))
                     .line_height(px(layout.composer_input_line_h))
                     .text_color(token(d::TEXT))
                     .max_h(px(layout.composer_input_max_h)),
             );
 
-        let hint_left: AnyElement = if running {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w(px(0.))
-                .child(skin::led(d::ACCENT))
-                .child(
-                    div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::SECONDARY))
-                        .child(format!("{} is replying…", model_display_label(&self.model))),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(3.))
-                        .rounded_full()
-                        .bg(token(d::TERTIARY)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::TERTIARY))
-                        .child("Stop cancels safely"),
-                )
-                .into_any_element()
-        } else if !disabled_send.is_empty() {
-            let attention = !has_workspace || !model_ready;
-            let tint = if attention { d::WARNING } else { d::TERTIARY };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w(px(0.))
-                .child(skin::led(tint))
-                .child(
-                    div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(tint))
-                        .child(disabled_send),
-                )
-                .into_any_element()
+        let (action_label, action_icon) = if mode == ComposerMode::Build {
+            ("Review build", UiIcon::ArrowRight)
         } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w(px(0.))
-                .child(shortcut_kbd(&format!("{modifier}+Enter"), cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::TERTIARY))
-                        .child("send"),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(3.))
-                        .rounded_full()
-                        .bg(token(d::TERTIARY)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .ui_font(cx)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(token(d::TERTIARY))
-                        .child("Enter = new line"),
-                )
-                .into_any_element()
+            ("Send", UiIcon::Send)
         };
-
         let action_button: AnyElement = if running {
             skin::button("chat-stop", "Stop", Tone::Destructive)
                 .focusable()
                 .tab_stop(true)
-                .focus(|style| {
-                    style
-                        .border_color(token(d::FOCUS))
-                        .shadow(chat_focus_ring())
-                })
                 .gap(px(6.))
                 .child(icon(UiIcon::Stop, 14., token(d::ON_DANGER)))
                 .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
@@ -3430,23 +3246,28 @@ impl AeroApp {
                     }
                 }))
                 .into_any_element()
-        } else if can_send {
-            skin::button("chat-send", "Send", Tone::Primary)
+        } else if !model_ready {
+            // Keep the draft mounted to make missing setup a one-click detour.
+            skin::button("chat-model", "Choose model", Tone::Primary)
                 .focusable()
                 .tab_stop(true)
-                .focus(|style| {
-                    style
-                        .border_color(token(d::FOCUS))
-                        .shadow(chat_focus_ring())
-                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.activate_model_chip(window, cx);
+                }))
+                .into_any_element()
+        } else if can_send {
+            skin::button("chat-send", action_label, Tone::Primary)
+                .focusable()
+                .tab_stop(true)
                 .gap(px(6.))
-                .child(icon(UiIcon::ArrowRight, 14., token(d::ON_ACCENT)))
+                .tooltip(chat_tip(format!("{action_label}  {modifier}+Enter")))
+                .child(icon(action_icon, 14., token(d::ON_ACCENT)))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.send_prompt(window, cx);
                 }))
                 .into_any_element()
         } else {
-            // Disabled Send is inert markup: not focusable, no click/key handler.
+            // Disabled Send has no click or keyboard handler.
             div()
                 .flex_none()
                 .h(px(layout.composer_button_h))
@@ -3455,48 +3276,56 @@ impl AeroApp {
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(d::RADIUS_CONTROL))
-                .border_1()
-                .border_color(token(d::DISABLED_BORDER))
                 .bg(token(d::DISABLED_FILL))
                 .text_color(token(d::DISABLED))
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
-                .child("Send")
-                .child(icon(UiIcon::ArrowRight, 14., token(d::DISABLED)))
+                .child(action_label)
+                .child(icon(action_icon, 14., token(d::DISABLED)))
                 .into_any_element()
         };
 
-        let row3 = div()
+        let controls = div()
             .min_h(px(layout.composer_button_h))
             .flex_none()
             .w_full()
             .min_w(px(0.))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(10.))
+            .child(modes)
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(hint_left),
+                    .when(!layout.stacked_hint, |row| row.child(hint())),
+            )
+            .when(
+                can_send
+                    && mode == ComposerMode::Ask
+                    && !graph_build_history
+                    && !layout.stacked_hint,
+                |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(token(d::TERTIARY))
+                            .child(format!("{modifier}+Enter")),
+                    )
+                },
             )
             .child(action_button);
 
-        let elevation = BoxShadow {
-            color: token_a(0x000000, 0.28),
-            offset: point(px(0.), px(10.)),
-            blur_radius: px(28.),
+        let card_shadow = vec![BoxShadow {
+            color: token_a(0x000000, 0.15),
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(14.),
             spread_radius: px(0.),
-        };
-        // Single outer focus frame: the card border turns accent while the
-        // prompt is focused; the inner input draws no frame of its own.
-        let card_shadow = vec![elevation];
-
+        }];
         let card = div()
             .w_full()
             .max_w(px(layout.composer_width))
@@ -3506,14 +3335,14 @@ impl AeroApp {
             .gap(px(layout.composer_row_gap))
             .px(px(layout.composer_pad_x))
             .py(px(layout.composer_pad_y))
-            .rounded(px(d::RADIUS_MODAL))
-            .bg(token(d::OVERLAY))
+            .rounded(px(16.))
+            .bg(token(d::RAISED))
             .border_1()
-            .border_color(token(if focused { d::ACCENT_FILL } else { d::LINE }))
+            .border_color(token(if focused { d::ACCENT_BORDER } else { d::LINE }))
             .shadow(card_shadow)
-            .child(row1)
             .child(input_row)
-            .child(row3);
+            .child(controls)
+            .when(layout.stacked_hint, |card| card.child(hint()));
 
         div()
             .flex_none()
@@ -3556,6 +3385,9 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) {
         let input = self.prompt_input.clone();
+        if !input.read(cx).value().is_empty() {
+            return;
+        }
         input.update(cx, |input, cx| {
             input.set_value(text, window, cx);
             input.focus(window, cx);
@@ -3567,6 +3399,7 @@ impl AeroApp {
         if self.workspace.is_none() || self.modal.is_some() {
             return;
         }
+        self.chat_render.close_history();
         let input = self.prompt_input.clone();
         input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -6231,7 +6064,7 @@ fn inline_text_runs(pieces: &[InlinePiece], cx: &App, base_weight: FontWeight) -
                 } else {
                     token(d::TEXT)
                 },
-                background_color: piece.style.code.then(|| token(INLINE_CODE_BG)),
+                background_color: piece.style.code.then(|| token(d::RAISED)),
                 underline: None,
                 strikethrough: piece.style.strike.then(|| StrikethroughStyle {
                     thickness: px(1.),
@@ -6317,14 +6150,14 @@ fn render_transcript_markdown(
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap(px(12.))
         .child(
             div()
                 .w_full()
                 .min_w(px(0.))
                 .ui_font(cx)
-                .text_size(px(13.5))
-                .line_height(px(21.))
+                .text_size(px(14.))
+                .line_height(px(23.))
                 .text_color(token(d::TEXT))
                 .child(text.to_string()),
         )
@@ -6332,15 +6165,15 @@ fn render_transcript_markdown(
 }
 
 fn render_parsed_markdown(entry: &ParsedEntry, row_index: usize, cx: &App) -> AnyElement {
-    let mut col = div().w_full().min_w(px(0.)).flex().flex_col().gap(px(10.));
+    let mut col = div().w_full().min_w(px(0.)).flex().flex_col().gap(px(12.));
     if entry.blocks.is_empty() {
         col = col.child(
             div()
                 .w_full()
                 .min_w(px(0.))
                 .ui_font(cx)
-                .text_size(px(13.5))
-                .line_height(px(21.))
+                .text_size(px(14.))
+                .line_height(px(23.))
                 .text_color(token(d::TEXT))
                 .child(entry.raw_fallback.clone().unwrap_or_default()),
         );
@@ -6355,8 +6188,8 @@ fn render_parsed_markdown(entry: &ParsedEntry, row_index: usize, cx: &App) -> An
                         .w_full()
                         .min_w(px(0.))
                         .ui_font(cx)
-                        .text_size(px(13.5))
-                        .line_height(px(21.))
+                        .text_size(px(14.))
+                        .line_height(px(23.))
                         .text_color(token(d::TEXT))
                         .child(StyledText::new(display.clone()).with_runs(runs)),
                 );
@@ -6368,9 +6201,9 @@ fn render_parsed_markdown(entry: &ParsedEntry, row_index: usize, cx: &App) -> An
             } => {
                 let runs = inline_text_runs(pieces, cx, FontWeight::SEMIBOLD);
                 let (size, line_height) = if *level <= 1 {
-                    (px(16.), px(24.))
+                    (px(18.), px(26.))
                 } else {
-                    (px(14.5), px(22.))
+                    (px(16.), px(24.))
                 };
                 col = col.child(
                     div()
@@ -6408,7 +6241,7 @@ fn render_parsed_markdown(entry: &ParsedEntry, row_index: usize, cx: &App) -> An
                                     div()
                                         .whitespace_nowrap()
                                         .mono(cx)
-                                        .text_size(px(12.))
+                                        .text_size(px(13.))
                                         .line_height(px(19.))
                                         .text_color(token(d::TEXT))
                                         .child(joined.clone()),
@@ -7958,7 +7791,7 @@ mod workspace_transition_tests {
 mod chat_layout_tests {
     use super::{
         ChatLayout, PROSE_MEASURE_MAX, READING_COLUMN_MAX, TURN_GAP, chat_layout,
-        sidebar_meta_text_width, sidebar_row_text_width, toolbar_text_budgets,
+        sidebar_row_text_width, toolbar_text_budgets,
     };
     use aero::design as d;
 
@@ -7970,107 +7803,56 @@ mod chat_layout_tests {
     }
 
     #[test]
-    fn wide_1320x860_matches_the_chat_geometry_table() {
-        let layout = chat_layout(1320., 860.);
+    fn wide_chat_keeps_a_flush_sidebar_and_a_readable_center_column() {
+        let layout = chat_layout(1320., 860., false);
         assert!(!layout.compact);
-        assert_close(layout.gutter_x, 16., "gutter x");
-        assert_close(layout.gutter_top, 12., "gutter top");
-        assert_close(layout.gutter_bottom, 8., "gutter bottom");
-        assert_close(layout.sidebar_width, 228., "sidebar width");
-        assert_close(layout.gap, 12., "sidebar gap");
-        assert_close(layout.column_width, 1048., "column width");
-        assert_close(layout.main_height, 758., "main height");
-        assert_close(layout.column_height, 738., "column height");
-
-        // 760px reading column centered: 20px transcript sides, 680px prose.
-        assert_close(layout.content_box_max, 760., "content box");
-        assert_close(layout.transcript_pad_x, 20., "transcript pad x");
-        assert_close(layout.transcript_top, 20., "transcript top");
-        assert_close(layout.transcript_bottom, 16., "transcript bottom");
-        assert_close(layout.content_inner_width, 720., "content inner width");
-        assert_close(layout.prose_max_width, PROSE_MEASURE_MAX, "prose measure");
-        assert!((680.0..=700.0).contains(&layout.prose_max_width));
-        assert_close(layout.toolbar_height, 44., "toolbar height");
-        assert_close(layout.toolbar_inner_width, 720., "toolbar inner width");
-
-        // Centered 760px composer with 12px sides, 8px padding, ~130px card.
-        assert_close(layout.composer_width, READING_COLUMN_MAX, "composer width");
-        assert_close(layout.composer_side_pad, 20., "composer side pad");
-        assert_close(layout.composer_pad_x, 12., "composer pad x");
-        assert_close(layout.composer_pad_y, 8., "composer pad y");
-        assert_close(layout.composer_inner_width, 736., "composer inner width");
-        assert_close(layout.composer_row1_h, 28., "composer row 1");
-        assert_close(layout.composer_input_min_h, 44., "composer input min");
-        assert_close(layout.composer_input_max_h, 144., "composer input max");
-        assert_close(layout.composer_button_h, 32., "composer button");
-        assert_close(layout.composer_card_height, 132., "composer card height");
-        assert_close(layout.composer_bottom_pad, 16., "composer bottom pad");
-        assert_close(layout.composer_block_height, 156., "composer block");
-        assert_close(layout.transcript_height, 538., "transcript height");
-        assert!(layout.transcript_height > 0.);
-        assert_close(layout.user_bubble_fraction, 0.78, "user bubble fraction");
-        assert_close(layout.action_card_fraction, 0.82, "action card fraction");
-        assert_close(layout.sidebar_text_width, 152., "sidebar text width");
+        assert!(layout.sidebar_visible);
+        assert_close(layout.sidebar_width, 222., "sidebar width");
+        assert_close(layout.sidebar_text_width, 128., "sidebar text width");
         assert_close(
             layout.sidebar_text_width,
-            sidebar_row_text_width(228.),
+            sidebar_row_text_width(222.),
             "derived elision",
         );
-        assert_close(
-            layout.sidebar_meta_text_width,
-            141.,
-            "sidebar meta width excludes LED + gap",
-        );
-        assert_close(
-            layout.sidebar_meta_text_width,
-            sidebar_meta_text_width(228.),
-            "derived meta elision",
-        );
-        assert!(layout.sidebar_text_width > 126.0);
+        assert_close(layout.column_width, 1098., "column width");
+        assert_close(layout.column_height, 804., "column height");
+        assert_close(layout.content_box_max, READING_COLUMN_MAX, "content box");
+        assert_close(layout.content_inner_width, 720., "inner width");
+        assert_close(layout.prose_max_width, PROSE_MEASURE_MAX, "prose measure");
+        assert_close(layout.toolbar_height, 52., "toolbar height");
+        assert_close(layout.toolbar_inner_width, 720., "toolbar inner width");
+        assert_close(layout.composer_width, READING_COLUMN_MAX, "composer width");
+        assert_close(layout.composer_inner_width, 734., "composer inner width");
+        assert_close(layout.composer_input_min_h, 52., "composer input min");
+        assert_close(layout.composer_input_max_h, 144., "composer input max");
+        assert_close(layout.composer_button_h, 32., "composer button");
+        assert_close(layout.composer_card_height, 120., "composer card height");
+        assert_close(layout.composer_block_height, 152., "composer block");
+        assert_close(layout.transcript_height, 600., "transcript height");
+        assert_close(layout.user_bubble_fraction, 0.78, "user bubble fraction");
+        assert_close(layout.action_card_fraction, 0.86, "action card fraction");
         assert_close(TURN_GAP, 26., "turn gap");
     }
 
     #[test]
-    fn compact_980x660_matches_the_chat_geometry_table() {
-        let layout = chat_layout(980., 660.);
+    fn compact_chat_keeps_its_column_and_sidebar_aligned() {
+        let layout = chat_layout(980., 660., false);
         assert!(layout.compact);
-        assert_close(layout.gutter_x, 12., "gutter x");
-        assert_close(layout.gutter_top, 10., "gutter top");
-        assert_close(layout.gutter_bottom, 8., "gutter bottom");
-        assert_close(layout.sidebar_width, 204., "sidebar width");
-        assert_close(layout.gap, 10., "sidebar gap");
-        assert_close(layout.column_width, 742., "column width");
-        assert_close(layout.main_height, 558., "main height");
-        assert_close(layout.column_height, 540., "column height");
-
-        // 742px column with 14px compact sides -> 714px content, 680px prose.
-        assert_close(layout.content_box_max, 742., "content box");
+        assert!(layout.sidebar_visible);
+        assert_close(layout.sidebar_width, 222., "sidebar width");
+        assert_close(layout.column_width, 758., "column width");
+        assert_close(layout.column_height, 604., "column height");
+        assert_close(layout.content_box_max, 758., "content box");
         assert_close(layout.transcript_pad_x, 14., "transcript pad x");
-        assert_close(layout.content_inner_width, 714., "content inner width");
+        assert_close(layout.content_inner_width, 730., "content inner width");
         assert_close(layout.prose_max_width, PROSE_MEASURE_MAX, "prose measure");
-
-        assert_close(layout.composer_width, 714., "composer width");
-        assert_close(layout.composer_side_pad, 14., "composer side pad");
-        assert_close(layout.composer_inner_width, 690., "composer inner width");
-        assert_close(layout.composer_input_min_h, 40., "composer input min");
-        assert_close(layout.composer_card_height, 128., "composer card height");
-        assert_close(layout.composer_bottom_pad, 12., "composer bottom pad");
-        assert_close(layout.composer_block_height, 148., "composer block");
-        assert_close(layout.transcript_height, 348., "transcript height");
-        assert!(layout.transcript_height > 0.);
+        assert_close(layout.composer_width, 730., "composer width");
+        assert_close(layout.composer_inner_width, 704., "composer inner width");
+        assert_close(layout.composer_block_height, 144., "composer block");
+        assert_close(layout.transcript_height, 408., "transcript height");
         assert_close(layout.user_bubble_fraction, 0.86, "user bubble fraction");
-        assert_close(layout.action_card_fraction, 0.9, "action card fraction");
+        assert_close(layout.action_card_fraction, 0.95, "action card fraction");
         assert_close(layout.sidebar_text_width, 128., "sidebar text width");
-        assert_close(
-            layout.sidebar_text_width,
-            sidebar_row_text_width(204.),
-            "derived elision",
-        );
-        assert_close(
-            layout.sidebar_meta_text_width,
-            117.,
-            "compact meta width excludes LED + gap",
-        );
     }
 
     #[test]
@@ -8111,35 +7893,52 @@ mod chat_layout_tests {
     }
 
     #[test]
-    fn build_caution_and_transcript_fit_at_980x624_short_client() {
-        let layout = chat_layout(980., 624.);
-        assert!(layout.compact);
-        assert_close(layout.composer_width, 714., "composer width unchanged");
-        assert_close(layout.main_height, 522., "short main height");
-        assert_close(layout.column_height, 504., "short column height");
-        assert_close(layout.transcript_height, 312., "short transcript height");
-        assert!(layout.transcript_height > 200.);
-        // Composer helper gets row 1 minus the segmented control and gap.
-        assert_close(layout.composer_helper_width, 450., "helper width");
-        assert!(
-            layout.composer_helper_width >= 420.,
-            "Build mode caution must stay visible at 980px"
+    fn history_and_chat_share_space_at_small_widths() {
+        let narrow = chat_layout(520., 420., false);
+        assert!(narrow.compact_history && narrow.short && narrow.stacked_hint);
+        assert!(!narrow.sidebar_visible);
+        assert_close(narrow.sidebar_width, 520., "history width");
+        assert_close(narrow.column_width, 520., "conversation width");
+        assert_close(narrow.composer_width, 492., "composer width");
+        assert_close(narrow.composer_helper_width, 466., "stacked hint width");
+        let wide = chat_layout(d::SIDEBAR_BREAKPOINT, 640., false);
+        assert!(wide.sidebar_visible && !wide.compact_history);
+        let collapsed = chat_layout(d::SIDEBAR_BREAKPOINT, 640., true);
+        assert!(!collapsed.sidebar_visible && !collapsed.compact_history);
+        assert_close(
+            collapsed.column_width,
+            wide.column_width + wide.sidebar_width,
+            "collapsed width",
         );
-        // Conservative 11px estimate for the Build caution sentence.
-        let caution = super::ComposerMode::Build.hint();
-        let estimated = caution.chars().count() as f32 * 5.5;
-        assert!(
-            estimated <= layout.composer_helper_width,
-            "Build caution needs ~{estimated}px but helper has {}px",
-            layout.composer_helper_width
-        );
-        assert_eq!(caution.chars().count(), 79);
+    }
+
+    #[test]
+    fn build_caution_and_transcript_fit_across_window_sizes() {
+        for height in [420., 510., 558., 624., 860.] {
+            for width in [
+                520., 600., 760., 799., 800., 920., 980., 1120., 1320., 2400.,
+            ] {
+                for collapsed in [false, true] {
+                    let layout = chat_layout(width, height, collapsed);
+                    assert!(layout.composer_inner_width >= super::COMPOSER_CONTROLS_WIDTH);
+                    // Reserve up to two lines of Build warning and let the
+                    // prompt grow up to its max without covering the list.
+                    let warning = super::ComposerMode::Build.hint();
+                    let estimate = warning.chars().count() as f32 * 6.5;
+                    assert!(estimate <= layout.composer_helper_width * 2.);
+                    let extra = layout.composer_input_max_h - layout.composer_input_min_h
+                        + if layout.stacked_hint { 16. } else { 0. };
+                    assert!(layout.transcript_height - extra > 96.);
+                    assert!(layout.composer_width <= layout.column_width);
+                }
+            }
+        }
     }
 
     #[test]
     fn compact_breakpoint_switches_at_1120_and_reading_column_stays_centered() {
-        let just_wide = chat_layout(d::COMPACT_WIDTH, 860.);
-        let just_compact = chat_layout(d::COMPACT_WIDTH - 0.1, 860.);
+        let just_wide = chat_layout(d::COMPACT_WIDTH, 860., false);
+        let just_compact = chat_layout(d::COMPACT_WIDTH - 0.1, 860., false);
         assert!(!just_wide.compact);
         assert!(just_compact.compact);
         // Both sides of the breakpoint keep the 760px composer and prose.
@@ -8149,14 +7948,14 @@ mod chat_layout_tests {
         assert_close(just_compact.prose_max_width, 680., "compact prose");
 
         // Narrower than the reading column: everything shrinks by the gutter.
-        let narrow = chat_layout(760., 600.);
+        let narrow = chat_layout(760., 600., false);
         assert!(narrow.compact);
         assert!(narrow.column_width > 0.);
         assert!(narrow.prose_max_width <= narrow.content_inner_width);
         assert!(narrow.composer_width <= narrow.column_width);
         assert!(narrow.transcript_height > 0.);
-        // The 2px iris bar, 2px gap and 28px delete hit target never overlap text.
-        assert!(sidebar_row_text_width(204.) > 120.);
+        // Keep row controls out of the title's measured text budget.
+        assert!(sidebar_row_text_width(222.) > 120.);
         assert!(sidebar_row_text_width(100.) >= 0.);
         let _: ChatLayout = narrow;
     }

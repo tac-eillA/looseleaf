@@ -125,8 +125,7 @@ fn sparse_region_is_a_valid_opaque_png_with_graphite_ground_and_grid() {
         img.pixels().all(|p| p.0[3] == 255),
         "capture must be fully opaque"
     );
-    // Corners are the same calm flat graphite ground (#0C0E13): no gradient,
-    // sheen, vignette or petrol cast.
+    // Bare corners match the same charcoal as the live canvas.
     let top = pixel(&img, 2, 2);
     let bottom = pixel(&img, 2, 118);
     let ground = rgb(d::GRAPH);
@@ -139,8 +138,8 @@ fn sparse_region_is_a_valid_opaque_png_with_graphite_ground_and_grid() {
         }
     }
     assert!(
-        top[2] > top[1] && top[1] > top[0],
-        "graphite ground keeps a cool cast: {top:?}"
+        top[2] > top[1] && top[1] == top[0],
+        "charcoal ground has a slight blue tint: {top:?}"
     );
     assert!(
         top[0] < 30 && top[1] < 30 && top[2] < 40,
@@ -159,7 +158,10 @@ fn sparse_region_is_a_valid_opaque_png_with_graphite_ground_and_grid() {
         "major grid dot must stay quiet: {dot:?}"
     );
     assert!(
-        d::contrast_ratio(d::alpha_over(d::TERTIARY, d::GRAPH, 0.46), d::GRAPH) < 3.0,
+        d::contrast_ratio(
+            d::alpha_over(d::TERTIARY, d::GRAPH, d::GRAPH_GRID_MAJOR_ALPHA),
+            d::GRAPH
+        ) < 3.0,
         "decorative grid dots stay below 3:1"
     );
     // A tiny positive selection still yields a valid 1x1 PNG.
@@ -189,9 +191,9 @@ fn grid_tiers_are_fine_ordered_and_subtle_over_graphite() {
         ]
     };
     for (name, sample, alpha) in [
-        ("minor", minor, 0.18_f32),
-        ("mid", mid, 0.30),
-        ("major", major, 0.46),
+        ("minor", minor, d::GRAPH_GRID_MINOR_ALPHA),
+        ("mid", mid, d::GRAPH_GRID_MID_ALPHA),
+        ("major", major, d::GRAPH_GRID_MAJOR_ALPHA),
     ] {
         let exp = expected(alpha);
         for ch in 0..3 {
@@ -205,7 +207,7 @@ fn grid_tiers_are_fine_ordered_and_subtle_over_graphite() {
             "{name} dot must stay below 3:1"
         );
     }
-    assert_eq!(ground, rgb(d::GRAPH), "bare ground is flat #0C0E13");
+    assert_eq!(ground, rgb(d::GRAPH), "bare ground matches the canvas");
     let sum = |c: [u8; 4]| u16::from(c[0]) + u16::from(c[1]) + u16::from(c[2]);
     assert!(sum(ground) < sum(minor), "minor dot visible above ground");
     assert!(
@@ -489,9 +491,9 @@ fn node_card_thumbnail_and_adjacent_outside_content() {
     let full = render_region(&graph, region(20.0, 10.0, 300.0, 180.0)).unwrap();
     let img = decode(&full);
     assert_eq!(img.dimensions(), (560, 340));
-    // Thumbnail box is at world x 219..265, y 68..114; its centre pixel:
-    let tx = ((242.0 - 20.0) * 2.0) as u32;
-    let ty = ((91.0 - 10.0) * 2.0) as u32;
+    // Thumbnail box is at world x 215..261, y 74..120; its centre pixel:
+    let tx = ((238.0 - 20.0) * 2.0) as u32;
+    let ty = ((97.0 - 10.0) * 2.0) as u32;
     assert!(
         is_magenta(pixel(&img, tx, ty)),
         "embedded image thumbnail visible at expected card position: {:?}",
@@ -501,7 +503,7 @@ fn node_card_thumbnail_and_adjacent_outside_content() {
         count_matching(&img, is_magenta) > 2_000,
         "thumbnail area drawn"
     );
-    // Iris Function marker pixels (kind strip, badge letter, port rings) exist.
+    // Function marker pixels (kind glyph, label and port rings) exist.
     assert!(
         count_matching(&img, |c| c == rgb(d::FUNCTION)) > 50,
         "Function accent marker pixels are drawn"
@@ -609,8 +611,7 @@ fn card_renders_all_kinds_and_empty_placeholder_text() {
     let img = decode(&png);
     assert_eq!(img.dimensions(), (1560, 300));
     // Cards at world x = 10, 270, 530 -> capture x0 = 20, 540, 1060.
-    // Every header is the same flat neutral #161A23 surface (no coloured,
-    // glossy or gradient header blocks), sampled away from badge/label/tag.
+    // Sample the uninterrupted neutral surface away from the label and icon.
     for world_x in [10.0_f32, 270.0, 530.0] {
         let header_px = ((world_x + 200.0) * 2.0) as u32;
         assert_eq!(
@@ -624,31 +625,36 @@ fn card_renders_all_kinds_and_empty_placeholder_text() {
             "card body of card at x={world_x} is flat node surface"
         );
     }
-    // Each card carries its own kind: a 3px left accent strip and a soft
-    // F/S/N badge (sampled above the letter inside the badge's soft fill).
-    for (world_x, accent, soft) in [
-        (10.0_f32, d::FUNCTION, d::FUNCTION_SOFT),
-        (270.0, d::SYSTEM, d::SYSTEM_SOFT),
-        (530.0, d::NOTE, d::NOTE_SOFT),
+    // Each kind has its own line glyph and label on a quiet neutral card.
+    for (world_x, height, accent, soft) in [
+        (10.0_f32, 118.0, d::FUNCTION, d::FUNCTION_SOFT),
+        (270.0, 108.0, d::SYSTEM, d::SYSTEM_SOFT),
+        (530.0, 128.0, d::NOTE, d::NOTE_SOFT),
     ] {
         let x0 = (world_x * 2.0) as u32;
-        // Strip starts just inside the 1px card border, 3 world units wide.
         assert_eq!(
             pixel(&img, x0 + 5, 120),
-            rgb(accent),
-            "kind strip at card x={world_x}"
+            rgb(d::NODE),
+            "card x={world_x} has a neutral left margin"
         );
-        // Badge starts at content + 8 world px padding; sample its top band.
-        let badge_x = x0 + 2 + 8 * 2;
-        let badge_y = 33;
-        assert_eq!(
-            pixel(&img, badge_x + 20, badge_y + 3),
-            rgb(soft),
-            "soft kind badge at card x={world_x}"
+        let layout = d::card::CardLayout::new(1.0, height);
+        let badge_x = x0 + 2 + (layout.pad_x * 2.) as u32;
+        let badge_y = 22 + ((layout.header_h - layout.badge_h) * 2.) as u32;
+        let icon = image::imageops::crop_imm(
+            &img,
+            badge_x,
+            badge_y,
+            (layout.badge_w * 2.) as u32,
+            (layout.badge_h * 2.) as u32,
+        )
+        .to_image();
+        assert!(
+            count_matching(&icon, |c| c == rgb(soft)) > 300,
+            "kind badge at x={world_x}"
         );
         assert!(
-            count_matching(&img, |c| c == rgb(accent)) > 60,
-            "kind accent {accent:#08X} marker pixels are drawn"
+            count_matching(&icon, |c| c == rgb(accent)) > 20,
+            "line icon at x={world_x}"
         );
     }
 }
@@ -919,11 +925,10 @@ fn nonhorizontal_wire_uses_output_to_input_jacks_and_arrow_direction() {
 }
 
 #[test]
-fn overview_zoom_matches_preview_and_meta_thresholds() {
+fn overview_hides_previews_and_detail_does_not_reveal_the_hidden_body_length() {
     let reg = region(20.0, 10.0, 300.0, 180.0);
     // A and B share their entire two-line preview (same words, same wrapping
-    // at every detail zoom) and differ only in trailing body text, which can
-    // only show through the meta row's line/char counts.
+    // at every detail zoom) and differ only in trailing text.
     let body_a = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron";
     let body_b = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron EXTRA_TAIL";
     let body_c = "Omega begins a completely different description of the work with extra words beyond two lines";
@@ -952,29 +957,25 @@ fn overview_zoom_matches_preview_and_meta_thresholds() {
         assert_eq!(ra, render_region_at_zoom(&c, reg, z).unwrap());
     }
 
-    // At 0.72 the preview appears (A != C) while meta is still hidden
-    // (A == B: same preview, no line/char counters yet).
-    let a72 = render_region_at_zoom(&a, reg, 0.72).unwrap();
-    let b72 = render_region_at_zoom(&b, reg, 0.72).unwrap();
-    let c72 = render_region_at_zoom(&c, reg, 0.72).unwrap();
-    assert_eq!(a72, b72, "meta must stay hidden below zoom 0.88");
-    assert_ne!(a72, c72, "description preview must render at zoom 0.72");
-
-    // Meta appears exactly at 0.88: A and B now diverge on their counters.
-    let a87 = render_region_at_zoom(&a, reg, 0.87).unwrap();
-    let b87 = render_region_at_zoom(&b, reg, 0.87).unwrap();
-    assert_eq!(a87, b87, "meta still hidden at 0.87");
-    let a88 = render_region_at_zoom(&a, reg, 0.88).unwrap();
-    let b88 = render_region_at_zoom(&b, reg, 0.88).unwrap();
-    assert_ne!(a88, b88, "meta must render at zoom 0.88");
-
-    // 1x uses the preview + meta rendering and matches explicit zoom 1.0.
-    let one_a = render_region(&a, reg).unwrap();
-    let one_b = render_region(&b, reg).unwrap();
-    let one_c = render_region(&c, reg).unwrap();
-    assert_eq!(one_a, render_region_at_zoom(&a, reg, 1.0).unwrap());
-    assert_ne!(one_a, one_b);
-    assert_ne!(one_a, one_c);
+    // At the detail threshold visible words start to affect the image. No
+    // zoom level discloses the length of the hidden tail.
+    for z in [0.72_f32, 0.87, 0.88, 1.0, 1.8] {
+        let ra = render_region_at_zoom(&a, reg, z).unwrap();
+        assert_eq!(
+            ra,
+            render_region_at_zoom(&b, reg, z).unwrap(),
+            "hidden body at {z}"
+        );
+        assert_ne!(
+            ra,
+            render_region_at_zoom(&c, reg, z).unwrap(),
+            "visible preview at {z}"
+        );
+    }
+    assert_eq!(
+        render_region(&a, reg).unwrap(),
+        render_region_at_zoom(&a, reg, 1.0).unwrap()
+    );
 }
 
 #[test]
@@ -1015,16 +1016,15 @@ fn overview_zoom_adjusts_thumbnail_size_and_wraps_title_without_truncating_card(
     };
     let (w1, h1) = bbox(&one_x);
     let (wo, ho) = bbox(&overview);
-    // Editor tsize = max(46*z, 30) screen px; capture scale converts by
-    // k=scale/z, so at z=0.5 the thumbnail is 30/0.5*2 = 120 capture px vs
-    // 46*2 = 92 capture px at zoom 1.
+    // At 0.5x, the 30px minimum thumbnail fits the 29.5px body. Scaled
+    // back into capture pixels this gives 118px, versus 92px at 1x.
     assert!(
         (w1 as i32 - 92).abs() <= 4 && (h1 as i32 - 92).abs() <= 4,
         "1x thumbnail should be ~92px, got {w1}x{h1}"
     );
     assert!(
-        (wo as i32 - 120).abs() <= 4 && (ho as i32 - 120).abs() <= 4,
-        "0.5x thumbnail should be ~120px, got {wo}x{ho}"
+        (wo as i32 - 118).abs() <= 4 && (ho as i32 - 118).abs() <= 4,
+        "0.5x thumbnail should be ~118px, got {wo}x{ho}"
     );
 }
 
@@ -1193,7 +1193,7 @@ fn partly_selected_card_is_clipped_and_does_not_decode_off_area_thumbnail() {
         .attach_image_bytes(node, Some("off-area.png".into()), &magenta)
         .unwrap();
     // Region cuts the card at world x=50.1, while the thumbnail box (at
-    // world x≈179..225) is completely outside the selection.
+    // world x=195..241) is completely outside the selection.
     let reg = region(0.0, 0.0, 50.1, 50.0);
     let png = render_region(&graph, reg).unwrap();
     let img = decode(&png);
@@ -1221,7 +1221,7 @@ fn thumbnails_are_only_decoded_when_their_actual_box_intersects_the_region() {
         .attach_image_bytes(node, Some("thumb.png".into()), &magenta)
         .unwrap();
 
-    // Left half of the card: card intersects, thumbnail box (world x≈219..265)
+    // Left half of the card: card intersects, thumbnail box (world x=215..261)
     // does not.
     super::raster::reset_thumb_decode_attempts();
     let left = render_region(&graph, region(40.0, 30.0, 215.0, 148.0)).unwrap();
@@ -1571,26 +1571,12 @@ fn wide_unicode_titles_and_previews_never_leave_the_text_column() {
         let png = render_region_at_zoom(&graph, reg, z).expect("wide card renders");
         let img = decode(&png);
         let k = 2.0 / f64::from(z);
-        let zf = f64::from(z);
-        let x0 = 40.0;
-        let y0 = 40.0;
-        let w = 236.0 * 2.0;
-        let h = 108.0 * 2.0;
-        let inset = k;
-        let pad_x = (10.0 * zf).max(7.0) * k;
-        let pad_top = (7.0 * zf).max(4.0) * k;
-        let gap_x = (8.0 * zf).max(5.0) * k;
-        let tsize = (46.0 * zf).max(30.0) * k;
-        let header_h = (30.0 * zf).max(19.0) * k;
-        let inner_w = (w - 2.0 * inset - 2.0 * pad_x).max(40.0 * k);
-        let text_w = (inner_w - tsize - gap_x).max(24.0 * k);
-        let text_x = x0 + inset + pad_x;
-        let text_right = text_x + text_w;
-        let box_x = text_right + gap_x;
-        let body_top = y0 + inset + header_h;
-        let content_bottom = y0 + h - inset - (6.0 * zf).max(4.0) * k;
-        let top = (body_top + pad_top).ceil() as u32;
-        let bottom = content_bottom.floor().min(f64::from(img.height())) as u32;
+        let layout = d::card::CardLayout::new(z, 108.0);
+        let text_x = 40.0 + f64::from(1.0 + layout.pad_x) * k;
+        let text_right = text_x + f64::from(layout.text_width(236.0 * z, true)) * k;
+        let box_x = text_right + f64::from(layout.thumbnail_gap) * k;
+        let top = (40.0 + f64::from(1.0 + layout.header_h + layout.pad_top) * k).ceil() as u32;
+        let bottom = (40.0 + 216.0 - f64::from(1.0 + layout.pad_bottom) * k).floor() as u32;
         let left = (text_right + 2.0 * k / 2.0).ceil() as u32;
         let right = (box_x - 2.0 * k / 2.0).floor().min(f64::from(img.width())) as u32;
         assert!(right > left + 2, "zoom {z}: expected a clear gap column");
@@ -1613,7 +1599,7 @@ fn wide_unicode_titles_and_previews_never_leave_the_text_column() {
 }
 
 #[test]
-fn system_card_with_image_and_long_title_keeps_preview_and_meta_at_point_eight_eight() {
+fn system_card_with_image_and_long_title_keeps_preview_and_image_count() {
     let _cache_guard = super::raster::lock_thumb_cache_tests();
     let reg = region(20.0, 10.0, 300.0, 170.0);
     let long_title = "Verify every dependency before running the workflow";
@@ -1644,9 +1630,29 @@ fn system_card_with_image_and_long_title_keeps_preview_and_meta_at_point_eight_e
             a_png, c_png,
             "System preview must stay visible at zoom {z} with image and long title"
         );
-        assert_ne!(
+        assert_eq!(
             a_png, b_png,
-            "System meta must stay visible at zoom {z} with image and long title"
+            "System preview must not disclose hidden text length at zoom {z}"
+        );
+    }
+
+    // Appending an image changes only the count in the card header. The
+    // thumbnail still shows the first image at every zoom.
+    let mut two = a.clone();
+    let id = two.nodes()[0].id;
+    two.attach_image_bytes(
+        id,
+        Some("extra.png".into()),
+        &png_bytes(16, 9, [0, 255, 0, 255]),
+    )
+    .unwrap();
+    for z in [0.71_f32, 0.87, 0.88, 1.0] {
+        let one = render_region_at_zoom(&a, reg, z).unwrap();
+        let more = render_region_at_zoom(&two, reg, z).unwrap();
+        assert_eq!(
+            one != more,
+            z >= d::GRAPH_META_ZOOM,
+            "image count at zoom {z}"
         );
     }
 }

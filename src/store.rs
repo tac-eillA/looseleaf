@@ -31,6 +31,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::disk;
+mod blueprints;
+pub use blueprints::NodeTemplate;
 
 /// Default local, OpenAI-compatible endpoint.
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434/v1";

@@ -1,8 +1,8 @@
 //! Graph domain model for aero.
 //!
 //! A [`Graph`] is a directed acyclic graph of plain-text [`Node`]s (`Function`,
-//! `System`, or `Note`) with attached, embedded images and an optional single
-//! build instruction. Edges point from a prerequisite (`from`) to a dependent
+//! `System`, or `Note`) with optional LuaJIT definitions on Functions,
+//! embedded images and an optional build instruction. Edges point from a prerequisite (`from`) to a dependent
 //! (`to`): `from` must be implemented before `to`.
 //!
 //! The module owns all persistence and compilation rules:
@@ -21,7 +21,7 @@
 //! messages, so callers can display `err.to_string()` directly.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -38,6 +38,8 @@ use uuid::Uuid;
 
 use crate::disk;
 
+mod blueprint;
+pub use blueprint::Blueprint;
 mod budget;
 #[cfg(test)]
 mod budget_tests;
@@ -188,9 +190,48 @@ pub struct Node {
     /// Attached images in display/compile order. Look them up with
     /// [`Graph::image`] or [`Graph::node_images`].
     pub image_ids: Vec<ImageId>,
+    /// Optional named ports and source for a custom Function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blueprint: Option<Blueprint>,
+    /// Per-instance literals. A connected input takes its value from the wire
+    /// at runtime, leaving this fallback intact. Never included in agent prompts.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "de::deserialize_input_values"
+    )]
+    pub input_values: BTreeMap<String, String>,
 }
 
 impl Node {
+    pub const MAX_INPUT_VALUE_BYTES: usize = 8 * 1024;
+
+    fn check_input_values(
+        definition: Option<&Blueprint>,
+        values: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        if values.len() > Blueprint::MAX_PINS {
+            bail!(
+                "A node supports at most {} input values.",
+                Blueprint::MAX_PINS
+            );
+        }
+        for (name, value) in values {
+            if !definition.is_some_and(|bp| bp.inputs.contains(name)) {
+                bail!(
+                    "An input value has no matching port. Use only inputs declared on this custom node."
+                );
+            }
+            if value.len() > Self::MAX_INPUT_VALUE_BYTES {
+                bail!(
+                    "Input “{name}” exceeds {} bytes. Shorten the value.",
+                    Self::MAX_INPUT_VALUE_BYTES
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Number of images attached to this node.
     pub fn image_count(&self) -> usize {
         self.image_ids.len()
@@ -208,6 +249,10 @@ pub struct NodeEdit {
     pub body: Option<String>,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    /// Set to Some(None) to remove a definition, None to leave it unchanged.
+    pub blueprint: Option<Option<Blueprint>>,
+    /// Replace the instance's input literals. An empty map clears all values.
+    pub input_values: Option<BTreeMap<String, String>>,
 }
 
 /// A dependency edge. `from` is the prerequisite; `to` depends on `from`.
@@ -220,6 +265,60 @@ pub struct Edge {
     pub from: NodeId,
     /// Dependent node, which must be implemented after `from`.
     pub to: NodeId,
+    /// Source output name, omitted for an ordinary dependency.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de::deserialize_pin"
+    )]
+    pub output: Option<String>,
+    /// Target input name, omitted for an ordinary dependency.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de::deserialize_pin"
+    )]
+    pub input: Option<String>,
+}
+
+impl Edge {
+    pub(crate) fn has_ports(&self) -> bool {
+        self.output.is_some() || self.input.is_some()
+    }
+
+    /// A named connection with 1-based node numbers local to the compiled scope.
+    pub(crate) fn write_connection(
+        &self,
+        writer: &mut impl fmt::Write,
+        source: usize,
+        target: usize,
+    ) -> fmt::Result {
+        write!(writer, "- Node {source}")?;
+        if let Some(output) = &self.output {
+            write!(writer, " output `{output}`")?;
+        }
+        write!(writer, " → Node {target}")?;
+        if let Some(input) = &self.input {
+            write!(writer, " input `{input}`")?;
+        }
+        writer.write_str("\n")
+    }
+
+    fn check_output(&self, source: Option<&Blueprint>) -> Result<()> {
+        blueprint::check_port(
+            source.map(|b| b.outputs.as_slice()),
+            self.output.as_deref(),
+            "output",
+        )
+    }
+
+    fn check_input(&self, target: Option<&Blueprint>) -> Result<()> {
+        blueprint::check_port(
+            target.map(|b| b.inputs.as_slice()),
+            self.input.as_deref(),
+            "input",
+        )
+    }
 }
 
 /// Result of [`Graph::remove_node`].
@@ -1017,7 +1116,7 @@ impl Graph {
                 "Project guardrails",
                 STARTER_PROJECT_GUARDRAILS,
                 48.0,
-                320.0,
+                254.0,
             )
             .expect("starter coordinates are finite");
         let slug = graph
@@ -1026,7 +1125,7 @@ impl Graph {
                 NodeKind::Function,
                 "Slug generation",
                 STARTER_SLUG_GENERATION,
-                400.0,
+                372.0,
                 64.0,
             )
             .expect("starter coordinates are finite");
@@ -1036,8 +1135,8 @@ impl Graph {
                 NodeKind::Function,
                 "Link registry",
                 STARTER_LINK_REGISTRY,
-                400.0,
-                470.0,
+                696.0,
+                249.0,
             )
             .expect("starter coordinates are finite");
         graph
@@ -1046,8 +1145,8 @@ impl Graph {
                 NodeKind::Note,
                 "Checks before you finish",
                 STARTER_CHECKS,
-                760.0,
-                250.0,
+                372.0,
+                432.0,
             )
             .expect("starter coordinates are finite");
 
@@ -1309,6 +1408,8 @@ impl Graph {
             x,
             y,
             image_ids: Vec::new(),
+            blueprint: None,
+            input_values: BTreeMap::new(),
         };
         let added = budget::array_added_element_delta(self.nodes.len(), budget::node_len(&node));
         let new_len = budget::check_encoded_change(self.encoded_len, 0, added, "add node")?;
@@ -1321,7 +1422,7 @@ impl Graph {
     ///
     /// No field is changed if validation fails (for example, a non-finite
     /// coordinate or an unknown node id).
-    pub fn edit_node(&mut self, node_id: NodeId, edit: NodeEdit) -> Result<()> {
+    pub fn edit_node(&mut self, node_id: NodeId, mut edit: NodeEdit) -> Result<()> {
         let node_index = self
             .nodes
             .iter()
@@ -1359,9 +1460,54 @@ impl Graph {
             )
             .map_err(|err| anyhow!("cannot edit node {node_id}: {err}"))?;
         }
-        let delta = budget::edit_node_size_delta(&self.nodes[node_index], &edit);
+        let current = &self.nodes[node_index];
+        if (edit.blueprint.is_some() || edit.kind.is_some())
+            && let Some(blueprint) = edit.blueprint.as_ref().unwrap_or(&current.blueprint)
+        {
+            blueprint.check_kind(edit.kind.unwrap_or(current.kind))?;
+        }
+        if let Some(definition) = &edit.blueprint {
+            for edge in &self.edges {
+                let (side, name) =
+                    if edge.from == node_id && edge.check_output(definition.as_ref()).is_err() {
+                        ("output", edge.output.as_deref())
+                    } else if edge.to == node_id && edge.check_input(definition.as_ref()).is_err() {
+                        ("input", edge.input.as_deref())
+                    } else {
+                        continue;
+                    };
+                if let Some(name) = name {
+                    bail!("Disconnect {side} “{name}” before renaming or removing it.");
+                }
+                bail!("Disconnect the existing {side} wire before switching to named ports.");
+            }
+        }
+        if let Some(values) = &edit.input_values {
+            Node::check_input_values(
+                edit.blueprint
+                    .as_ref()
+                    .unwrap_or(&current.blueprint)
+                    .as_ref(),
+                values,
+            )?;
+        } else if let Some(definition) = &edit.blueprint
+            && !current.input_values.is_empty()
+        {
+            // Redefining a node preserves matching literals. Drop only stale
+            // keys, atomically with the definition and its encoded-size delta.
+            let mut values = current.input_values.clone();
+            values.retain(|name, _| definition.as_ref().is_some_and(|b| b.inputs.contains(name)));
+            edit.input_values = Some(values);
+        }
+        let delta = budget::edit_node_size_delta(current, &edit);
         let new_len = budget::check_encoded_delta(self.encoded_len, delta, "edit node")?;
         let node = &mut self.nodes[node_index];
+        if let Some(values) = edit.input_values {
+            node.input_values = values;
+        }
+        if let Some(blueprint) = edit.blueprint {
+            node.blueprint = blueprint;
+        }
         if let Some(kind) = edit.kind {
             node.kind = kind;
         }
@@ -1426,40 +1572,87 @@ impl Graph {
 
     /// Connect `from` to `to`, meaning `to` depends on `from`.
     ///
-    /// Rejects missing nodes, self-dependencies, duplicate edges, and any edge
+    /// Uses the first port on each custom node. Use [`Graph::connect_ports`]
+    /// to select a specific port. Rejects self-dependencies, duplicate edges, and any edge
     /// that would create a cycle. Returns the new edge id.
     pub fn connect(&mut self, from: NodeId, to: NodeId) -> Result<EdgeId> {
         self.connect_with_id(Uuid::new_v4(), from, to)
     }
 
+    /// Connect explicitly selected output and input ports. Ordinary nodes
+    /// have a single unnamed port on each side. Each named input takes one wire.
+    pub fn connect_ports(
+        &mut self,
+        from: NodeId,
+        output: Option<String>,
+        to: NodeId,
+        input: Option<String>,
+    ) -> Result<EdgeId> {
+        self.insert_edge(Edge {
+            id: Uuid::new_v4(),
+            from,
+            output,
+            to,
+            input,
+        })
+    }
+
     fn connect_with_id(&mut self, id: EdgeId, from: NodeId, to: NodeId) -> Result<EdgeId> {
-        if !self.nodes.iter().any(|node| node.id == from) {
+        let output = self
+            .node(from)
+            .and_then(|node| node.blueprint.as_ref()?.outputs.first().cloned());
+        let input = self
+            .node(to)
+            .and_then(|node| node.blueprint.as_ref()?.inputs.first().cloned());
+        self.insert_edge(Edge {
+            id,
+            from,
+            output,
+            to,
+            input,
+        })
+    }
+
+    fn insert_edge(&mut self, edge: Edge) -> Result<EdgeId> {
+        let Edge { id, from, to, .. } = edge;
+        let Some(source) = self.node(from) else {
             bail!(
                 "cannot connect dependency: source node {from} does not exist (it may have been removed)"
             );
-        }
-        if !self.nodes.iter().any(|node| node.id == to) {
+        };
+        let Some(target) = self.node(to) else {
             bail!(
                 "cannot connect dependency: target node {to} does not exist (it may have been removed)"
             );
-        }
+        };
+        edge.check_output(source.blueprint.as_ref())?;
+        edge.check_input(target.blueprint.as_ref())?;
         if from == to {
             bail!(
                 "cannot connect {} to itself: a node cannot depend on its own output",
                 self.node_handle(to)
             );
         }
-        if let Some(existing) = self
-            .edges
-            .iter()
-            .find(|edge| edge.from == from && edge.to == to)
-        {
+        if let Some(existing) = self.edges.iter().find(|other| {
+            other.from == from
+                && other.to == to
+                && other.output == edge.output
+                && other.input == edge.input
+        }) {
             bail!(
                 "dependency already exists: {} already depends on {} (edge {}); reuse or disconnect that edge instead",
                 self.node_handle(to),
                 self.node_handle(from),
                 existing.id
             );
+        }
+        if let Some(input) = &edge.input
+            && self
+                .edges
+                .iter()
+                .any(|other| other.to == to && other.input == edge.input)
+        {
+            bail!("Input “{input}” is already connected. Disconnect its wire first.");
         }
         if self.edges.len() >= MAX_GRAPH_EDGES {
             bail!(
@@ -1485,7 +1678,6 @@ impl Graph {
         if self.edges.iter().any(|edge| edge.id == id) {
             bail!("cannot connect dependency: duplicate edge id {id}");
         }
-        let edge = Edge { id, from, to };
         let added = budget::array_added_element_delta(self.edges.len(), budget::edge_len(&edge));
         let new_len =
             budget::check_encoded_change(self.encoded_len, 0, added, "connect dependency")?;
@@ -1514,10 +1706,13 @@ impl Graph {
             bail!("cannot connect fresh node group: duplicate node id in fresh node list");
         }
         for node_id in &fresh {
-            if !self.nodes.iter().any(|node| node.id == *node_id) {
+            let Some(node) = self.node(*node_id) else {
                 bail!(
                     "cannot connect dependency: source node {node_id} does not exist (it may have been removed)"
                 );
+            };
+            if node.blueprint.is_some() {
+                bail!("Use named ports when connecting custom nodes.");
             }
         }
         if let Some(edge) = self
@@ -1601,7 +1796,13 @@ impl Graph {
             };
             seen_pairs.insert((from, to), id);
             outgoing.entry(from).or_default().push(to);
-            pending.push(Edge { id, from, to });
+            pending.push(Edge {
+                id,
+                from,
+                to,
+                output: None,
+                input: None,
+            });
             created.push(id);
         }
         let added_sum: usize = pending.iter().map(budget::edge_len).sum();
@@ -1884,7 +2085,7 @@ impl Graph {
 
         ink::validate_strokes(&self.strokes)?;
 
-        let mut node_ids: HashSet<NodeId> = HashSet::with_capacity(self.nodes.len());
+        let mut node_ids = HashMap::with_capacity(self.nodes.len());
         for (index, node) in self.nodes.iter().enumerate() {
             check_text_budget(
                 "title",
@@ -1921,7 +2122,14 @@ impl Graph {
                     node.kind.label()
                 );
             }
-            if !node_ids.insert(node.id) {
+            if let Some(blueprint) = &node.blueprint {
+                blueprint
+                    .check_kind(node.kind)
+                    .map_err(|err| anyhow!("Invalid custom node {}: {err}", node.id))?;
+            }
+            Node::check_input_values(node.blueprint.as_ref(), &node.input_values)
+                .map_err(|err| anyhow!("Invalid inputs for node {}: {err}", node.id))?;
+            if node_ids.insert(node.id, node).is_some() {
                 bail!(
                     "duplicate node id {} at {}; every node needs a unique id",
                     node.id,
@@ -1989,7 +2197,8 @@ impl Graph {
         }
 
         let mut edge_ids: HashSet<EdgeId> = HashSet::with_capacity(self.edges.len());
-        let mut edge_pairs: HashSet<(NodeId, NodeId)> = HashSet::with_capacity(self.edges.len());
+        let mut edge_pairs = HashSet::with_capacity(self.edges.len());
+        let mut connected_inputs = HashSet::new();
         for (index, edge) in self.edges.iter().enumerate() {
             if edge.id.is_nil() {
                 bail!("edge {} has the nil UUID; assign a real v4 UUID", index + 1);
@@ -2001,22 +2210,24 @@ impl Graph {
                     index + 1
                 );
             }
-            if !node_ids.contains(&edge.from) {
+            let Some(source) = node_ids.get(&edge.from) else {
                 bail!(
                     "edge {} (id {}) starts at node {} which does not exist; remove the edge or restore the node",
                     index + 1,
                     edge.id,
                     edge.from
                 );
-            }
-            if !node_ids.contains(&edge.to) {
+            };
+            let Some(target) = node_ids.get(&edge.to) else {
                 bail!(
                     "edge {} (id {}) ends at node {} which does not exist; remove the edge or restore the node",
                     index + 1,
                     edge.id,
                     edge.to
                 );
-            }
+            };
+            edge.check_output(source.blueprint.as_ref())?;
+            edge.check_input(target.blueprint.as_ref())?;
             if edge.from == edge.to {
                 bail!(
                     "edge {} (id {}) connects {} to itself; remove the self-dependency",
@@ -2025,12 +2236,20 @@ impl Graph {
                     self.node_handle(edge.from)
                 );
             }
-            if !edge_pairs.insert((edge.from, edge.to)) {
+            if !edge_pairs.insert((edge.from, &edge.output, edge.to, &edge.input)) {
                 bail!(
-                    "duplicate dependency {} → {} (edge {}); each ordered pair of nodes may have only one edge",
+                    "duplicate dependency {} → {} (edge {}); each ordered pair of ports may have only one edge",
                     self.node_handle(edge.from),
                     self.node_handle(edge.to),
                     edge.id
+                );
+            }
+            if let Some(input) = &edge.input
+                && !connected_inputs.insert((edge.to, input))
+            {
+                bail!(
+                    "Input “{input}” on node {} has multiple sources. Disconnect all but one wire.",
+                    edge.to
                 );
             }
         }
@@ -2186,6 +2405,7 @@ impl Graph {
         }
         for list in prerequisites.values_mut() {
             list.sort_by_key(|node_id| position_by_id.get(node_id).copied().unwrap_or(usize::MAX));
+            list.dedup();
         }
 
         let mut node_attachment_count = 0usize;
@@ -2429,6 +2649,19 @@ impl Graph {
             }
         }
 
+        if self.edges.iter().any(Edge::has_ports) {
+            writer.push_str("\n## Port connections\n\n")?;
+            for edge in self.edges.iter().filter(|edge| edge.has_ports()) {
+                writer.write_parts(|sink| {
+                    edge.write_connection(
+                        sink,
+                        position_by_id[&edge.from],
+                        position_by_id[&edge.to],
+                    )
+                })?;
+            }
+        }
+
         writer.push_str("\n## Node details\n\n")?;
         writer.push_str(
             "Entries are in stable dependency order: each node appears after every node it depends on.\n",
@@ -2483,6 +2716,9 @@ impl Graph {
             writer.write_normalized_block(&node.body)?;
             writer.push_str("\n")?;
 
+            if let Some(blueprint) = &node.blueprint {
+                writer.write_parts(|sink| blueprint.write_brief(sink))?;
+            }
             if !node.image_ids.is_empty() {
                 writer.push_str(
                     "\n**Attached images** (real bytes are supplied alongside this brief in the listed order; match each reference to this node):\n\n",
@@ -3501,8 +3737,7 @@ mod tests {
                         title: Some(format!("Draft {step}")),
                         body: Some(format!("Body {step}")),
                         x: Some(step as f32),
-                        y: None,
-                        kind: None,
+                        ..NodeEdit::default()
                     },
                 )
                 .unwrap();
@@ -3659,6 +3894,7 @@ mod tests {
                     body: Some("New body".to_string()),
                     x: Some(100.0),
                     y: None,
+                    ..NodeEdit::default()
                 },
             )
             .unwrap();
@@ -6939,6 +7175,8 @@ mod tests {
             id: Uuid::new_v4(),
             from: ids[count - 1],
             to: ids[0],
+            output: None,
+            input: None,
         });
         let err = graph.validate().unwrap_err().to_string();
         assert!(err.contains("cycle"), "{err}");

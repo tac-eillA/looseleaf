@@ -6,12 +6,13 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
-use aero::{agent, disk, graph, icons, store};
+use aero::{agent, design, disk, graph, icons, store};
 
 mod action_panel;
 mod app;
 mod dictate;
 mod editor;
+mod node_generation;
 mod picker;
 mod rail;
 mod selection;
@@ -105,7 +106,17 @@ fn report_error(title: &str, message: &str) {
 }
 
 fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
-    let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+    // Leave room for system chrome on smaller displays, including scaled laptops.
+    let preferred = size(px(1320.), px(860.));
+    let minimum = size(px(design::MIN_WIDTH), px(design::MIN_HEIGHT));
+    let initial = cx.primary_display().map_or(preferred, |display| {
+        let screen = display.bounds().size;
+        size(
+            (screen.width - px(48.)).clamp(minimum.width, preferred.width),
+            (screen.height - px(80.)).clamp(minimum.height, preferred.height),
+        )
+    });
+    let bounds = Bounds::centered(None, initial, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -114,7 +125,8 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
             traffic_light_position: None,
         }),
         app_id: Some("aero".to_string()),
-        window_min_size: Some(size(px(980.), px(660.))),
+        is_resizable: true,
+        window_min_size: Some(minimum),
         ..Default::default()
     };
 

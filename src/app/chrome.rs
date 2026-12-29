@@ -1,4 +1,4 @@
-//! Top-level chrome: header, context strip, footer, workspace menu, banner
+//! Top-level chrome: header, workspace menu, banner
 //! and the local-storage error screen.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,7 +17,7 @@ use super::persist;
 use super::state::*;
 
 /// Overlay border shared by menus, banners and dialogs.
-pub(super) const OVERLAY_BORDER: u32 = 0x343B4A;
+pub(super) const OVERLAY_BORDER: u32 = d::LINE;
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
@@ -112,78 +112,6 @@ pub(super) trait AeroFont: Styled + Sized {
 }
 
 impl<T: Styled> AeroFont for T {}
-
-/// Measure one line of text in the actual UI or mono font.
-pub(super) fn measure_text(
-    window: &Window,
-    cx: &App,
-    text: &str,
-    size: f32,
-    weight: FontWeight,
-    mono: bool,
-) -> Pixels {
-    if text.is_empty() {
-        return px(0.);
-    }
-    let theme = cx.theme();
-    let family = if mono {
-        theme.mono_font_family.clone()
-    } else {
-        theme.font_family.clone()
-    };
-    let mut measured_font = font(family);
-    measured_font.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font: measured_font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .layout_line(text, px(size), &[run], None)
-        .width
-}
-
-/// Shorten `text` with a real ellipsis when its measured width exceeds
-/// `max_width`, using the actual UI or mono font.
-pub(super) fn elide(
-    window: &Window,
-    cx: &App,
-    text: &str,
-    max_width: Pixels,
-    size: f32,
-    weight: FontWeight,
-    mono: bool,
-) -> String {
-    let measure = |s: &str| -> Pixels { measure_text(window, cx, s, size, weight, mono) };
-    if measure(text) <= max_width {
-        return text.to_string();
-    }
-    let ellipsis = "…";
-    if measure(ellipsis) > max_width {
-        return ellipsis.to_string();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (0usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let prefix: String = chars[..mid].iter().collect();
-        let candidate = format!("{}…", prefix.trim_end());
-        if measure(&candidate) <= max_width {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    if lo == 0 {
-        return ellipsis.to_string();
-    }
-    let prefix: String = chars[..lo].iter().collect();
-    format!("{}…", prefix.trim_end())
-}
 
 struct FlatPalette {
     bg: Option<Hsla>,
@@ -344,6 +272,7 @@ pub(super) fn dialog_overlay(id: &'static str) -> Stateful<Div> {
         .justify_center()
         .p(px(12.))
         .bg(cola(0x040608, 0.72))
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
 }
@@ -405,7 +334,7 @@ pub(super) fn modal_footer() -> Div {
         .gap(px(8.))
         .border_t_1()
         .border_color(col(d::LINE_SUBTLE))
-        .bg(col(0x14171E))
+        .bg(col(d::PANEL))
 }
 
 /// Footer note that fills remaining footer space and wraps on two lines.
@@ -420,15 +349,8 @@ pub(super) fn modal_note(text: impl Into<SharedString>) -> Div {
 }
 
 // ---------------------------------------------------------------------------
-// Status
+// Workspace menu geometry
 // ---------------------------------------------------------------------------
-
-pub(super) struct StatusReadout {
-    dot: u32,
-    word: &'static str,
-    detail: String,
-    running: bool,
-}
 
 const WORKSPACE_MENU_TOP: f32 = 54.;
 const WORKSPACE_MENU_WIDTH: f32 = 400.;
@@ -446,7 +368,6 @@ const WORKSPACE_MENU_FOOTER_GAP: f32 = 8.;
 
 fn workspace_menu_card_bounds(
     viewport: Size<Pixels>,
-    right_offset: f32,
     recents_len: usize,
     running: bool,
 ) -> Bounds<Pixels> {
@@ -474,10 +395,7 @@ fn workspace_menu_card_bounds(
     let natural = px(WORKSPACE_MENU_HEADER_H + 1. + WORKSPACE_MENU_FOOTER_H) + scroll_content;
     let height = natural.min(menu_max_h);
     Bounds {
-        origin: point(
-            viewport.width - px(right_offset) - width,
-            px(WORKSPACE_MENU_TOP),
-        ),
+        origin: point(px(10.), px(WORKSPACE_MENU_TOP)),
         size: size(width, height),
     }
 }
@@ -503,478 +421,203 @@ fn workspace_menu_controls_contain(bounds: &Bounds<Pixels>, position: Point<Pixe
 }
 
 impl AeroApp {
-    fn status_readout(&self) -> StatusReadout {
-        if let Some(run) = self.run.as_ref() {
-            return StatusReadout {
-                dot: d::ACCENT,
-                word: "RUNNING",
-                detail: run.pending_label(),
-                running: true,
-            };
-        }
-        if self.model_discovering && self.model.id.trim().is_empty() {
-            return StatusReadout {
-                dot: d::ACCENT,
-                word: "DISCOVERING",
-                detail: "Looking for your Pi models…".to_string(),
-                running: false,
-            };
-        }
-        if let Some(err) = self.graph_doc.error.as_ref() {
-            return StatusReadout {
-                dot: d::DANGER,
-                word: "SAVE FAILED",
-                detail: if self.workspace.is_some() {
-                    format!("Graph autosave failed: {err}")
-                } else {
-                    format!("Local draft save failed: {err}")
-                },
-                running: false,
-            };
-        }
-        let Some(_ws) = self.workspace.as_ref() else {
-            let draft = self.graph_doc.title == "Local draft"
-                || self.local_draft_loaded
-                || !self.graph_doc.pristine;
-            let save = if self.graph_doc.write_seq.is_some() {
-                "Saving local draft…"
-            } else if self.graph_doc.dirty {
-                "Unsaved draft changes"
-            } else if draft {
-                "Local draft autosaved"
-            } else {
-                "Starter preview"
-            };
-            return StatusReadout {
-                dot: if self.graph_doc.dirty || self.graph_doc.write_seq.is_some() {
-                    d::WARNING
-                } else {
-                    d::SUCCESS
-                },
-                word: "READY",
-                detail: if draft {
-                    format!("{save} · choose a workspace to build")
-                } else {
-                    format!(
-                        "{save} · choose a workspace folder — edits made now are kept as a local draft"
-                    )
-                },
-                running: false,
-            };
-        };
-        if self.model.id.trim().is_empty() {
-            return StatusReadout {
-                dot: d::WARNING,
-                word: "NO MODEL",
-                detail: "Click the model chip to choose one".to_string(),
-                running: false,
-            };
-        }
-        match self.view {
-            // The document bar and transcript toolbar directly below already
-            // own the title, saved state and chat name; keep the context strip
-            // for unique global state (running, errors, missing model, panels).
-            MainView::Tab(Tab::Graph) => StatusReadout {
-                dot: if self.graph_doc.dirty || self.graph_doc.write_seq.is_some() {
-                    d::WARNING
-                } else {
-                    d::SUCCESS
-                },
-                word: "READY",
-                detail: String::new(),
-                running: false,
-            },
-            MainView::Tab(Tab::Chat) => StatusReadout {
-                dot: d::SUCCESS,
-                word: "READY",
-                detail: String::new(),
-                running: false,
-            },
-            MainView::Picker => StatusReadout {
-                dot: d::ACCENT,
-                word: "MODEL",
-                detail: "Choosing a model and its settings".to_string(),
-                running: false,
-            },
-            MainView::Dictate => StatusReadout {
-                dot: d::ACCENT,
-                word: "DICTATE",
-                detail: "Dictation open — apply or close it to edit or run".to_string(),
-                running: false,
-            },
-            MainView::Selection => StatusReadout {
-                dot: d::ACCENT,
-                word: "SELECTION",
-                detail: "Captured region open — send, apply or close it to edit or run".to_string(),
-                running: false,
-            },
-            MainView::ActionPanel => StatusReadout {
-                dot: if self
-                    .action_panel_guard
-                    .as_ref()
-                    .is_some_and(|guard| guard.action.build)
-                {
-                    d::WARNING
-                } else {
-                    d::ACCENT
-                },
-                word: "ACTION",
-                detail: "Action panel open — run or close it to edit or switch".to_string(),
-                running: false,
-            },
-        }
-    }
-
-    // -- Header -------------------------------------------------------------
-
     pub(super) fn render_header(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let compact = window.viewport_size().width < px(d::COMPACT_WIDTH);
-        let gutter = if compact { 12. } else { 16. };
-        let active_tab = match self.view {
-            MainView::Tab(tab) => Some(tab),
-            MainView::Picker => Some(self.return_tab),
-            MainView::Dictate => Some(self.return_tab),
-            MainView::Selection => Some(self.return_tab),
-            MainView::ActionPanel => Some(self.return_tab),
+        let width = f32::from(window.viewport_size().width);
+        let narrow = width < 900.;
+        let graph = self.view == MainView::Tab(Tab::Graph);
+        let active = match self.view {
+            MainView::Tab(tab) => tab,
+            _ => self.return_tab,
         };
+        let modifier = primary_modifier();
+        let tabs = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .flex_none()
+            .child(with_focus(
+                tab_button(
+                    "tab-graph",
+                    "Graph",
+                    UiIcon::Graph,
+                    active == Tab::Graph,
+                    narrow,
+                )
+                .tooltip(hint(format!("Graph  ·  {modifier}+1")))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.request_tab(Tab::Graph, window, cx)
+                })),
+                &self.focus_graph_tab,
+            ))
+            .child(with_focus(
+                tab_button(
+                    "tab-chat",
+                    "Chat",
+                    UiIcon::Chat,
+                    active == Tab::Chat,
+                    narrow,
+                )
+                .tooltip(hint(format!("Chat  ·  {modifier}+2")))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.request_tab(Tab::Chat, window, cx)
+                })),
+                &self.focus_chat_tab,
+            ));
 
-        let graph_tab = with_focus(
-            tab_button(
-                "tab-graph",
-                "Graph",
-                UiIcon::Graph,
-                active_tab == Some(Tab::Graph),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.request_tab(Tab::Graph, window, cx);
-            })),
-            &self.focus_graph_tab,
-        );
-
-        let chat_tab = with_focus(
-            tab_button(
-                "tab-chat",
-                "Chat",
-                UiIcon::Chat,
-                active_tab == Some(Tab::Chat),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.request_tab(Tab::Chat, window, cx);
-            })),
-            &self.focus_chat_tab,
-        );
-
-        // -- Workspace selector ---------------------------------------------
         let workspace_name = self
             .workspace
             .as_ref()
             .map(|ws| ws.name.clone())
-            .unwrap_or_else(|| "Choose folder…".to_string());
-        let workspace_has_value = self.workspace.is_some();
-        let ws_menu_open = self.workspace_menu_open;
+            .unwrap_or_else(|| "Local draft".to_string());
         let ws_locked = self.is_running()
             || self.is_dictating()
             || self.is_selecting()
             || self.is_action_busy();
-
-        let ws_over = "WORKSPACE".to_string();
-        let ws_min = if compact { 132. } else { 136. };
-        let ws_max = if compact { 196. } else { 220. };
-        let ws_dot = !workspace_has_value;
-        let ws_fixed = 20. + 8. + 14. + if ws_dot { 12. } else { 0. };
-        let ws_value = elide(
-            window,
-            cx,
-            &workspace_name,
-            px(ws_max - ws_fixed),
-            12.,
-            FontWeight::MEDIUM,
-            false,
-        );
-        let ws_value_w = measure_text(window, cx, &ws_value, 12., FontWeight::MEDIUM, false);
-        let ws_over_w = measure_text(window, cx, &ws_over, 11., FontWeight::SEMIBOLD, true);
-        let ws_w = (ws_value_w.max(ws_over_w) + px(ws_fixed)).clamp(px(ws_min), px(ws_max));
-        let ws_fg = if ws_locked {
-            d::DISABLED
-        } else if ws_menu_open {
-            d::ACCENT_TEXT
-        } else if !workspace_has_value {
-            d::SECONDARY
-        } else {
-            d::TEXT
-        };
-        let ws_over_fg = if ws_locked {
-            d::DISABLED
-        } else if ws_menu_open {
-            d::ACCENT_TEXT
-        } else {
-            d::TERTIARY
-        };
-        let ws_chevron_fg = if ws_locked {
-            d::DISABLED
-        } else if ws_menu_open {
-            d::ACCENT_TEXT
-        } else {
-            d::TERTIARY
-        };
-
-        let workspace_chip = with_focus_when(
+        let workspace = with_focus_when(
             div()
                 .id("workspace-chip")
-                .flex_none()
-                .h(px(34.))
-                .w(ws_w)
-                .px(px(10.))
+                .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(col(d::LINE))
-                .bg(col(d::PANEL))
-                .when(ws_locked, |this| {
-                    this.bg(col(d::DISABLED_FILL))
-                        .border_color(col(d::DISABLED_BORDER))
+                .gap(px(9.))
+                .px(px(if narrow { 4. } else { 8. }))
+                .h(px(36.))
+                .rounded(px(8.))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(col(if ws_locked { d::DISABLED } else { d::TEXT }))
+                .when(self.workspace_menu_open, |s| s.bg(col(d::SELECTED)))
+                .when(!ws_locked, |s| {
+                    s.cursor_pointer().hover(|s| s.bg(col(d::HOVER))).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_workspace_menu(cx)),
+                    )
                 })
-                .when(!ws_locked && ws_menu_open, |this| {
-                    this.bg(col(d::SELECTED))
-                        .border_color(col(d::ACCENT_BORDER))
-                        .cursor_pointer()
-                        .hover(|style| style.border_color(col(d::ACCENT)))
+                .tooltip(hint(format!("Switch workspace  ·  {workspace_name}")))
+                .child(brand_mark())
+                .when(!narrow, |s| {
+                    s.child(div().min_w_0().truncate().child(workspace_name))
                 })
-                .when(!ws_locked && !ws_menu_open, |this| {
-                    let missing = !workspace_has_value;
-                    this.cursor_pointer().hover(move |style| {
-                        let style = style.bg(col(d::HOVER));
-                        if missing {
-                            style.border_color(col(d::WARNING))
-                        } else {
-                            style.border_color(col(d::LINE_STRONG))
-                        }
-                    })
-                })
-                .when(
-                    !ws_locked && !ws_menu_open && !workspace_has_value,
-                    |this| this.border_color(cola(d::WARNING, 0.6)),
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.toggle_workspace_menu(cx);
-                }))
-                .when(ws_dot, |this| {
-                    this.child(dot(if ws_locked { d::DISABLED } else { d::WARNING }, 6.))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .child(
-                            div()
-                                .mono(cx)
-                                .text_size(px(11.))
-                                .line_height(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(col(ws_over_fg))
-                                .truncate()
-                                .child(ws_over),
-                        )
-                        .child(
-                            div()
-                                .ui_font(cx)
-                                .text_size(px(12.))
-                                .line_height(px(16.))
-                                .font_weight(if ws_menu_open && !ws_locked {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .text_color(col(ws_fg))
-                                .truncate()
-                                .child(ws_value),
-                        ),
-                )
-                .child(icon(UiIcon::ChevronDown, 14., col(ws_chevron_fg))),
+                .child(icon(UiIcon::ChevronDown, 13., col(d::TERTIARY))),
             &self.focus_workspace_chip,
             !ws_locked,
         );
+        let left = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap(px(4.))
+            .h_full()
+            .px(px(if narrow { 4. } else { 12. }))
+            .when(!narrow, |s| {
+                s.w(px(crate::rail::EXPANDED_WIDTH))
+                    .justify_between()
+                    .border_r_1()
+                    .border_color(col(d::LINE_SUBTLE))
+                    .bg(col(d::PANEL))
+            })
+            .child(workspace)
+            .when(graph, |s| {
+                s.child(with_focus(
+                    skin::icon_button("toggle-canvas-list", UiIcon::PanelLeft, Tone::Quiet, true)
+                        .tooltip(hint(if self.rail_visible(window) {
+                            "Hide sidebar"
+                        } else {
+                            "Show sidebar"
+                        }))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            if this.rail_dialog_open(cx) {
+                                return;
+                            }
+                            if window.viewport_size().width < px(d::SIDEBAR_BREAKPOINT) {
+                                this.narrow_rail_open = !this.narrow_rail_open;
+                            } else {
+                                this.rail_hidden = !this.rail_hidden;
+                            }
+                            this.focus_active_panel_in(window, cx);
+                            cx.notify();
+                        })),
+                    &self.focus_rail_toggle,
+                ))
+            });
 
-        // -- Model selector -------------------------------------------------
-        let model_label = if self.model_discovering && self.model.id.trim().is_empty() {
-            "Finding models…".to_string()
-        } else if self.model.id.trim().is_empty() {
-            "Choose model…".to_string()
+        let model = if self.model.id.trim().is_empty() {
+            if self.model_discovering {
+                "Finding models…"
+            } else {
+                "Choose model"
+            }
+            .to_owned()
         } else {
             model_display_label(&self.model)
         };
-        let model_missing = self.model.id.trim().is_empty();
-        let model_attention = self.model_attention || model_missing;
-        let picker_open = self.view == MainView::Picker;
-        let model_locked = self.is_running() || self.is_dictating() || self.is_action_busy();
-
-        let model_over = format!(
-            "MODEL · {}",
-            source_title(&self.model.source).to_uppercase()
-        );
-        let model_min = if compact { 156. } else { 168. };
-        let model_max = if compact { 236. } else { 260. };
-        let model_fixed = 20. + 8. + 14. + if model_attention { 12. } else { 0. };
-        let model_value = elide(
-            window,
-            cx,
-            &model_label,
-            px(model_max - model_fixed),
-            12.,
-            FontWeight::MEDIUM,
-            false,
-        );
-        let model_value_w = measure_text(window, cx, &model_value, 12., FontWeight::MEDIUM, false);
-        let model_over_w = measure_text(window, cx, &model_over, 11., FontWeight::SEMIBOLD, true);
-        let model_w =
-            (model_value_w.max(model_over_w) + px(model_fixed)).clamp(px(model_min), px(model_max));
-        let model_fg = if model_locked {
-            d::DISABLED
-        } else if picker_open {
-            d::ACCENT_TEXT
-        } else if model_missing {
-            d::SECONDARY
-        } else {
-            d::TEXT
-        };
-        let model_over_fg = if model_locked {
-            d::DISABLED
-        } else if picker_open {
-            d::ACCENT_TEXT
-        } else {
-            d::TERTIARY
-        };
-        let model_chevron_fg = if model_locked {
-            d::DISABLED
-        } else if picker_open {
-            d::ACCENT_TEXT
-        } else {
-            d::TERTIARY
-        };
-
+        let locked = self.is_running() || self.is_dictating() || self.is_action_busy();
         let model_chip = with_focus_when(
             div()
                 .id("model-chip")
                 .flex_none()
-                .h(px(34.))
-                .w(model_w)
-                .px(px(10.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(col(d::LINE))
-                .bg(col(d::PANEL))
-                .when(model_locked, |this| {
-                    this.bg(col(d::DISABLED_FILL))
-                        .border_color(col(d::DISABLED_BORDER))
+                .gap(px(7.))
+                .px(px(if narrow { 6. } else { 10. }))
+                .h(px(34.))
+                .rounded(px(8.))
+                .max_w(px(if width < 1020. { 150. } else { 222. }))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(col(if locked { d::DISABLED } else { d::SECONDARY }))
+                .when(self.view == MainView::Picker, |s| {
+                    s.bg(col(d::SELECTED)).text_color(col(d::ACCENT_TEXT))
                 })
-                .when(!model_locked && picker_open, |this| {
-                    this.bg(col(d::SELECTED))
-                        .border_color(col(d::ACCENT_BORDER))
-                        .cursor_pointer()
-                        .hover(|style| style.border_color(col(d::ACCENT)))
+                .when(!locked, |s| {
+                    s.cursor_pointer()
+                        .hover(|s| s.bg(col(d::HOVER)).text_color(col(d::TEXT)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.activate_model_chip(window, cx)
+                        }))
                 })
-                .when(!model_locked && !picker_open, |this| {
-                    this.cursor_pointer().hover(move |style| {
-                        let style = style.bg(col(d::HOVER));
-                        if model_attention {
-                            style.border_color(col(d::WARNING))
-                        } else {
-                            style.border_color(col(d::LINE_STRONG))
-                        }
-                    })
+                .tooltip(hint(format!(
+                    "{}  ·  {model}",
+                    source_title(&self.model.source)
+                )))
+                .child(icon(
+                    UiIcon::Model,
+                    17.,
+                    col(if self.model_attention {
+                        d::WARNING
+                    } else {
+                        d::SECONDARY
+                    }),
+                ))
+                .when(!narrow, |s| {
+                    s.child(div().min_w_0().truncate().child(model))
                 })
-                .when(!model_locked && !picker_open && model_attention, |this| {
-                    this.border_color(cola(d::WARNING, 0.6))
-                })
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.activate_model_chip(window, cx);
-                }))
-                .when(model_attention, |this| {
-                    this.child(dot(
-                        if model_locked {
-                            d::DISABLED
-                        } else {
-                            d::WARNING
-                        },
-                        6.,
-                    ))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .child(
-                            div()
-                                .mono(cx)
-                                .text_size(px(11.))
-                                .line_height(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(col(model_over_fg))
-                                .truncate()
-                                .child(model_over),
-                        )
-                        .child(
-                            div()
-                                .ui_font(cx)
-                                .text_size(px(12.))
-                                .line_height(px(16.))
-                                .font_weight(if picker_open && !model_locked {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .text_color(col(model_fg))
-                                .truncate()
-                                .child(model_value),
-                        ),
-                )
-                .child(icon(UiIcon::ChevronDown, 14., col(model_chevron_fg))),
+                .child(inherited_icon(UiIcon::ChevronDown, 13.)),
             &self.focus_model_chip,
-            !model_locked,
+            !locked,
         );
 
         div()
             .flex_none()
-            .h(px(48.))
-            .px(px(gutter))
+            .h(px(d::HEADER_HEIGHT))
+            .pr(px(if narrow { 8. } else { 16. }))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(if narrow { 4. } else { 10. }))
             .bg(col(d::SHELL))
             .border_b_1()
             .border_color(col(d::LINE_SUBTLE))
-            // Capture-phase guard registered during header paint, before the
-            // editor's window mouse listener. It dismisses outside presses and
-            // consumes presses over non-control card areas so the canvas or
-            // toolbar underneath can never receive them while the popover is
-            // open (including Draw mode's global capture handler).
+            // The editor captures pointer input at the window level for drawing.
+            // Resolve the menu here first, including clicks on its margins.
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 if !this.workspace_menu_open || this.modal.is_some() || this.rail_dialog_open(cx) {
                     return;
                 }
-                let viewport = window.viewport_size();
-                let compact = viewport.width < px(d::COMPACT_WIDTH);
-                let gutter = if compact { 12. } else { 16. };
-                let right_offset =
-                    gutter + this.model_chip_estimated_width(window, &*cx, compact) + 8.;
                 let bounds = workspace_menu_card_bounds(
-                    viewport,
-                    right_offset,
+                    window.viewport_size(),
                     this.recents.len(),
                     this.is_running(),
                 );
@@ -992,25 +635,12 @@ impl AeroApp {
                 }
                 cx.stop_propagation();
             }))
-            .child(brand_mark(cx).mr(px(4.)))
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(32.))
-                    .p(px(2.))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .rounded(px(8.))
-                    .bg(col(d::SUNKEN))
-                    .border_1()
-                    .border_color(col(d::LINE_SUBTLE))
-                    .child(graph_tab)
-                    .child(chat_tab),
-            )
-            .child(div().flex_1().min_w(px(8.)))
-            .child(workspace_chip)
+            .child(left)
+            .child(tabs)
+            .when(graph, |s| s.child(self.render_document_header(width, cx)))
+            .when(!graph, |s| s.child(div().flex_1().min_w_0()))
             .child(model_chip)
+            .when(graph, |s| s.child(self.render_graph_actions(width, cx)))
     }
 
     pub(super) fn activate_model_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1063,137 +693,37 @@ impl AeroApp {
         cx.notify();
     }
 
-    // -- Context strip ------------------------------------------------------
-
-    pub(super) fn render_status_strip(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let readout = self.status_readout();
-        let running = readout.running;
-        let compact = window.viewport_size().width < px(d::COMPACT_WIDTH);
-        let gutter = if compact { 12. } else { 16. };
-
-        let marker: AnyElement = if running {
+    /// Reserve space for activity and errors only while they need attention.
+    pub(super) fn render_status_strip(&self) -> Option<AnyElement> {
+        let (tint, text) = if let Some(run) = self.run.as_ref() {
+            (d::ACCENT, run.pending_label())
+        } else {
+            (d::DANGER, self.graph_doc.error.clone()?)
+        };
+        Some(
             div()
                 .flex_none()
-                .child(dot(readout.dot, 6.))
-                .with_animation(
-                    "status-running-dot",
-                    Animation::new(std::time::Duration::from_millis(900)).repeat(),
-                    |element, delta| {
-                        let pulse = (delta * std::f32::consts::PI).sin().abs();
-                        element.opacity(0.55 + 0.45 * pulse)
-                    },
-                )
-                .into_any_element()
-        } else {
-            dot(readout.dot, 6.).into_any_element()
-        };
-
-        let word_width = measure_text(window, cx, readout.word, 11., FontWeight::SEMIBOLD, true);
-        let inner_width = window.viewport_size().width - px(gutter * 2.);
-        let detail_budget = (inner_width - px(6. + 8. + 8.) - word_width).max(px(80.));
-        let detail = if readout.detail.is_empty() {
-            String::new()
-        } else {
-            elide(
-                window,
-                cx,
-                &readout.detail,
-                detail_budget,
-                11.5,
-                FontWeight::NORMAL,
-                false,
-            )
-        };
-
-        div()
-            .flex_none()
-            .h(px(30.))
-            .px(px(gutter))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .bg(col(d::GRAPH))
-            .border_b_1()
-            .border_color(col(d::LINE_SUBTLE))
-            .child(marker)
-            .child(
-                div()
-                    .flex_none()
-                    .mono(cx)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(col(readout.dot))
-                    .child(readout.word),
-            )
-            .when(!detail.is_empty(), |this| {
-                this.child(
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(16.))
+                .h(px(30.))
+                .bg(col(d::PANEL))
+                .border_b_1()
+                .border_color(col(d::LINE_SUBTLE))
+                .child(dot(tint, 6.))
+                .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .ui_font(cx)
-                        .text_size(px(11.5))
-                        .line_height(px(16.))
-                        .text_color(col(d::SECONDARY))
-                        .child(detail),
+                        .id("activity")
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(col(tint))
+                        .tooltip(hint(text.clone()))
+                        .child(text),
                 )
-            })
-    }
-
-    // -- Footer -------------------------------------------------------------
-
-    pub(super) fn render_footer(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let modifier = primary_modifier();
-        let gutter = if window.viewport_size().width < px(d::COMPACT_WIDTH) {
-            12.
-        } else {
-            16.
-        };
-        let hints = format!(
-            "{modifier}+1 Graph · {modifier}+2 Chat · {modifier}+B Build graph · {modifier}+N New chat · {modifier}+O Open · {modifier}+S Save As"
-        );
-        div()
-            .flex_none()
-            .h(px(24.))
-            .px(px(gutter))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .bg(col(d::GRAPH))
-            .border_t_1()
-            .border_color(col(d::LINE_SUBTLE))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .mono(cx)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(col(d::TERTIARY))
-                    .child(hints),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .mono(cx)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .text_color(col(d::TERTIARY))
-                    .child("aero 0.1 · local-first agent + graph studio"),
-            )
+                .into_any_element(),
+        )
     }
 
     // -- Workspace menu -----------------------------------------------------
@@ -1207,15 +737,8 @@ impl AeroApp {
         let modifier = primary_modifier();
         let current_path = self.workspace.as_ref().map(|ws| ws.path.clone());
         let viewport = window.viewport_size();
-        let compact = viewport.width < px(d::COMPACT_WIDTH);
-        let gutter = if compact { 12. } else { 16. };
         let menu_max_h = (viewport.height - px(150.)).min(px(430.)).max(px(220.));
         let menu_max_w = (viewport.width - px(24.)).max(px(260.));
-        // Anchor under the workspace selector: offset from the right edge by
-        // the model selector width plus its gap and the header gutter.
-        let model_chip_w = self.model_chip_estimated_width(window, cx, compact);
-        let right_offset = gutter + model_chip_w + 8.;
-
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, path) in self.recents.iter().enumerate() {
             let is_current = current_path.as_ref() == Some(path);
@@ -1376,9 +899,9 @@ impl AeroApp {
             .id("ws-menu-card")
             .occlude()
             .absolute()
-            .top(px(54.))
-            .right(px(right_offset))
-            .w(px(400.))
+            .top(px(WORKSPACE_MENU_TOP))
+            .left(px(10.))
+            .w(px(WORKSPACE_MENU_WIDTH))
             .max_w(px(menu_max_w.into()))
             .max_h(px(menu_max_h.into()))
             .flex()
@@ -1415,7 +938,7 @@ impl AeroApp {
                             .line_height(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(col(d::TERTIARY))
-                            .child("WORKSPACE"),
+                            .child("Workspaces"),
                     )
                     .child(
                         div()
@@ -1520,39 +1043,6 @@ impl AeroApp {
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation()),
             )
             .child(card)
-    }
-
-    /// Estimated width of the model selector for anchoring the workspace menu.
-    fn model_chip_estimated_width(&self, window: &Window, cx: &App, compact: bool) -> f32 {
-        let model_label = if self.model_discovering && self.model.id.trim().is_empty() {
-            "Finding models…".to_string()
-        } else if self.model.id.trim().is_empty() {
-            "Choose model…".to_string()
-        } else {
-            model_display_label(&self.model)
-        };
-        let model_attention = self.model_attention || self.model.id.trim().is_empty();
-        let model_over = format!(
-            "MODEL · {}",
-            source_title(&self.model.source).to_uppercase()
-        );
-        let model_min = if compact { 156. } else { 168. };
-        let model_max = if compact { 236. } else { 260. };
-        let model_fixed = 20. + 8. + 14. + if model_attention { 12. } else { 0. };
-        let model_value = elide(
-            window,
-            cx,
-            &model_label,
-            px(model_max - model_fixed),
-            12.,
-            FontWeight::MEDIUM,
-            false,
-        );
-        let value_w = measure_text(window, cx, &model_value, 12., FontWeight::MEDIUM, false);
-        let over_w = measure_text(window, cx, &model_over, 11., FontWeight::SEMIBOLD, true);
-        (value_w.max(over_w) + px(model_fixed))
-            .clamp(px(model_min), px(model_max))
-            .into()
     }
 
     // -- Banner -------------------------------------------------------------
@@ -1722,67 +1212,79 @@ impl AeroApp {
     }
 }
 
-fn brand_mark(cx: &App) -> Div {
+/// A small version of the launcher's ring and detached terminal.
+fn brand_mark() -> Div {
     div()
-        .flex()
+        .relative()
         .flex_none()
-        .items_center()
-        .gap(px(4.))
+        .size(px(22.))
         .child(
             div()
-                .ui_font(cx)
-                .text_size(px(18.))
-                .line_height(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(col(d::TEXT))
-                .child("aero"),
+                .absolute()
+                .top(px(3.))
+                .left_0()
+                .size(px(16.))
+                .rounded_full()
+                .border_4()
+                .border_color(col(d::ACCENT_FILL)),
         )
         .child(
             div()
-                .flex_none()
-                .size(px(5.))
-                .mt(px(2.))
+                .absolute()
+                .top(px(3.))
+                .right(px(1.))
+                .w(px(4.))
+                .h(px(10.))
                 .rounded_full()
-                .bg(col(d::ACCENT)),
+                .bg(col(d::ACCENT_FILL)),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom(px(3.))
+                .right_0()
+                .size(px(5.))
+                .rounded_full()
+                .bg(col(d::ACCENT_FILL)),
         )
 }
 
-fn tab_button(id: &'static str, label: &'static str, glyph: UiIcon, active: bool) -> Stateful<Div> {
-    let (fg, icon_fg, weight) = if active {
-        (d::ACCENT_TEXT, d::ACCENT, FontWeight::SEMIBOLD)
-    } else {
-        (d::SECONDARY, d::SECONDARY, FontWeight::MEDIUM)
-    };
+pub(super) fn hint(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
+fn tab_button(
+    id: &'static str,
+    label: &'static str,
+    glyph: UiIcon,
+    active: bool,
+    narrow: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
-        .h(px(28.))
-        .px(px(10.))
+        .h(px(32.))
+        .px(px(if narrow { 8. } else { 11. }))
         .flex()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .when(active, |this| {
-            this.bg(col(d::SELECTED))
-                .border_color(col(d::ACCENT_BORDER))
-                .cursor_pointer()
+        .gap(px(7.))
+        .rounded(px(7.))
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(active, |s| {
+            s.bg(col(d::SELECTED)).text_color(col(d::ACCENT_TEXT))
         })
-        .when(!active, |this| {
-            this.border_color(cola(0x000000, 0.0))
-                .cursor_pointer()
-                .hover(|style| style.bg(col(d::HOVER)))
-                .active(|style| style.bg(col(d::RAISED)))
+        .when(!active, |s| {
+            s.text_color(col(d::SECONDARY))
+                .hover(|s| s.bg(col(d::HOVER)).text_color(col(d::TEXT)))
         })
-        .child(icon(glyph, 14., col(icon_fg)))
-        .child(
-            div()
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .font_weight(weight)
-                .text_color(col(fg))
-                .child(label),
-        )
+        .child(inherited_icon(glyph, 16.))
+        .when(!narrow, |s| s.child(label))
 }
 
 #[cfg(test)]
@@ -1795,27 +1297,27 @@ mod tests {
     #[test]
     fn workspace_menu_bounds_and_controls_match_layout() {
         let viewport = size(px(1320.), px(860.));
-        let bounds = workspace_menu_card_bounds(viewport, 100., 1, false);
-        assert_eq!(bounds.origin, point(px(820.), px(54.)));
+        let bounds = workspace_menu_card_bounds(viewport, 1, false);
+        assert_eq!(bounds.origin, point(px(10.), px(54.)));
         assert_eq!(bounds.size, size(px(400.), px(175.)));
 
         // Recent row and Choose folder button remain interactive.
         assert!(workspace_menu_controls_contain(
             &bounds,
-            point(px(900.), px(100.))
+            point(px(90.), px(100.))
         ));
         assert!(workspace_menu_controls_contain(
             &bounds,
-            point(px(900.), px(177.))
+            point(px(90.), px(177.))
         ));
         // Header, lower helper note, card margins and the page behind consume or dismiss.
         assert!(!workspace_menu_controls_contain(
             &bounds,
-            point(px(900.), px(70.))
+            point(px(90.), px(70.))
         ));
         assert!(!workspace_menu_controls_contain(
             &bounds,
-            point(px(900.), px(215.))
+            point(px(90.), px(215.))
         ));
         assert!(!workspace_menu_controls_contain(
             &bounds,
@@ -1827,40 +1329,40 @@ mod tests {
     fn workspace_menu_bounds_cover_empty_running_and_scrolled_rows() {
         let viewport = size(px(1320.), px(860.));
         // Single-line empty copy is exactly WORKSPACE_MENU_EMPTY_H high.
-        let empty = workspace_menu_card_bounds(viewport, 100., 0, false);
+        let empty = workspace_menu_card_bounds(viewport, 0, false);
         assert_eq!(empty.size.height, px(165.));
         // Running warning adds one explicit 22px row plus the 2px gap.
-        let empty_running = workspace_menu_card_bounds(viewport, 100., 0, true);
+        let empty_running = workspace_menu_card_bounds(viewport, 0, true);
         assert_eq!(empty_running.size.height, px(189.));
         // Many recents hit the 430px cap and scroll inside the card.
-        let many = workspace_menu_card_bounds(viewport, 100., 8, false);
+        let many = workspace_menu_card_bounds(viewport, 8, false);
         assert_eq!(many.size.height, px(430.));
 
         // Choose folder button region of the empty card matches the footer.
         assert!(workspace_menu_controls_contain(
             &empty,
-            point(px(900.), px(165.))
+            point(px(90.), px(165.))
         ));
         assert!(!workspace_menu_controls_contain(
             &empty,
-            point(px(900.), px(200.))
+            point(px(90.), px(200.))
         ));
         assert!(!workspace_menu_controls_contain(
             &empty,
-            point(px(900.), px(70.))
+            point(px(90.), px(70.))
         ));
         // Scrolled row viewport and pinned footer button stay interactive.
         assert!(workspace_menu_controls_contain(
             &many,
-            point(px(900.), px(100.))
+            point(px(90.), px(100.))
         ));
         assert!(workspace_menu_controls_contain(
             &many,
-            point(px(900.), px(430.))
+            point(px(90.), px(430.))
         ));
         assert!(!workspace_menu_controls_contain(
             &many,
-            point(px(900.), px(410.))
+            point(px(90.), px(410.))
         ));
     }
 

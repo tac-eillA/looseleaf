@@ -3,23 +3,21 @@
 A focused end-to-end smoke test that drives an **unmodified, real `aero` binary**
 through its installed Linux GPUI UI on a private Xvfb display. It checks saved
 graphs, rail/canvas persistence and the captured PNG payload, not screenshots.
-Coordinates target the Graphite Desk shell: 48 px app header, 30 px status
-strip, graph document bar, 184 px canvas rail, 40 px editor toolbar, 248 px
-docked inspector and the bottom-right selection action bar.
+The test resizes the window to 520 × 420 and 1000 × 720, then restores
+1320 × 860 for pointer input. Coordinates use the 56px header, 222px sidebar,
+floating tools, 288px docked inspector and bottom-right selection actions.
 
 It is intentionally opt-in and lives outside `cargo test`. It needs a graphical
 X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is set.
 
 ## What it covers
 
-On a standard **1320x860** window only.
-
-1. **Draw.** Clicks the toolbar Draw mode, draws one ink stroke with pointer
+1. **Draw.** Clicks the pen in the floating toolbar, draws one ink stroke with pointer
    events inside the scene stage and waits for autosave. Asserts exactly one
    stroke, no stray toolbar/rail ink, and that the saved stroke's shape,
    direction and bounds match the intended in-canvas drag enclosed by the
    later capture region.
-2. **Capture marquee.** Clicks Capture in the Draw-mode inspector palette and
+2. **Capture marquee.** Clicks Capture in the floating toolbar and
    drags a precise region. Asserts no ink was added and no model was called.
 3. **Single tap vs double tap.** One tap inside the marquee sends nothing and
    leaves the graph unchanged. A double tap opens the captured-region
@@ -49,8 +47,11 @@ On a standard **1320x860** window only.
    reopens the same private profile, verifies the persisted active canvas and
    saved graphs and that no stale selection re-fires, then switches back and
    closes cleanly again.
+7. **Node library.** Generates an addition function with the fake Pi CLI, checks
+   the saved source and pins, places two independent copies and wires one output
+   to both inputs using click and drag. Checks that the other canvas is unchanged.
 
-It does not cover other window sizes, overview zoom capture, model picking,
+It does not check pixel-level appearance, overview zoom capture, model picking,
 Dictate, canvas rename or duplicate or delete dialogs, rejection states, real
 pen input, real microphones or a real provider.
 

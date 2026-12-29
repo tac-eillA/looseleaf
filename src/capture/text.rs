@@ -398,32 +398,6 @@ pub fn draw(
     }
 }
 
-/// Draw text centred horizontally around `center_x` at the given baseline.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_centered(
-    canvas: &mut Pixmap,
-    text: &str,
-    center_x: f32,
-    baseline: f32,
-    size: f32,
-    bold: bool,
-    color: Color,
-    mask: Option<&Mask>,
-) {
-    let width = measure(text, size, bold);
-    draw(
-        canvas,
-        text,
-        center_x - width * 0.5,
-        baseline,
-        size,
-        bold,
-        color,
-        None,
-        mask,
-    );
-}
-
 /// Draw right-aligned text ending at `right_x`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_right(

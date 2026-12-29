@@ -22,6 +22,8 @@ Related reading: [README.md](README.md) is the product guide, the offline field 
 | macOS (arm64 or x86_64) | Full Xcode (Metal shader compiler) + Xcode command line tools, Rust stable | `scripts/package-macos.sh` |
 | Windows (x86_64, MSVC) | Visual Studio 2022 Build Tools with C++ and Windows 11 SDK, Rust MSVC toolchain, CMake, NASM (or `AWS_LC_SYS_PREBUILT_NASM=1`) | `scripts/package-windows.ps1` |
 
+LuaJIT is built from bundled source by `mlua` for syntax checking. The Linux build uses `make` and a C compiler. You do not need a system installation of LuaJIT to run aero.
+
 ### Build and test with Nix
 
 ```bash

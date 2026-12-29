@@ -30,10 +30,10 @@ use crate::skin::{self, Tone};
 use super::logic::{self, ApplyMode, Failure};
 use super::{Dictate, ESCAPE_ARM_WINDOW, SpeechState, Stage};
 
-/// Left capture pane width (wide) and compact width at the 980px layout.
+/// Left capture pane widths for the two multi-column layouts.
 const LEFT_W: f32 = 232.;
 const LEFT_W_COMPACT: f32 = 204.;
-/// Right preview pane width (wide) and compact width at the 980px layout.
+/// Right preview pane widths for the two multi-column layouts.
 const RIGHT_W: f32 = 420.;
 const RIGHT_W_COMPACT: f32 = 320.;
 /// Segments in the live input-level meter.
@@ -41,8 +41,7 @@ const METER_SEGMENTS: usize = 20;
 /// Idle meter segment on the dark pane surface.
 const METER_IDLE: u32 = 0x2A303D;
 
-/// Kept short enough to show in full (no placeholder wrap) inside the
-/// transcript box at the minimum supported 980x660 window.
+/// Short enough to fit the transcript field in a compact layout.
 pub(super) const TRANSCRIPT_PLACEHOLDER: &str = "Dictate, import a WAV, or type/paste here…";
 
 // ---------------------------------------------------------------------------
@@ -476,7 +475,7 @@ fn pane() -> Div {
         .overflow_hidden()
 }
 
-fn pane_header(mono: &SharedString, title: &'static str, right: AnyElement) -> Div {
+fn pane_header(title: &'static str, right: AnyElement) -> Div {
     h_flex()
         .w_full()
         .flex_shrink_0()
@@ -487,7 +486,12 @@ fn pane_header(mono: &SharedString, title: &'static str, right: AnyElement) -> D
         .gap(px(8.))
         .border_b_1()
         .border_color(solid(d::LINE_SUBTLE))
-        .child(overline(mono, title, solid(d::TEXT)))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
         .child(right)
 }
 
@@ -497,7 +501,6 @@ fn pane_header(mono: &SharedString, title: &'static str, right: AnyElement) -> D
 
 impl Dictate {
     fn render_header(&self, cx: &mut Context<Self>, compact: bool) -> Div {
-        let mono = mono(cx);
         let gutter = gutter(compact);
         let model = logic::model_label(&self.model);
         let model_dot = if self.model.id.trim().is_empty() {
@@ -527,20 +530,15 @@ impl Dictate {
             .border_b_1()
             .border_color(solid(d::LINE_SUBTLE))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(0.))
-                    .child(overline(&mono, "AERO // DICTATION", solid(d::TERTIARY)))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid(d::TEXT))
-                            .truncate()
-                            .child("Dictate a workflow"),
-                    ),
+                v_flex().flex_1().min_w(px(0.)).gap(px(0.)).child(
+                    div()
+                        .text_size(px(18.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(solid(d::TEXT))
+                        .truncate()
+                        .child("Dictate a workflow"),
+                ),
             )
             .child(
                 h_flex()
@@ -560,7 +558,6 @@ impl Dictate {
                             .border_color(solid(d::LINE))
                             .bg(solid(d::PANEL))
                             .child(skin::led(model_dot))
-                            .child(overline(&mono, "TARGET MODEL", solid(d::TERTIARY)))
                             .child(
                                 div()
                                     .min_w(px(0.))
@@ -638,7 +635,7 @@ impl Dictate {
                 d::SECONDARY,
                 format!(
                     "Generating a preview with {}… {}. Editing the transcript cancels this run so stale results can't be applied.",
-                    logic::model_label(&self.model),
+                    model,
                     logic::fmt_elapsed(self.stage_started.elapsed())
                 ),
             ),
@@ -691,6 +688,12 @@ impl Dictate {
             Stage::Editing => {
                 if let Some(notice) = &self.notice {
                     (d::ACCENT, d::TEXT, notice.clone())
+                } else if self.proposal_failure.is_some() {
+                    (
+                        d::DANGER,
+                        d::TEXT,
+                        "Generation failed. Review the error in Preview and try again.".to_string(),
+                    )
                 } else if self.audio_failure.is_some() {
                     if matches!(self.speech, SpeechState::NotReady(_)) {
                         (
@@ -712,17 +715,13 @@ impl Dictate {
                     (
                         d::TERTIARY,
                         d::SECONDARY,
-                        format!(
-                            "Record, import a WAV, or type the workflow below — then generate a preview with {model}."
-                        ),
+                        format!("Record, import a WAV, or type a workflow for {model}."),
                     )
                 } else {
                     (
                         d::ACCENT,
                         d::SECONDARY,
-                        format!(
-                            "Transcript ready to review — press Generate graph to preview a proposal from {model}. Only the transcript is sent, and only after you press Generate."
-                        ),
+                        format!("Generate graph sends only this transcript to {model}."),
                     )
                 }
             }
@@ -1367,8 +1366,7 @@ impl Dictate {
             .w(px(width))
             .flex_shrink_0()
             .child(pane_header(
-                &mono,
-                "01 CAPTURE",
+                "Capture",
                 state_tag(&mono, tag_label, tag_tone).into_any_element(),
             ))
             .child(
@@ -1378,6 +1376,8 @@ impl Dictate {
                     .px(px(inset))
                     .pt(px(inset))
                     .pb(px(if compact { 6. } else { inset }))
+                    .flex()
+                    .flex_col()
                     .child(self.render_capture(cx, compact)),
             )
             .child(rule())
@@ -1570,9 +1570,9 @@ impl Dictate {
                             .child(hint),
                     ),
             )
-            .child(self.render_actions(cx, compact));
+            .child(self.render_actions(cx));
 
-        let mut column = pane().flex_1().flex().flex_col().child(
+        let mut column = div().flex_1().min_h(px(0.)).flex().flex_col().child(
             div()
                 .flex()
                 .flex_col()
@@ -1617,11 +1617,7 @@ impl Dictate {
             );
         pane()
             .flex_1()
-            .child(pane_header(
-                &mono,
-                "02 TRANSCRIPT",
-                header_right.into_any_element(),
-            ))
+            .child(pane_header("Transcript", header_right.into_any_element()))
             .child(self.render_transcript(window, cx, compact))
     }
 
@@ -1692,28 +1688,18 @@ impl Dictate {
         ))
     }
 
-    fn render_actions(&self, cx: &mut Context<Self>, _compact: bool) -> Div {
-        let mono = mono(cx);
-        let transcript = self.transcript(cx);
-        let has_text = !transcript.trim().is_empty();
-        let model = logic::model_label(&self.model);
-        let short = logic::short_label(&model, 16);
+    fn render_actions(&self, cx: &mut Context<Self>) -> Div {
+        let has_text = !self.transcript(cx).trim().is_empty();
 
         let (label, tone, enabled) = if self.applied {
-            ("Applied to graph".to_string(), Tone::Primary, false)
+            ("Applied to graph", Tone::Primary, false)
         } else {
             match self.stage {
-                Stage::Generating => ("Stop generating".to_string(), Tone::Destructive, true),
-                Stage::Transcribing => {
-                    ("Cancel transcription".to_string(), Tone::Destructive, true)
-                }
-                Stage::Reviewing => (
-                    format!("Regenerate graph · {short}"),
-                    Tone::Primary,
-                    has_text,
-                ),
-                Stage::Editing => (format!("Generate graph · {short}"), Tone::Primary, has_text),
-                _ => (format!("Generate graph · {short}"), Tone::Primary, false),
+                Stage::Generating => ("Stop generating", Tone::Destructive, true),
+                Stage::Transcribing => ("Cancel transcription", Tone::Destructive, true),
+                Stage::Reviewing => ("Regenerate graph", Tone::Primary, has_text),
+                Stage::Editing => ("Generate graph", Tone::Primary, has_text),
+                _ => ("Generate graph", Tone::Primary, false),
             }
         };
         let button = action_button("dictate-primary-action", label, tone, enabled)
@@ -1726,62 +1712,20 @@ impl Dictate {
                 }))
             });
 
-        let dot = if self.applied {
-            d::SUCCESS
-        } else {
-            match self.stage {
-                Stage::Generating | Stage::Transcribing => d::ACCENT,
-                _ if has_text => d::SUCCESS,
-                _ => d::TERTIARY,
-            }
-        };
-
-        let mut row = h_flex()
-            .w_full()
-            .min_w(px(0.))
-            .items_center()
-            .gap(px(7.))
-            .child(skin::led(dot))
-            .child(overline(&mono, "TARGET", solid(d::TERTIARY)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(solid(d::TEXT))
-                    .truncate()
-                    .child(model.clone()),
-            );
-        if self.stage == Stage::Generating && !self.applied {
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .font_family(mono.clone())
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(solid(d::TEXT))
-                    .child(logic::fmt_elapsed(self.stage_started.elapsed())),
-            );
-        } else if self.applied {
-            row = row.child(overline(&mono, "APPLIED", solid(d::SUCCESS)));
-        }
-
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .gap(px(8.))
-            .child(row)
-            .child(button)
+        v_flex().w_full().flex_shrink_0().child(button)
     }
 
     // -----------------------------------------------------------------------
     // Right pane: clearly labelled preview
     // -----------------------------------------------------------------------
 
-    fn render_preview(&self, window: &Window, cx: &mut Context<Self>, compact: bool) -> Div {
+    fn render_preview(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        compact: bool,
+        stack: Option<&gpui::ScrollHandle>,
+    ) -> Div {
         let mono = mono(cx);
         let width = if compact { RIGHT_W_COMPACT } else { RIGHT_W };
         let (badge, tone) = if self.applied {
@@ -1804,13 +1748,12 @@ impl Dictate {
             .w(px(width))
             .flex_shrink_0()
             .child(pane_header(
-                &mono,
-                "03 PREVIEW",
+                "Preview",
                 state_tag(&mono, badge, tone).into_any_element(),
             ))
             .child(self.render_preview_body(window, cx, compact));
 
-        if let Some(footer) = self.render_preview_footer(cx, compact) {
+        if let Some(footer) = self.render_preview_footer(cx, compact, stack) {
             panel = panel.child(rule()).child(footer);
         }
         panel
@@ -1830,7 +1773,7 @@ impl Dictate {
         } else if let Some(failure) = &self.proposal_failure {
             self.render_proposal_failure(failure, &mono, cx, compact)
         } else {
-            self.render_preview_empty(&mono, compact)
+            self.render_preview_empty(compact)
         };
 
         div()
@@ -1847,99 +1790,27 @@ impl Dictate {
             ))
     }
 
-    fn render_preview_empty(&self, mono: &SharedString, compact: bool) -> AnyElement {
-        let inset = pad(compact);
-        let step = |number: &'static str, text: String| {
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(20.))
-                        .child(overline(mono, number, solid(d::ACCENT))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(solid(d::SECONDARY))
-                        .whitespace_normal()
-                        .child(text),
-                )
-        };
-        let model = logic::short_label(&logic::model_label(&self.model), 34);
-
+    fn render_preview_empty(&self, compact: bool) -> AnyElement {
         v_flex()
             .w_full()
-            .min_w(px(0.))
-            .p(px(inset))
-            .gap(px(10.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(skin::led(d::TERTIARY))
-                    .child(overline(
-                        mono,
-                        "NOTHING TO PREVIEW YET",
-                        solid(d::TEXT),
-                    )),
-            )
+            .p(px(pad(compact)))
+            .gap(px(12.))
+            .text_size(px(12.5))
+            .line_height(px(18.))
+            .text_color(solid(d::SECONDARY))
+            .child("Generate a graph from your transcript to review the proposed nodes and connections here.")
             .child(
                 div()
-                    .w_full()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(solid(d::SECONDARY))
-                    .whitespace_normal()
-                    .child("Generate a preview to see every proposed node — its type, title, and full body — plus every prerequisite connection before anything touches your graph."),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(7.))
-                    .child(step(
-                        "01",
-                        "Record with the mic, import a WAV, or type the transcript".to_string(),
-                    ))
-                    .child(step("02", "Review and edit the transcript".to_string()))
-                    .child(step("03", format!("Generate a preview with {model}")))
-                    .child(step(
-                        "04",
-                        "Choose Append or Replace, then Apply".to_string(),
-                    )),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w(px(0.))
-                    .gap(px(3.))
-                    .p(px(10.))
-                    .rounded(px(d::RADIUS_CONTROL))
-                    .border_1()
+                    .border_t_1()
                     .border_color(solid(d::LINE_SUBTLE))
-                    .bg(solid(d::SUNKEN))
-                    .child(overline(
-                        mono,
-                        "CURRENT GRAPH · PRESERVED BY APPEND",
-                        solid(d::TERTIARY),
-                    ))
+                    .pt(px(12.))
                     .child(
-                        div()
-                            .w_full()
-                            .font_family(mono.clone())
-                            .text_size(px(11.5))
-                            .line_height(px(17.))
-                            .text_color(solid(d::TEXT))
-                            .whitespace_normal()
-                            .child(logic::graph_contents_summary(&self.existing)),
-                    ),
+                        div().font_weight(FontWeight::MEDIUM).text_color(solid(d::TEXT))
+                            .child("Current graph"),
+                    )
+                    .child(logic::graph_contents_summary(&self.existing)),
             )
+            .child("Append keeps the current graph. Replace starts over with the proposal.")
             .into_any_element()
     }
 
@@ -2101,7 +1972,7 @@ impl Dictate {
         compact: bool,
     ) -> AnyElement {
         let Some(proposed) = &self.proposal else {
-            return self.render_preview_empty(mono, compact);
+            return self.render_preview_empty(compact);
         };
         let inset = pad(compact);
         let stats = logic::proposal_stats(proposed);
@@ -2435,23 +2306,21 @@ impl Dictate {
         }
     }
 
-    fn render_preview_footer(&self, cx: &mut Context<Self>, compact: bool) -> Option<Div> {
+    fn render_preview_footer(
+        &self,
+        cx: &mut Context<Self>,
+        compact: bool,
+        stack: Option<&gpui::ScrollHandle>,
+    ) -> Option<Div> {
         let proposed = self.proposal.as_ref()?;
         let inset = pad(compact);
         let fresh = self.is_proposal_fresh(cx);
         let interactive = self.stage == Stage::Reviewing && !self.applied;
         let existing_has_content = logic::graph_has_content(&self.existing);
 
-        // Definite inner width (pane width minus its 1px borders): wrapped
-        // footer text keeps its measured height when the pane is flexed.
-        let pane_inner = if compact {
-            RIGHT_W_COMPACT - 2.
-        } else {
-            RIGHT_W - 2.
-        };
         let footer_gap = if compact { 6. } else { 8. };
         let mut footer = v_flex()
-            .w(px(pane_inner))
+            .w_full()
             .flex_shrink_0()
             .gap(px(footer_gap))
             .px(px(inset))
@@ -2552,6 +2421,7 @@ impl Dictate {
             });
 
         let edit_enabled = !self.applied;
+        let stack = stack.cloned();
         let edit = action_button(
             "dictate-edit-transcript",
             "Edit transcript",
@@ -2561,7 +2431,10 @@ impl Dictate {
         .debug_selector(|| "dictate-edit-transcript".into())
         .px(px(10.))
         .when(edit_enabled, |button| {
-            button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            button.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if let Some(scroll) = &stack {
+                    scroll.scroll_to_top_of_item(1);
+                }
                 this.focus_transcript(window, cx);
             }))
         });
@@ -2581,9 +2454,22 @@ impl Dictate {
 
     /// Entry point used by `Render for Dictate` in `dictate.rs`.
     pub(super) fn render_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let compact = window.viewport_size().width < px(d::COMPACT_WIDTH);
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(d::COMPACT_WIDTH);
         let gap = if compact { 10. } else { 12. };
-        let row_pad = if compact { 10. } else { 12. };
+        let stack = (viewport.width < px(930.) || viewport.height < px(610.)).then(|| {
+            let (key, first) = match self.stage {
+                Stage::StartingMic
+                | Stage::Recording
+                | Stage::StoppingMic
+                | Stage::Importing
+                | Stage::ValidatingWav => ("audio-capture", 0),
+                Stage::Reviewing => ("audio-review", 2),
+                Stage::Editing if self.proposal_failure.is_some() => ("audio-failure", 2),
+                _ => ("audio-transcript", 1),
+            };
+            skin::pane_scroll(key, first, window, cx)
+        });
         skin::shell()
             .size_full()
             .overflow_hidden()
@@ -2598,27 +2484,33 @@ impl Dictate {
                 cx.stop_propagation();
                 this.handle_escape(window, cx);
             }))
-            .child(self.render_header(cx, compact))
+            .child(self.render_header(cx, compact).w(viewport.width))
             .child(
-                // Stretch all three panes to the bounded row height. Using
-                // the default item alignment (stretch) keeps each pane inside
-                // the deck between the header and footer; every pane owns its
-                // own min-height and vertical scrolling instead of centering
-                // overflowing natural heights over the chrome.
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .min_w(px(0.))
-                    .gap(px(gap))
-                    .px(px(gutter(compact)))
-                    .py(px(row_pad))
-                    .child(self.render_left(cx, compact))
-                    .child(self.render_middle(window, cx, compact))
-                    .child(self.render_preview(window, cx, compact)),
+                skin::pane_deck(
+                    stack.as_ref(),
+                    gap,
+                    [
+                        ("Capture", self.render_left(cx, compact), 450.),
+                        (
+                            "Transcript",
+                            self.render_middle(window, cx, compact),
+                            if self.audio_failure.is_some() {
+                                400.
+                            } else {
+                                196.
+                            },
+                        ),
+                        (
+                            "Preview",
+                            self.render_preview(window, cx, compact, stack.as_ref()),
+                            if self.proposal.is_some() { 490. } else { 196. },
+                        ),
+                    ],
+                )
+                .px(px(gutter(compact)))
+                .py(px(gap)),
             )
-            .child(self.render_footer(cx, compact))
+            .child(self.render_footer(cx, compact).w(viewport.width))
     }
 }
 

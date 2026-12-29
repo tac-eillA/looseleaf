@@ -1,12 +1,7 @@
-//! Graphite Desk design tokens: the single GPUI-free source of truth for the
-//! binary UI, the graph editor, and the capture rasterizer.
-//!
-//! Every colour is a flat opaque sRGB `0xRRGGBB` literal. State changes are
-//! expressed through explicit tokens (rest, hover, pressed, selected,
-//! disabled) rather than gradients, opacity washes, glows, or lighting.
-//! The chrome is neutral graphite; iris marks focus/selection/primary
-//! actions; amber is workspace-write caution; jade is success and System
-//! nodes; sand is Note nodes; rose is destructive/Stop only.
+//! Shared design tokens for native controls, canvas painting and captures.
+//! Surfaces stay neutral so selection, node types and warnings remain distinct.
+
+pub mod card;
 
 use crate::graph::NodeKind;
 
@@ -15,87 +10,84 @@ use crate::graph::NodeKind;
 // ---------------------------------------------------------------------------
 
 /// Outside the app frame, if any.
-pub const ROOT: u32 = 0x08090D;
+pub const ROOT: u32 = 0x141416;
 /// Window body, chat column, bars.
-pub const SHELL: u32 = 0x0E1015;
+pub const SHELL: u32 = 0x1B1B1E;
 /// Rail, inspector, sidebar, panes.
-pub const PANEL: u32 = 0x12151C;
+pub const PANEL: u32 = 0x1E1E21;
 /// Secondary buttons, cards, nested blocks.
-pub const RAISED: u32 = 0x181C25;
+pub const RAISED: u32 = 0x29292E;
 /// Neutral hover.
-pub const HOVER: u32 = 0x1D222E;
+pub const HOVER: u32 = 0x323237;
 /// Selected rows, latched modes, active canvas, soft iris bands.
-pub const SELECTED: u32 = 0x25213A;
+pub const SELECTED: u32 = 0x39324D;
 /// Inputs, code/log wells, segmented tracks.
-pub const SUNKEN: u32 = 0x0B0D12;
+pub const SUNKEN: u32 = 0x18181B;
 /// Canvas, context/footer strips.
-pub const GRAPH: u32 = 0x0C0E13;
+pub const GRAPH: u32 = 0x18181B;
 /// Dialogs, menus, inspector sheet.
-pub const OVERLAY: u32 = 0x191D26;
+pub const OVERLAY: u32 = 0x26262B;
 /// Graph node cards.
-pub const NODE: u32 = 0x161A23;
+pub const NODE: u32 = 0x252529;
 /// User messages.
-pub const USER_BUBBLE: u32 = 0x232735;
+pub const USER_BUBBLE: u32 = 0x303036;
 /// Section, header and footer hairlines.
-pub const LINE_SUBTLE: u32 = 0x1F242F;
+pub const LINE_SUBTLE: u32 = 0x303035;
 /// Control and card borders.
-pub const LINE: u32 = 0x2C3342;
-/// Hover borders. Lifted from the brief's `#3D4658` so hover/active
-/// boundaries clear 3:1 on every graphite surface.
-pub const LINE_STRONG: u32 = 0x68748E;
+pub const LINE: u32 = 0x404047;
+/// High-contrast hover borders.
+pub const LINE_STRONG: u32 = 0x83838F;
 /// Titles, body, values.
-pub const TEXT: u32 = 0xE9ECF3;
+pub const TEXT: u32 = 0xF2F2F4;
 /// Body copy, descriptions, quiet labels.
-pub const SECONDARY: u32 = 0xA7AEC0;
+pub const SECONDARY: u32 = 0xC1C0C9;
 /// Metadata, helper text, sentence-case secondary labels.
-pub const TERTIARY: u32 = 0x8F97AA;
+pub const TERTIARY: u32 = 0xAAA9B3;
 /// Input placeholders only.
-pub const PLACEHOLDER: u32 = 0x7E8699;
-/// Disabled labels. Lifted from `#7A8295` so disabled text clears 4.5:1 on
-/// the disabled fill and on selected/overlay surfaces.
-pub const DISABLED: u32 = 0x838B9E;
+pub const PLACEHOLDER: u32 = 0x92919E;
+/// Disabled labels remain readable on the disabled fill.
+pub const DISABLED: u32 = 0xA7A5B1;
 
 // ---------------------------------------------------------------------------
 // Accent, status, kinds
 // ---------------------------------------------------------------------------
 
 /// Links, active icons, Function text.
-pub const ACCENT: u32 = 0x9D8FFF;
+pub const ACCENT: u32 = 0xB7A4FF;
 /// Accent hover.
-pub const ACCENT_HOVER: u32 = 0xB5AAFF;
-/// Accent pressed text/icon. Lifted from the brief so pressed accent text
-/// stays above 4.5:1 on the selected and hover surfaces.
-pub const ACCENT_PRESSED: u32 = 0x8A7CF6;
+pub const ACCENT_HOVER: u32 = 0xD5C9FF;
+/// Pressed accent text and icons.
+pub const ACCENT_PRESSED: u32 = 0xAF9CF2;
 /// Primary button fill.
-pub const ACCENT_FILL: u32 = 0x8B7BFF;
+pub const ACCENT_FILL: u32 = 0xB9A5FF;
 /// Primary button hover fill.
-pub const ACCENT_FILL_HOVER: u32 = 0x9D8FFF;
+pub const ACCENT_FILL_HOVER: u32 = 0xCCBCFF;
 /// Primary button pressed fill. One step darker than rest, and keeps
 /// `ON_ACCENT` above 4.5:1 while pressed.
-pub const ACCENT_FILL_PRESSED: u32 = 0x8070F5;
+pub const ACCENT_FILL_PRESSED: u32 = 0xA28AED;
 /// Label/icons on a primary fill.
-pub const ON_ACCENT: u32 = 0x100D20;
+pub const ON_ACCENT: u32 = 0x221A33;
 /// Selected/latched text on soft iris.
-pub const ACCENT_TEXT: u32 = 0xCFC8FF;
+pub const ACCENT_TEXT: u32 = 0xE0D6FF;
 /// Selected/latched border.
-pub const ACCENT_BORDER: u32 = 0x6C5FE0;
+pub const ACCENT_BORDER: u32 = 0x9784D8;
 /// Soft iris surface (alias of [`SELECTED`]).
 pub const ACCENT_SOFT: u32 = SELECTED;
 /// 2px focus ring.
-pub const FOCUS: u32 = 0xB1A4FF;
+pub const FOCUS: u32 = 0xC5B5FF;
 
 /// Saved/ready/on-device.
-pub const SUCCESS: u32 = 0x65C99B;
+pub const SUCCESS: u32 = 0x80DABB;
 /// Success soft band.
-pub const SUCCESS_SOFT: u32 = 0x142820;
+pub const SUCCESS_SOFT: u32 = 0x20342D;
 /// Build caution, missing model/workspace, attention.
-pub const WARNING: u32 = 0xE3B565;
+pub const WARNING: u32 = 0xF4C486;
 /// Warning soft band.
-pub const WARNING_SOFT: u32 = 0x2A2318;
+pub const WARNING_SOFT: u32 = 0x362C22;
 /// Error text/icons, destructive outline/hover.
-pub const DANGER: u32 = 0xFF8D9D;
+pub const DANGER: u32 = 0xFF99A7;
 /// Danger soft band.
-pub const DANGER_SOFT: u32 = 0x2D1A20;
+pub const DANGER_SOFT: u32 = 0x40262C;
 /// Destructive confirm, Stop while active.
 pub const DANGER_FILL: u32 = 0xB64152;
 /// Destructive fill hover. Corrected from the brief's `#C54B5C` (which put
@@ -107,44 +99,44 @@ pub const DANGER_FILL_PRESSED: u32 = 0x9B3444;
 pub const ON_DANGER: u32 = 0xFFF2F3;
 
 /// Function marker, port, wire.
-pub const FUNCTION: u32 = 0xA99BFF;
+pub const FUNCTION: u32 = 0xBBA6FF;
 /// Function soft badge/band.
-pub const FUNCTION_SOFT: u32 = 0x2A2442;
+pub const FUNCTION_SOFT: u32 = 0x3E3459;
 /// System marker, port, wire.
-pub const SYSTEM: u32 = 0x6FCFB3;
+pub const SYSTEM: u32 = 0x7ADABE;
 /// System soft badge/band.
-pub const SYSTEM_SOFT: u32 = 0x1F302F;
+pub const SYSTEM_SOFT: u32 = 0x213E37;
 /// Note marker, port, wire.
-pub const NOTE: u32 = 0xDDB878;
+pub const NOTE: u32 = 0xF6C18B;
 /// Note soft badge/band.
-pub const NOTE_SOFT: u32 = 0x302B23;
+pub const NOTE_SOFT: u32 = 0x473627;
 
 /// Explicit disabled control fill (distinct from hover/pressed tints).
-pub const DISABLED_FILL: u32 = 0x1C202A;
+pub const DISABLED_FILL: u32 = 0x28282D;
 /// Explicit disabled control border.
-pub const DISABLED_BORDER: u32 = 0x2A303E;
+pub const DISABLED_BORDER: u32 = 0x343439;
 
 /// Selected pressed surface, one step darker than [`SELECTED`].
-pub const SELECTED_PRESSED: u32 = 0x1E1A30;
+pub const SELECTED_PRESSED: u32 = 0x312B41;
 /// Secondary button pressed surface, one step darker than rest.
-pub const SECONDARY_PRESSED: u32 = 0x151922;
+pub const SECONDARY_PRESSED: u32 = 0x222225;
 /// Danger-outline pressed surface, one step darker than [`DANGER_SOFT`].
-pub const DANGER_OUTLINE_PRESSED: u32 = 0x231419;
+pub const DANGER_OUTLINE_PRESSED: u32 = 0x301C22;
 
 // ---------------------------------------------------------------------------
 // Ink swatches (Draw palette)
 // ---------------------------------------------------------------------------
 
 /// Default ink: Iris.
-pub const INK_IRIS: u32 = FUNCTION;
+pub const INK_IRIS: u32 = 0xA99BFF;
 /// Jade ink swatch.
-pub const INK_JADE: u32 = SYSTEM;
+pub const INK_JADE: u32 = 0x6FCFB3;
 /// Porcelain ink swatch.
 pub const INK_PORCELAIN: u32 = 0xF2F4F8;
 /// Amber ink swatch.
 pub const INK_AMBER: u32 = 0xF0C36B;
 /// Rose ink swatch.
-pub const INK_ROSE: u32 = DANGER;
+pub const INK_ROSE: u32 = 0xFF8D9D;
 
 /// Draw swatches in canonical order: `(rgb, label)`.
 pub const INK_SWATCHES: [(u32, &str); 5] = [
@@ -161,8 +153,12 @@ pub const INK_SWATCHES: [(u32, &str); 5] = [
 
 /// Compact layouts engage below this client width.
 pub const COMPACT_WIDTH: f32 = 1120.;
+/// The sidebar can be opened temporarily below this width.
+pub const SIDEBAR_BREAKPOINT: f32 = 800.;
+pub const HEADER_HEIGHT: f32 = 56.;
+pub const MIN_HEIGHT: f32 = 420.;
 /// Minimum supported client width.
-pub const MIN_WIDTH: f32 = 980.;
+pub const MIN_WIDTH: f32 = 520.0;
 
 /// Base UI body size (13/20).
 pub const FONT_BODY: f32 = 13.;
@@ -191,13 +187,13 @@ pub const SPACE_6: f32 = 24.;
 /// Tag radius.
 pub const RADIUS_TAG: f32 = 4.;
 /// Control/input/row radius.
-pub const RADIUS_CONTROL: f32 = 6.;
+pub const RADIUS_CONTROL: f32 = 7.0;
 /// Node (world) radius.
 pub const RADIUS_NODE: f32 = 8.;
 /// Pane/stage radius.
 pub const RADIUS_PANE: f32 = 10.;
 /// Modal/composer radius.
-pub const RADIUS_MODAL: f32 = 12.;
+pub const RADIUS_MODAL: f32 = 14.0;
 
 /// Icon button hit target.
 pub const ICON_BUTTON: f32 = 28.;
@@ -213,38 +209,31 @@ pub const ROW_HEIGHT: f32 = 44.;
 // ---------------------------------------------------------------------------
 
 /// Resting node-card border (one step above [`LINE`] on the graph ground).
-pub const GRAPH_CARD_BORDER: u32 = 0x2E3546;
+pub const GRAPH_CARD_BORDER: u32 = 0x44434B;
 /// Hovered node-card border (> 3:1 against [`NODE`]).
-pub const GRAPH_CARD_BORDER_HOVER: u32 = 0x636F88;
+pub const GRAPH_CARD_BORDER_HOVER: u32 = 0x827F8F;
 
 /// Card corner radius in world units, with a small screen-pixel floor.
-pub const GRAPH_CARD_RADIUS_WORLD: f32 = 9.0;
+pub const GRAPH_CARD_RADIUS_WORLD: f32 = 12.0;
 pub const GRAPH_CARD_RADIUS_MIN: f32 = 6.0;
-/// Kind strip along the left edge of every node card (world units).
-pub const GRAPH_KIND_STRIP_WORLD: f32 = 3.0;
 
 /// World-unit card type sizes and their screen-pixel floors.
-pub const GRAPH_TITLE_WORLD: f32 = 14.0;
+pub const GRAPH_TITLE_WORLD: f32 = 15.0;
 pub const GRAPH_TITLE_MIN: f32 = 12.5;
 pub const GRAPH_TITLE_LINE: f32 = 1.15;
-pub const GRAPH_PREVIEW_WORLD: f32 = 11.5;
+pub const GRAPH_PREVIEW_WORLD: f32 = 12.5;
 pub const GRAPH_PREVIEW_MIN: f32 = 11.0;
-pub const GRAPH_PREVIEW_LINE: f32 = 1.18;
-pub const GRAPH_META_WORLD: f32 = 11.0;
-pub const GRAPH_META_MIN: f32 = 11.0;
-pub const GRAPH_META_LINE: f32 = 1.05;
-pub const GRAPH_KIND_WORD_WORLD: f32 = 11.0;
+pub const GRAPH_PREVIEW_LINE: f32 = 1.3;
+pub const GRAPH_KIND_WORD_WORLD: f32 = 12.0;
 pub const GRAPH_KIND_WORD_MIN: f32 = 10.5;
 pub const GRAPH_IMAGE_TAG_WORLD: f32 = 10.5;
 pub const GRAPH_IMAGE_TAG_MIN: f32 = 10.5;
-pub const GRAPH_BADGE_LETTER_WORLD: f32 = 10.5;
-pub const GRAPH_BADGE_LETTER_MIN: f32 = 10.5;
-pub const GRAPH_BADGE_W_WORLD: f32 = 20.0;
-pub const GRAPH_BADGE_H_WORLD: f32 = 18.0;
-pub const GRAPH_BADGE_W_MIN: f32 = 18.0;
+pub const GRAPH_BADGE_W_WORLD: f32 = 21.0;
+pub const GRAPH_BADGE_H_WORLD: f32 = 21.0;
+pub const GRAPH_BADGE_W_MIN: f32 = 16.0;
 pub const GRAPH_BADGE_H_MIN: f32 = 16.0;
 
-/// Detail thresholds: preview/meta below `.72`, meta alone below `.88`.
+/// Card detail and attachment count thresholds.
 pub const GRAPH_DETAIL_ZOOM: f32 = 0.72;
 pub const GRAPH_META_ZOOM: f32 = 0.88;
 
@@ -261,9 +250,9 @@ pub const GRAPH_WIRE_TERMINAL_RADIUS: f32 = 3.0;
 pub const GRAPH_GRID_MINOR_RADIUS: f32 = 0.75;
 pub const GRAPH_GRID_MID_RADIUS: f32 = 1.0;
 pub const GRAPH_GRID_MAJOR_RADIUS: f32 = 1.25;
-pub const GRAPH_GRID_MINOR_ALPHA: f32 = 0.18;
-pub const GRAPH_GRID_MID_ALPHA: f32 = 0.30;
-pub const GRAPH_GRID_MAJOR_ALPHA: f32 = 0.46;
+pub const GRAPH_GRID_MINOR_ALPHA: f32 = 0.17;
+pub const GRAPH_GRID_MID_ALPHA: f32 = 0.23;
+pub const GRAPH_GRID_MAJOR_ALPHA: f32 = 0.30;
 
 /// Port styling (screen pixels at 1x zoom): 13px outer diameter, 1.5px ring,
 /// 5px output / 4px input contact diameter, 2px active ring and 4px halo.

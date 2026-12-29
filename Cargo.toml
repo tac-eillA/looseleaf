@@ -28,6 +28,7 @@ ureq = { version = "3", features = ["json"] }
 # Pure-Rust band-limited sinc resampler for native microphone capture
 # (used on every platform so the audio conversion code is unit-tested on Linux).
 rubato = { version = "5.1.0", default-features = false }
+mlua = { version = "0.11", default-features = false, features = ["luajit", "vendored"] }
 
 # Native Wayland tablet-v2 pressure on Linux. GPUI 0.2.2 ignores tablet-v2,
 # so the adapter attaches a guest backend to GPUI's existing wl_display.

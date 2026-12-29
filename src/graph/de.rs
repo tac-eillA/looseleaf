@@ -5,6 +5,7 @@
 //! image/stroke count budgets plus title/body/instruction byte limits are
 //! enforced while sequences and strings are still being parsed.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -12,7 +13,7 @@ use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAcces
 use super::ink::{MAX_INK_STROKES, MAX_INK_TOTAL_POINTS};
 use super::unsupported_version_message;
 use super::{
-    Edge, GRAPH_SCHEMA_VERSION, GraphData, MAX_BODY_BYTES, MAX_BUILD_INSTRUCTION_BYTES,
+    Blueprint, Edge, GRAPH_SCHEMA_VERSION, GraphData, MAX_BODY_BYTES, MAX_BUILD_INSTRUCTION_BYTES,
     MAX_GRAPH_EDGES, MAX_GRAPH_IMAGES, MAX_GRAPH_NODES, MAX_TITLE_BYTES, Node, StoredImage, Stroke,
     text_limit_message,
 };
@@ -364,6 +365,100 @@ bounded_sequence!(
     "image",
     "detach images to reduce the graph size"
 );
+
+struct PinName(String);
+
+impl<'de> Deserialize<'de> for PinName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_bounded_text(
+            deserializer,
+            "port name",
+            Blueprint::MAX_PIN_LEN,
+            "shorten the port name",
+        )
+        .map(Self)
+    }
+}
+
+bounded_sequence!(
+    BoundedPins,
+    BoundedPinsVisitor,
+    PinName,
+    Blueprint::MAX_PINS,
+    "ports on a node side",
+    "port",
+    "remove extra ports"
+);
+
+pub(super) fn deserialize_pins<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    Ok(BoundedPins::deserialize(deserializer)?
+        .0
+        .into_iter()
+        .map(|pin| pin.0)
+        .collect())
+}
+
+pub(super) fn deserialize_pin<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Option::<PinName>::deserialize(deserializer)?.map(|pin| pin.0))
+}
+
+pub(super) fn deserialize_code<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    deserialize_bounded_text(
+        deserializer,
+        "LuaJIT source",
+        Blueprint::MAX_CODE_BYTES,
+        "shorten the function",
+    )
+}
+
+struct InputValue(String);
+
+impl<'de> Deserialize<'de> for InputValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_bounded_text(
+            deserializer,
+            "input value",
+            Node::MAX_INPUT_VALUE_BYTES,
+            "shorten the input value",
+        )
+        .map(Self)
+    }
+}
+
+pub(super) fn deserialize_input_values<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    struct Inputs;
+
+    impl<'de> Visitor<'de> for Inputs {
+        type Value = BTreeMap<String, String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a map of input names to literal strings")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some(PinName(name)) = map.next_key()? {
+                if values.len() >= Blueprint::MAX_PINS {
+                    return Err(de::Error::custom("too many input values for one node"));
+                }
+                if values.contains_key(&name) {
+                    return Err(de::Error::custom("duplicate input value for one port"));
+                }
+                values.insert(name, map.next_value::<InputValue>()?.0);
+            }
+            Ok(values)
+        }
+    }
+    deserializer.deserialize_map(Inputs)
+}
 
 struct BoundedInstruction(Option<String>);
 

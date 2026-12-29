@@ -2,7 +2,7 @@
 
 Plan a coding task on a canvas, review the prompt, then send it to your coding agent. aero is a native Rust desktop app for Linux, macOS, and Windows.
 
-![The Linkboard project in aero’s graph editor](docs/screens/graph.png)
+![The Linkboard starter graph in aero’s resizable editor](docs/workspace.png)
 
 ## Quick start
 
@@ -23,6 +23,12 @@ You can edit graphs, sketch, and export drafts without an account or a model. To
 3. **Click Build graph** to review the full prompt. Cancel to keep editing, or choose **Authorize & build** to let the agent make changes in your workspace.
 
 For read-only questions, use **Ask** in Chat. Each **Build** requires fresh approval.
+
+## Create a reusable node
+
+Choose **Library → New node** on the canvas. Describe what the function should do, name its inputs and outputs, then choose **Generate code**. Review the LuaJIT source and choose **Save to library**. Open the saved node and choose **Add to canvas** to place a copy.
+
+Try the built-in **Clamp value** example without a model. Drag between pins to connect nodes. The canvas checks syntax and includes the code and connections in the build brief. [Learn how custom nodes work](docs/user-guide.md#reusable-nodes).
 
 ## Documentation
 

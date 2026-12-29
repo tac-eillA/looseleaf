@@ -1224,24 +1224,15 @@ impl Selection {
             .border_b_1()
             .border_color(solid(d::LINE_SUBTLE))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(0.))
-                    .child(overline(
-                        &mono,
-                        "SELECTION · INTERPRET SKETCH",
-                        solid(d::TERTIARY),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid(d::TEXT))
-                            .truncate()
-                            .child("Send captured region to model"),
-                    ),
+                v_flex().flex_1().min_w(px(0.)).gap(px(0.)).child(
+                    div()
+                        .text_size(px(18.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(solid(d::TEXT))
+                        .truncate()
+                        .child("Captured region"),
+                ),
             )
             .child(
                 h_flex()
@@ -1252,7 +1243,7 @@ impl Selection {
                         h_flex()
                             .h(px(30.))
                             .min_w(px(0.))
-                            .max_w(px(if compact { 240. } else { 380. }))
+                            .max_w(px(if compact { 200. } else { 380. }))
                             .px(px(10.))
                             .gap(px(7.))
                             .items_center()
@@ -1410,7 +1401,7 @@ impl Selection {
                         .line_height(px(16.))
                         .text_color(solid(d::SECONDARY))
                         .whitespace_normal()
-                        .child("Only this tight crop is attached as one image. No prior graph, chat, memory, marquee or folder paths are sent."),
+                        .child("Only this image is attached. The rest of your graph, chat, memory and folder paths stay private."),
                 ),
         );
 
@@ -1624,7 +1615,7 @@ impl Selection {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(solid(d::TERTIARY))
                             .whitespace_nowrap()
-                            .child("ONE CROP PNG · ASK · NO TOOLS"),
+                            .child("1 PNG · NO TOOLS"),
                     ),
             )
     }
@@ -1840,7 +1831,7 @@ impl Selection {
                     .line_height(px(16.))
                     .text_color(solid(d::TERTIARY))
                     .whitespace_normal()
-                    .child("Resent with the same single crop only; no prior response, graph, chat or memory."),
+                    .child("Resends this crop alone with your instructions."),
             )
     }
 
@@ -1925,8 +1916,7 @@ impl Selection {
                             merged: Some(_),
                             ..
                         } => {
-                            hint = "Appending merges the proposed nodes and wires into the previous graph as one undoable edit; nothing is built."
-                                .to_string();
+                            hint = "Append adds the proposal as one undoable edit.".to_string();
                             let resend_enabled = !follow_up.is_empty();
                             let resend = action_button(
                                 "selection-resend",
@@ -1984,7 +1974,7 @@ impl Selection {
                                 hint = "Retry sends the same crop again. You can edit the follow-up first if needed."
                                     .to_string();
                             } else {
-                                hint = "Retry sends the same crop again, or choose a vision-capable model if this one rejected images or isn't suited to the capture."
+                                hint = "Retry with the same crop or choose a vision model."
                                     .to_string();
                                 buttons = buttons.child(
                                     action_button(
@@ -2020,10 +2010,9 @@ impl Selection {
                         }
                     },
                     None => {
-                        hint = format!(
-                            "Sends this crop to {} with one image, no tools, and no prior context.",
-                            model_display_label(&self.model)
-                        );
+                        hint =
+                            "Send this image to the selected model without tools or prior context."
+                                .to_string();
                         buttons = buttons.child(
                             action_button("selection-send", "Send", Tone::Primary, true).on_click(
                                 cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -2072,6 +2061,14 @@ impl Render for Selection {
         let gap = if compact { 10. } else { 14. };
         let inset = pad(compact);
 
+        let viewport = window.viewport_size();
+        let stack = (viewport.width < px(800.) || viewport.height < px(600.)).then(|| {
+            if running || self.result.is_some() || self.prepare_error.is_some() {
+                skin::pane_scroll("selection-response", 1, window, cx)
+            } else {
+                skin::pane_scroll("selection-image", 0, window, cx)
+            }
+        });
         let mut right = skin::panel()
             .flex_1()
             .min_w(px(0.))
@@ -2127,21 +2124,23 @@ impl Render for Selection {
                     .h(px(1.))
                     .opacity(0.0),
             )
-            .child(self.render_toolbar(cx, compact))
+            .child(self.render_toolbar(cx, compact).w(viewport.width))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .min_w(px(0.))
-                    .gap(px(gap))
-                    .px(px(gutter(compact)))
-                    .py(px(if compact { 10. } else { 12. }))
-                    .child(self.render_preview(cx, compact))
-                    .child(right),
+                skin::pane_deck(
+                    stack.as_ref(),
+                    gap,
+                    [
+                        ("Image", self.render_preview(cx, compact), 320.),
+                        ("Interpretation", right, 470.),
+                    ],
+                )
+                .px(px(gutter(compact)))
+                .py(px(if compact { 10. } else { 12. })),
             )
-            .child(self.render_actions(readiness, cx, compact))
+            .child(
+                self.render_actions(readiness, cx, compact)
+                    .w(viewport.width),
+            )
     }
 }
 

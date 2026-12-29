@@ -1831,7 +1831,7 @@ impl ActionPanel {
                     .into_any_element()
             }
             PreparePhase::Preparing => placeholder_note(
-                "Preparing the exact prompt preview off-thread…\n\nThe final prompt, workspace prefix and attachments will be shown exactly as they will be sent.",
+                "Preparing the prompt preview…\n\nThe final prompt, workspace prefix and attachments will be shown exactly as they will be sent.",
                 cx,
             ),
             PreparePhase::Invalid => {
@@ -1943,11 +1943,7 @@ impl ActionPanel {
             .text_color(solid(d::SECONDARY))
             .child(transcript_note(!self.parameters.is_empty()));
 
-        // Right pane matches the left: matte panel, 1px hairline, radius 10.
-        // The pane keeps a definite height: the prompt well flexes and scrolls
-        // internally with an always-visible scrollbar, while the capability
-        // band/warnings and the disclosure notes stay laid out below it and
-        // remain visible at 980x624 instead of being pushed past the panel.
+        // Keep permissions and disclosures outside the scrolling prompt.
         skin::panel()
             .flex_1()
             .min_w(px(0.))
@@ -1983,14 +1979,14 @@ impl ActionPanel {
             return (
                 d::DANGER,
                 d::DANGER,
-                "Not ready — this saved workflow snapshot has an error.".to_string(),
+                "The saved workflow has an error.".to_string(),
             );
         }
         if self.phase == PreparePhase::Failed || self.prepare_error.is_some() {
             return (
                 d::DANGER,
                 d::DANGER,
-                "Not ready — the workflow could not be prepared.".to_string(),
+                "Couldn’t prepare this workflow.".to_string(),
             );
         }
         let invalid = results.iter().filter(|result| result.is_err()).count();
@@ -2009,7 +2005,7 @@ impl ActionPanel {
             PreparePhase::Preparing => (
                 d::ACCENT,
                 d::SECONDARY,
-                "Preparing the exact prompt preview off-thread…".to_string(),
+                "Preparing the prompt preview…".to_string(),
             ),
             PreparePhase::Ready if self.handed_off => (
                 // Build is never green: its authorization cue stays amber.
@@ -2020,8 +2016,8 @@ impl ActionPanel {
                 },
                 d::SECONDARY,
                 match self.access {
-                    Access::Build => "Authorized for this run — handing off to aero.".to_string(),
-                    Access::Ask => "Handed off — starting read-only Ask.".to_string(),
+                    Access::Build => "Authorized for this run only.".to_string(),
+                    Access::Ask => "Starting a read-only Ask.".to_string(),
                 },
             ),
             PreparePhase::Ready if self.can_run(cx) => (
@@ -2032,10 +2028,8 @@ impl ActionPanel {
                 },
                 d::SECONDARY,
                 match self.access {
-                    Access::Build => {
-                        "Ready — nothing runs until you press Authorize & run Build.".to_string()
-                    }
-                    Access::Ask => "Ready — nothing runs until you press Run Ask.".to_string(),
+                    Access::Build => "Review permissions before authorizing.".to_string(),
+                    Access::Ask => "Review the prompt before running.".to_string(),
                 },
             ),
             _ => (
@@ -2117,7 +2111,7 @@ impl ActionPanel {
                     .flex_row()
                     .items_center()
                     .gap(px(8.))
-                    .child(keycap("Esc", cx))
+                    .when(!compact, |row| row.child(keycap("Esc", cx)))
                     .child(cancel)
                     .child(primary),
             )
@@ -2138,11 +2132,16 @@ fn placeholder_note(text: &'static str, cx: &App) -> AnyElement {
 impl Render for ActionPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let results = self.field_results(cx);
-        let compact = f32::from(window.viewport_size().width) < d::COMPACT_WIDTH;
-        // Viewport gutters match the Graph tab (16/12px sides, 12/10px top,
-        // 8px bottom). Header 48 + footer 48/44 + two 5/4px gaps leave the
-        // body at 632px (1320x860) and 440px (980x660), shrinking with the
-        // window while the footer stays pinned.
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(d::COMPACT_WIDTH);
+        let stack = (viewport.width < px(850.) || viewport.height < px(620.)).then(|| {
+            skin::pane_scroll(
+                "action-review",
+                usize::from(self.parameters.is_empty()),
+                window,
+                cx,
+            )
+        });
         let column_gap = if compact { 10. } else { 14. };
         let gutter_x = if compact { 12. } else { 16. };
         let gutter_top = if compact { 10. } else { 12. };
@@ -2177,18 +2176,14 @@ impl Render for ActionPanel {
                     .opacity(0.),
             )
             .child(self.render_header(compact, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .min_w(px(0.))
-                    .gap(px(column_gap))
-                    .overflow_hidden()
-                    .child(self.render_left(&results, compact, cx))
-                    .child(self.render_right(cx)),
-            )
+            .child(skin::pane_deck(
+                stack.as_ref(),
+                column_gap,
+                [
+                    ("Inputs", self.render_left(&results, compact, cx), 440.),
+                    ("Prompt and permissions", self.render_right(cx), 540.),
+                ],
+            ))
             .child(self.render_footer(&results, compact, cx))
     }
 }

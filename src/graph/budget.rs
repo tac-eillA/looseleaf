@@ -13,13 +13,14 @@
 //! in the rest of the graph. Validation and serialization recompute the exact
 //! length from the graph so a near-limit graph cannot slip past the limit.
 
+use std::collections::BTreeMap;
 use std::io;
 
 use anyhow::{Result, anyhow, bail};
 
 use super::{
-    Edge, Graph, ImageId, ImageMediaType, MAX_GRAPH_FILE_BYTES, Node, NodeEdit, NodeId, NodeKind,
-    StoredImage, Stroke,
+    Blueprint, Edge, Graph, ImageId, ImageMediaType, MAX_GRAPH_FILE_BYTES, Node, NodeEdit, NodeId,
+    NodeKind, StoredImage, Stroke,
 };
 
 /// Serialized length of a hyphenated, lowercase UUID string including quotes.
@@ -125,6 +126,27 @@ pub(super) fn node_fields_len(
     len
 }
 
+fn blueprint_field_len(blueprint: &Option<Blueprint>) -> usize {
+    let Some(blueprint) = blueprint else {
+        return 0;
+    };
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, blueprint)
+        .expect("serializing LuaJIT source and port strings into a byte counter cannot fail");
+    r#","blueprint":"#.len() + counter.0
+}
+
+fn input_values_field_len(values: &BTreeMap<String, String>) -> usize {
+    if values.is_empty() {
+        return 0;
+    }
+    let mut len = r#","input_values":{}"#.len() + values.len() - 1;
+    for (key, value) in values {
+        len += json_string_len(key) + 1 + json_string_len(value);
+    }
+    len
+}
+
 pub(super) fn node_len(node: &Node) -> usize {
     node_fields_len(
         node.id,
@@ -134,14 +156,21 @@ pub(super) fn node_len(node: &Node) -> usize {
         node.x,
         node.y,
         &node.image_ids,
-    )
+    ) + blueprint_field_len(&node.blueprint)
+        + input_values_field_len(&node.input_values)
 }
 
-pub(super) fn edge_len(_edge: &Edge) -> usize {
+pub(super) fn edge_len(edge: &Edge) -> usize {
     let mut len = 1; // {
     len += "\"id\":".len() + UUID_JSON_LEN;
     len += ",\"from\":".len() + UUID_JSON_LEN;
     len += ",\"to\":".len() + UUID_JSON_LEN;
+    if let Some(name) = &edge.output {
+        len += r#","output":"#.len() + json_string_len(name);
+    }
+    if let Some(name) = &edge.input {
+        len += r#","input":"#.len() + json_string_len(name);
+    }
     len += 1; // }
     len
 }
@@ -300,11 +329,23 @@ pub(super) fn pretty_overhead(graph: &Graph) -> usize {
         overhead += array_pretty_overhead(1, graph.strokes.len());
     }
     for node in &graph.nodes {
-        overhead += object_pretty_overhead(2, 7);
+        overhead += object_pretty_overhead(
+            2,
+            7 + usize::from(node.blueprint.is_some()) + usize::from(!node.input_values.is_empty()),
+        );
+        overhead += object_pretty_overhead(3, node.input_values.len());
+        if let Some(blueprint) = &node.blueprint {
+            overhead += object_pretty_overhead(3, 3);
+            overhead += array_pretty_overhead(4, blueprint.inputs.len());
+            overhead += array_pretty_overhead(4, blueprint.outputs.len());
+        }
         overhead += array_pretty_overhead(3, node.image_ids.len());
     }
-    for _ in &graph.edges {
-        overhead += object_pretty_overhead(2, 3);
+    for edge in &graph.edges {
+        overhead += object_pretty_overhead(
+            2,
+            3 + usize::from(edge.output.is_some()) + usize::from(edge.input.is_some()),
+        );
     }
     for _ in &graph.images {
         overhead += object_pretty_overhead(2, 6);
@@ -323,6 +364,14 @@ pub(super) fn pretty_overhead(graph: &Graph) -> usize {
 /// how large the rest of the graph or node body is.
 pub(super) fn edit_node_size_delta(node: &Node, edit: &NodeEdit) -> i128 {
     let mut delta = 0i128;
+    if let Some(values) = &edit.input_values {
+        delta += input_values_field_len(values) as i128
+            - input_values_field_len(&node.input_values) as i128;
+    }
+    if let Some(blueprint) = &edit.blueprint {
+        delta +=
+            blueprint_field_len(blueprint) as i128 - blueprint_field_len(&node.blueprint) as i128;
+    }
     if let Some(kind) = edit.kind
         && kind != node.kind
     {

@@ -12,9 +12,12 @@
 //! readable.
 
 use gpui::{
-    BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, point, px, rgb, transparent_black,
+    App, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, ParentElement,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, point,
+    px, rgb, transparent_black,
 };
+
+use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 
 use aero::design as d;
 
@@ -28,18 +31,6 @@ fn col(hex: u32) -> Hsla {
 
 fn surface_bg(hex: Option<u32>) -> Hsla {
     hex.map(col).unwrap_or_else(transparent_black)
-}
-
-/// Monospace stack mirroring gpui-component's `mono_font_family` so skin
-/// labels match the component theme on every platform GPUI targets.
-fn mono_family() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Menlo"
-    } else if cfg!(target_os = "windows") {
-        "Consolas"
-    } else {
-        "DejaVu Sans Mono"
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -333,29 +324,103 @@ pub fn well() -> Div {
         .text_color(col(d::TEXT))
 }
 
+/// Give each task its own scroll position. Changing the key when a result
+/// arrives reveals that result once, without snapping back on later edits.
+pub(crate) fn pane_scroll(
+    id: &'static str,
+    first: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> ScrollHandle {
+    window
+        .use_keyed_state(id, cx, |window, _| {
+            let scroll = ScrollHandle::new();
+            // GPUI's first prepaint still has the previous (empty) viewport
+            // bounds. Wait until it has measured the stack to align a pane.
+            if first != 0 {
+                let initial = scroll.clone();
+                window.on_next_frame(move |window, _| {
+                    initial.scroll_to_top_of_item(first);
+                    window.refresh();
+                });
+            }
+            scroll
+        })
+        .read(cx)
+        .clone()
+}
+
+/// Use the existing multi-column layout where possible. On a smaller screen,
+/// retain each pane's own scrolling regions and give the whole stack a visible
+/// scrollbar. Jump buttons keep distant controls a click away.
+pub(crate) fn pane_deck<const N: usize>(
+    scroll: Option<&ScrollHandle>,
+    gap: f32,
+    panes: [(&'static str, Div, f32); N],
+) -> Div {
+    let body = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .gap(px(gap));
+    let Some(scroll) = scroll else {
+        return body
+            .flex_row()
+            .children(panes.into_iter().map(|(_, pane, _)| pane));
+    };
+    let mut deck = body.flex_col();
+    if N > 1 {
+        let mut links = div().flex().flex_none().w_full().gap(px(4.));
+        for (index, (label, _, _)) in panes.iter().enumerate() {
+            let scroll = scroll.clone();
+            links = links.child(
+                button(("jump-to-pane", index), *label, Tone::Secondary)
+                    .flex_1()
+                    .h(px(28.))
+                    .on_click(move |_, window, _| {
+                        scroll.scroll_to_top_of_item(index);
+                        window.refresh();
+                    }),
+            );
+        }
+        deck = deck.child(links);
+    }
+    deck.child(
+        div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .child(
+                div()
+                    .id("pane-stack")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(gap))
+                    .pr(px(12.))
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .children(panes.into_iter().map(|(_, pane, height)| {
+                        pane.flex_none()
+                            .flex_basis(gpui::Length::Auto)
+                            .h_full()
+                            .w(gpui::Length::Auto)
+                            .min_h(px(height))
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(scroll).scrollbar_show(ScrollbarShow::Always)),
+            ),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Small parts
 // ---------------------------------------------------------------------------
-
-/// Short uppercase mono overline/state tag: 11px/15 semibold mono in
-/// `TEXT_TERTIARY`, no padding or letterpress. The text is uppercased for the
-/// caller. Use sparingly for rare metadata only; prefer sentence-case
-/// [`TEXT_SECONDARY`](aero::design::SECONDARY) labels elsewhere.
-pub fn label(text: impl Into<SharedString>) -> Div {
-    let text: SharedString = text.into().to_uppercase().into();
-    div()
-        .flex()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .font_family(mono_family())
-        .text_size(px(d::FONT_MIN))
-        .font_weight(FontWeight::SEMIBOLD)
-        .line_height(px(15.))
-        .text_color(col(d::TERTIARY))
-        .whitespace_nowrap()
-        .child(text)
-}
 
 /// Flat 6px status dot in the given RGB colour. Self-contained; callers place
 /// it with flex or margin. No border, glow, or specular lighting.
@@ -366,6 +431,7 @@ pub fn led(color: u32) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{Tone, focus_ring, tone_spec};
+
     use aero::design as d;
     use aero::design::contrast_ratio;
     use gpui::{FontWeight, point, px};

@@ -19,6 +19,7 @@ use tiny_skia::{
 use crate::capture::palette;
 use crate::capture::text;
 use crate::design as d;
+use crate::design::card::{CardLayout, PREVIEW_PLACEHOLDER, header_columns};
 use crate::graph::{Graph, MAX_IMAGE_PIXELS, Node, NodeId, NodeKind, StoredImage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +59,6 @@ const THUMB_MAX_EDGE: u32 = 256;
 
 // Card geometry mirrored from editor/geometry.rs (world units at zoom 1).
 pub(crate) const NODE_W: f64 = 236.0;
-const HEADER_H: f64 = 30.0;
 
 fn card_height(kind: NodeKind) -> f64 {
     match kind {
@@ -68,12 +68,24 @@ fn card_height(kind: NodeKind) -> f64 {
     }
 }
 
-fn kind_letter(kind: NodeKind) -> &'static str {
-    match kind {
-        NodeKind::Function => "F",
-        NodeKind::System => "S",
-        NodeKind::Note => "N",
-    }
+fn full_card_height(node: &Node) -> f64 {
+    card_height(node.kind)
+        + node.blueprint.as_ref().map_or(0., |bp| {
+            f64::from(d::card::PIN_ROW) * d::card::pin_rows(bp) as f64
+        })
+}
+
+fn pin_offset(node: &Node, side: PortSide, name: Option<&str>) -> f64 {
+    node.blueprint.as_ref().map_or_else(
+        || card_height(node.kind) * 0.56,
+        |bp| {
+            let pins = match side {
+                PortSide::Input => &bp.inputs,
+                PortSide::Output => &bp.outputs,
+            };
+            f64::from(d::card::pin_y(d::card::pin_index(pins, name)))
+        },
+    )
 }
 
 /// Output pixel mapping for a region: uniform scale, origin at region top-left.
@@ -1033,11 +1045,11 @@ pub(crate) fn draw_wires(
             continue;
         };
         // Match the editor: wires leave the source's output jack (right edge)
-        // and enter the target's input jack (left edge), both at y = h*0.56.
+        // and enter the target's input jack (left edge), using the named pin row on custom nodes.
         let from_x = f64::from(from.x) + NODE_W;
-        let from_y = f64::from(from.y) + card_height(from.kind) * 0.56;
+        let from_y = f64::from(from.y) + pin_offset(from, PortSide::Output, edge.output.as_deref());
         let to_x = f64::from(to.x);
-        let to_y = f64::from(to.y) + card_height(to.kind) * 0.56;
+        let to_y = f64::from(to.y) + pin_offset(to, PortSide::Input, edge.input.as_deref());
         let curve = WireCurve::new((from_x, from_y), (to_x, to_y), view);
         // Conservative control-hull cull before allocating/sampling the full
         // polyline. Include the clip padding for arrows and wire strokes.
@@ -1644,14 +1656,6 @@ impl<'a> Iterator for PreviewWords<'a> {
     }
 }
 
-fn plural_images(count: usize) -> String {
-    match count {
-        0 => String::new(),
-        1 => "1 image".to_string(),
-        n => format!("{n} images"),
-    }
-}
-
 fn push_word(
     lines: &mut Vec<String>,
     current: &mut String,
@@ -1725,8 +1729,6 @@ fn wrap_chars(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
     wrap_word_iter(text.split_whitespace(), max_chars, max_lines)
 }
 
-const PREVIEW_PLACEHOLDER: &str = "No description yet — add one in the inspector.";
-
 /// Wrap the collapsed body preview lazily. Returns `(lines, is_empty)` where
 /// `is_empty` matches `preview_text(body).is_empty()` without materializing
 /// hidden trailing lines.
@@ -1744,18 +1746,6 @@ pub(super) fn wrap_preview(body: &str, max_chars: usize, max_lines: usize) -> (V
     }
 }
 
-fn body_stats(body: &str) -> (usize, usize) {
-    let lines = body.lines().filter(|line| !line.trim().is_empty()).count();
-    // Count UTF-8 scalar values without decoding: every non-continuation byte
-    // starts exactly one Unicode scalar value.
-    let chars = body
-        .as_bytes()
-        .iter()
-        .filter(|&&byte| (byte & 0xC0) != 0x80)
-        .count();
-    (lines, chars)
-}
-
 /// Baseline that vertically centres a single line box starting at `top`.
 fn baseline_in_line(top: f32, line_height: f32, size: f32, bold: bool) -> f32 {
     let (ascent, descent) = text::line_metrics(size, bold);
@@ -1771,84 +1761,60 @@ fn centered_baseline(center_y: f32, size: f32, bold: bool) -> f32 {
 // Node cards + ports
 // ---------------------------------------------------------------------------
 
-// Card styling constants are shared with editor/theme.rs via design.rs.
-
-/// Measured vertical type budget for one card, identical to
-/// `editor::nodes::card_text_plan` (values in editor screen pixels).
-#[derive(Clone, Copy, Debug)]
-struct CardTextPlan {
-    title_font: f32,
-    title_line_h: f32,
-    title_max_lines: usize,
-    preview_lines: usize,
-    preview_font: f32,
-    preview_line_h: f32,
-    show_meta: bool,
-    meta_font: f32,
-    meta_line_h: f32,
-    gap: f32,
-}
-
-fn card_text_plan(z: f32, card_height_world: f64) -> CardTextPlan {
-    let header_h = (HEADER_H as f32 * z).max(19.0);
-    let pad_top = (7.0 * z).max(4.0);
-    let pad_bottom = (6.0 * z).max(4.0);
-    let avail = (card_height_world as f32 * z - 2.0 - header_h - pad_top - pad_bottom).max(0.0);
-
-    let title_font = (d::GRAPH_TITLE_WORLD * z).max(d::GRAPH_TITLE_MIN);
-    let title_line_h = title_font * d::GRAPH_TITLE_LINE;
-    let preview_font = (d::GRAPH_PREVIEW_WORLD * z).max(d::GRAPH_PREVIEW_MIN);
-    let preview_line_h = preview_font * d::GRAPH_PREVIEW_LINE;
-    let meta_font = (d::GRAPH_META_WORLD * z).max(d::GRAPH_META_MIN);
-    let meta_line_h = meta_font * d::GRAPH_META_LINE;
-    let gap = (1.5 * z).max(1.0);
-
-    if z < d::GRAPH_DETAIL_ZOOM {
-        let title_max_lines = if avail + 0.01 >= title_line_h * 2.0 {
-            2
-        } else {
-            1
-        };
-        return CardTextPlan {
-            title_font,
-            title_line_h,
-            title_max_lines,
-            preview_lines: 0,
-            preview_font,
-            preview_line_h,
-            show_meta: false,
-            meta_font,
-            meta_line_h,
-            gap,
-        };
+/// The same 24-unit geometry as the Code, Box and Note SVG icons. The
+/// capture renderer only needs a small stroked path, with no SVG decoder.
+fn kind_glyph(kind: NodeKind, cx: f32, cy: f32, size: f32) -> Option<Path> {
+    let mut b = PathBuilder::new();
+    match kind {
+        NodeKind::Function => {
+            b.move_to(8., 7.);
+            b.line_to(3., 12.);
+            b.line_to(8., 17.);
+            b.move_to(16., 7.);
+            b.line_to(21., 12.);
+            b.line_to(16., 17.);
+            b.move_to(14., 4.);
+            b.line_to(10., 20.);
+        }
+        NodeKind::System => {
+            b.move_to(12., 2.5);
+            b.line_to(20., 7.);
+            b.line_to(20., 17.);
+            b.line_to(12., 21.5);
+            b.line_to(4., 17.);
+            b.line_to(4., 7.);
+            b.close();
+            b.move_to(4., 7.);
+            b.line_to(12., 11.5);
+            b.line_to(20., 7.);
+            b.move_to(12., 11.5);
+            b.line_to(12., 21.5);
+        }
+        NodeKind::Note => {
+            b.move_to(5., 3.);
+            b.line_to(19., 3.);
+            b.quad_to(21., 3., 21., 5.);
+            b.line_to(21., 14.);
+            b.line_to(16., 19.);
+            b.line_to(5., 19.);
+            b.quad_to(3., 19., 3., 17.);
+            b.line_to(3., 5.);
+            b.quad_to(3., 3., 5., 3.);
+            b.close();
+            b.move_to(16., 19.);
+            b.line_to(16., 16.);
+            b.quad_to(16., 14., 18., 14.);
+            b.line_to(21., 14.);
+            b.move_to(7., 8.);
+            b.line_to(17., 8.);
+            b.move_to(7., 12.);
+            b.line_to(13., 12.);
+        }
     }
-
-    // Detail mode: the title always gets one full line; meta and up to two
-    // preview lines are admitted only when the measured column can hold them.
-    let mut remaining = avail - title_line_h;
-    let mut show_meta = false;
-    if z >= d::GRAPH_META_ZOOM && remaining + 0.01 >= gap + meta_line_h {
-        show_meta = true;
-        remaining -= gap + meta_line_h;
-    }
-    let preview_lines = if remaining + 0.01 >= gap + preview_line_h {
-        let extra = remaining - gap - preview_line_h;
-        if extra + 0.01 >= preview_line_h { 2 } else { 1 }
-    } else {
-        0
-    };
-    CardTextPlan {
-        title_font,
-        title_line_h,
-        title_max_lines: 1,
-        preview_lines,
-        preview_font,
-        preview_line_h,
-        show_meta,
-        meta_font,
-        meta_line_h,
-        gap,
-    }
+    b.finish()?.transform(
+        Transform::from_scale(size / 24., size / 24.)
+            .post_translate(cx - size * 0.5, cy - size * 0.5),
+    )
 }
 
 pub(crate) fn draw_cards(
@@ -1868,7 +1834,7 @@ pub(crate) fn draw_cards(
         if !(nx.is_finite() && ny.is_finite()) {
             continue;
         }
-        let h_world = card_height(node.kind);
+        let h_world = full_card_height(node);
         // Strict actual-card intersection against the exact world selection:
         // cards wholly outside the region (even with just across the ceil
         // overhang) never render or reveal metadata.
@@ -1919,18 +1885,19 @@ fn draw_card(
     let x0 = cx as f32;
     let y0 = cy as f32;
     let w = (NODE_W * view.scale) as f32;
-    let h = (card_height(node.kind) * view.scale) as f32;
+    let h = (full_card_height(node) * view.scale) as f32;
     if !(x0.is_finite() && y0.is_finite() && w.is_finite() && h.is_finite()) {
         return Ok(());
     }
     let radius = (d::GRAPH_CARD_RADIUS_WORLD * z).max(d::GRAPH_CARD_RADIUS_MIN) * k;
     let palette = palette::kind_palette(node.kind);
-    let plan = card_text_plan(z, card_height(node.kind));
+    let plan = CardLayout::new(z, card_height(node.kind) as f32);
     let show_detail = z >= d::GRAPH_DETAIL_ZOOM;
 
     // Children are clipped to the rounded card shape, mirroring the editor's
     // `overflow_hidden` card (important at low zoom where clamped typography
-    // can exceed the card's body height). There is no rest shadow.
+    // can exceed the card's body height). Transient selection and shadows
+    // stay out of the crop, which is limited to the actual card bounds.
     card_mask.clear();
     let canvas_w = canvas.width() as f32;
     let canvas_h = canvas.height() as f32;
@@ -1957,7 +1924,6 @@ fn draw_card(
     let content_x = x0 + inset;
     let content_y = y0 + inset;
     let content_w = w - 2.0 * inset;
-    let content_h = h - 2.0 * inset;
     if let Some(body_path) = rrect_path(x0, y0, w, h, radius) {
         fill_path_masked(
             canvas,
@@ -1967,142 +1933,86 @@ fn draw_card(
         );
     }
 
-    // 3px kind strip along the inside left edge, clipped by the rounded card.
-    fill_rrect_masked(
-        canvas,
-        content_x,
-        content_y,
-        d::GRAPH_KIND_STRIP_WORLD * z * k,
-        content_h,
-        0.0,
-        palette::rgb(palette.accent),
-        card_clip,
-    );
-
-    // Header band is the same neutral surface; only a bottom hairline and the
-    // badge carry structure.
-    let header_h = (HEADER_H as f32 * z).max(19.0) * k;
-    let header_y = content_y;
-    let header_inner_h = (header_h - inset).max(0.0);
-    fill_rrect_masked(
-        canvas,
-        content_x,
-        header_y + header_h - inset,
-        content_w,
-        inset,
-        0.0,
-        palette::rgb(palette::LINE_SUBTLE),
-        card_clip,
-    );
-
-    let header_center = header_y + header_inner_h * 0.5;
-    let header_pad_x = (8.0 * z).max(6.0) * k;
-    let header_gap = (6.0 * z).max(4.0) * k;
-
-    // Soft F/S/N kind badge.
-    let badge_w = (d::GRAPH_BADGE_W_WORLD * z).max(d::GRAPH_BADGE_W_MIN) * k;
-    let badge_h = (d::GRAPH_BADGE_H_WORLD * z).max(d::GRAPH_BADGE_H_MIN) * k;
-    let badge_r = (5.0 * z).max(4.0) * k;
-    let badge_x = content_x + header_pad_x;
-    let badge_y = header_center - badge_h * 0.5;
+    let header_h = plan.header_h * k;
+    let badge_w = plan.badge_w * k;
+    let badge_h = plan.badge_h * k;
+    let header_center = content_y + header_h - badge_h * 0.5;
+    let badge_x = content_x + plan.pad_x * k;
+    let badge_y = content_y + header_h - badge_h;
     fill_rrect_masked(
         canvas,
         badge_x,
         badge_y,
         badge_w,
         badge_h,
-        badge_r,
+        plan.badge_radius * k,
         palette::rgb(palette.soft),
         card_clip,
     );
-    let badge_font = (d::GRAPH_BADGE_LETTER_WORLD * z).max(d::GRAPH_BADGE_LETTER_MIN) * k;
-    text::draw_centered(
-        canvas,
-        kind_letter(node.kind),
-        badge_x + badge_w * 0.5,
-        centered_baseline(header_center, badge_font, true),
-        badge_font,
-        true,
-        palette::rgb(palette.accent),
-        card_clip,
-    );
+    let icon_size = plan.icon_size * k;
+    if let Some(path) = kind_glyph(node.kind, badge_x + badge_w * 0.5, header_center, icon_size) {
+        stroke_path_masked(
+            canvas,
+            &path,
+            palette::rgb(palette.accent),
+            icon_size / 12.0,
+            card_clip,
+        );
+    }
 
-    // Explicit kind word in quiet secondary ink.
-    let label_x = badge_x + badge_w + header_gap;
-    let label_text = node.kind.label().to_uppercase();
-
-    // Plain mono-style image tag on the right (no pill/chip background).
-    // Mirrors editor/nodes.rs header columns: each column has an explicit
-    // width and truncated text can never bleed into its neighbour.
-    let header_inner_w = (content_w - 2.0 * header_pad_x).max(0.0);
-    let after_badge = (header_inner_w - badge_w - header_gap).max(0.0);
     let image_count = node.image_ids.len();
-    let tag_font = (d::GRAPH_IMAGE_TAG_WORLD * z).max(d::GRAPH_IMAGE_TAG_MIN) * k;
-    let tag_text = (image_count > 0).then(|| format!("{image_count} IMG"));
+    let tag_font = plan.tag_font * k;
+    let tag_text = plan.image_label(image_count);
     let tag_measured = tag_text
         .as_ref()
         .map(|text| text::measure(text, tag_font, false));
-    let (label_max_w, tag_w) = match tag_measured {
-        None => (after_badge, 0.0),
-        Some(measured) => {
-            let tag_w = measured.clamp(0.0, after_badge);
-            if tag_w + header_gap < after_badge {
-                (after_badge - tag_w - header_gap, tag_w)
-            } else {
-                (0.0, after_badge)
-            }
-        }
-    };
+    let (label_max_w, tag_w) = header_columns(
+        plan.inner_width(w / k) * k,
+        badge_w,
+        plan.header_gap * k,
+        tag_measured,
+    );
     if let Some(tag_text) = tag_text
         && tag_w > 0.0
     {
-        let tag_x = content_x + content_w - header_pad_x - tag_w;
-        text::draw(
+        text::draw_right(
             canvas,
             &tag_text,
-            tag_x,
+            content_x + content_w - plan.pad_x * k,
             centered_baseline(header_center, tag_font, false),
             tag_font,
             false,
             palette::rgb(palette::TERTIARY),
-            Some(tag_w.max(1.0)),
+            tag_w,
             card_clip,
         );
     }
     if label_max_w > 0.0 {
-        let label_font = (d::GRAPH_KIND_WORD_WORLD * z).max(d::GRAPH_KIND_WORD_MIN) * k;
+        let label_font = plan.kind_font * k;
         text::draw(
             canvas,
-            &label_text,
-            label_x,
+            if node.blueprint.is_some() {
+                "LuaJIT"
+            } else {
+                node.kind.label()
+            },
+            badge_x + badge_w + plan.header_gap * k,
             centered_baseline(header_center, label_font, true),
             label_font,
             true,
-            palette::rgb(palette::SECONDARY),
-            Some(label_max_w.max(1.0)),
+            palette::rgb(palette.accent),
+            Some(label_max_w),
             card_clip,
         );
     }
 
-    // Body layout mirrors editor/nodes.rs at the captured viewport zoom.
-    let body_top = header_y + header_h;
-    let body_bottom = y0 + h - inset;
-    let pad_x = (10.0 * z).max(7.0) * k;
-    let pad_top = (7.0 * z).max(4.0) * k;
-    let pad_bottom = (6.0 * z).max(4.0) * k;
-    let gap_x = (8.0 * z).max(5.0) * k;
-    let tsize = (46.0 * z).max(30.0) * k;
-    let inner_w = (w - 2.0 * inset - 2.0 * pad_x).max(40.0 * k);
     let has_thumb = image_count > 0;
-    let text_w = if has_thumb {
-        (inner_w - tsize - gap_x).max(24.0 * k)
-    } else {
-        inner_w
-    };
-    let text_x = content_x + pad_x;
-    let text_top = body_top + pad_top;
-    let content_bottom = body_bottom - pad_bottom;
+    let text_w = plan.text_width(w / k, has_thumb) * k;
+    let text_x = content_x + plan.pad_x * k;
+    let text_top = content_y + header_h + plan.pad_top * k;
     let text_gap = plan.gap * k;
+    let gap_x = plan.thumbnail_gap * k;
+    let tsize = plan.thumbnail * k;
 
     let title_font = plan.title_font * k;
     let title_line_h = plan.title_line_h * k;
@@ -2113,7 +2023,7 @@ fn draw_card(
     let title_budget = ((text_w / (title_font * 0.58)).floor() as usize).max(6);
     // Mirrors editor/nodes.rs: detailed cards get one measured/ellipsized title
     // line, while overview zoom wraps up to the budgeted lines and hides
-    // preview/meta.
+    // the preview.
     let title_lines: Vec<String> = if show_detail {
         vec![title_text.to_string()]
     } else {
@@ -2167,62 +2077,6 @@ fn draw_card(
                 false,
                 preview_color,
                 Some(text_w),
-                card_clip,
-            );
-        }
-    }
-
-    if plan.show_meta {
-        // Meta row pinned to the bottom of the body.
-        let meta_font = plan.meta_font * k;
-        let meta_line_h = plan.meta_line_h * k;
-        let meta_top = content_bottom - meta_line_h;
-        let meta_baseline = baseline_in_line(meta_top, meta_line_h, meta_font, false);
-        let meta_color = palette::rgb(palette::TERTIARY);
-        let (body_lines, body_chars) = body_stats(&node.body);
-        let left_meta = if body_chars == 0 {
-            String::new()
-        } else {
-            format!("{body_lines} ln · {body_chars} ch")
-        };
-        let right_meta = if image_count > 0 {
-            plural_images(image_count)
-        } else {
-            String::new()
-        };
-        let right_w = if right_meta.is_empty() {
-            0.0
-        } else {
-            text::measure(&right_meta, meta_font, false)
-        };
-        if !right_meta.is_empty() {
-            text::draw_right(
-                canvas,
-                &right_meta,
-                text_x + text_w,
-                meta_baseline,
-                meta_font,
-                false,
-                meta_color,
-                text_w,
-                card_clip,
-            );
-        }
-        if !left_meta.is_empty() {
-            let max_left = if right_w > 0.0 {
-                (text_w - right_w - 6.0 * k).max(0.0)
-            } else {
-                text_w
-            };
-            text::draw(
-                canvas,
-                &left_meta,
-                text_x,
-                meta_baseline,
-                meta_font,
-                false,
-                meta_color,
-                Some(max_left),
                 card_clip,
             );
         }
@@ -2289,6 +2143,41 @@ fn draw_card(
         }
     }
 
+    if let Some(bp) = &node.blueprint {
+        let font = (12. * z).max(8.) * k;
+        let max_w = (content_w - 2. * plan.pad_x * k - 6. * k) * 0.5;
+        for i in 0..d::card::pin_rows(bp) {
+            let mid = y0 + d::card::pin_y(i) * view.scale as f32;
+            let base = centered_baseline(mid, font, false);
+            if let Some(name) = bp.inputs.get(i) {
+                text::draw(
+                    canvas,
+                    name,
+                    text_x,
+                    base,
+                    font,
+                    false,
+                    palette::rgb(palette::SECONDARY),
+                    Some(max_w),
+                    card_clip,
+                );
+            }
+            if let Some(name) = bp.outputs.get(i) {
+                text::draw_right(
+                    canvas,
+                    name,
+                    content_x + content_w - plan.pad_x * k,
+                    base,
+                    font,
+                    false,
+                    palette::rgb(palette::SECONDARY),
+                    max_w,
+                    card_clip,
+                );
+            }
+        }
+    }
+
     // Crisp resting card border on top.
     if let Some(path) = rrect_path(x0, y0, w, h, radius) {
         stroke_path_masked(
@@ -2312,39 +2201,44 @@ fn draw_ports(canvas: &mut Pixmap, node: &Node, view: &View) {
         .max(f64::from(d::GRAPH_PORT_MIN_RADIUS))
         * k;
     let ring_w = f64::from(d::GRAPH_PORT_RING) * k;
-    let h_world = card_height(node.kind);
     let nx = f64::from(node.x);
     let ny = f64::from(node.y);
-    let port_y_world = ny + h_world * 0.56;
     for side in [PortSide::Input, PortSide::Output] {
-        let port_x_world = match side {
-            PortSide::Input => nx,
-            PortSide::Output => nx + NODE_W,
-        };
-        let (px, py) = view.px(port_x_world, port_y_world);
-        let cx = px as f32;
-        let cy = py as f32;
-        let vis = base_vis as f32;
-        if !(cx.is_finite() && cy.is_finite() && vis.is_finite() && vis > 0.0) {
-            continue;
+        let names = node.blueprint.as_ref().map(|bp| match side {
+            PortSide::Input => &bp.inputs,
+            PortSide::Output => &bp.outputs,
+        });
+        for index in 0..names.map_or(1, Vec::len) {
+            let port_y_world = ny + pin_offset(node, side, names.map(|p| p[index].as_str()));
+            let port_x_world = match side {
+                PortSide::Input => nx,
+                PortSide::Output => nx + NODE_W,
+            };
+            let (px, py) = view.px(port_x_world, port_y_world);
+            let cx = px as f32;
+            let cy = py as f32;
+            let vis = base_vis as f32;
+            if !(cx.is_finite() && cy.is_finite() && vis.is_finite() && vis > 0.0) {
+                continue;
+            }
+            // Refined flat port: 1.5px kind ring, neutral interior, 5px output
+            // kind pin or 4px graph-coloured input socket.
+            fill_circle(canvas, cx, cy, vis, palette::rgb(accent));
+            let inner = vis - ring_w as f32;
+            if inner > 0.0 {
+                fill_circle(canvas, cx, cy, inner, palette::rgb(palette::NODE));
+            }
+            let contact_diameter = match side {
+                PortSide::Input => d::GRAPH_PORT_INPUT_DIAMETER,
+                PortSide::Output => d::GRAPH_PORT_OUTPUT_DIAMETER,
+            };
+            let contact_r = vis * contact_diameter / d::GRAPH_PORT_DIAMETER;
+            let contact_color = match side {
+                PortSide::Input => palette::rgb(palette::GRAPH),
+                PortSide::Output => palette::rgb(accent),
+            };
+            fill_circle(canvas, cx, cy, contact_r, contact_color);
         }
-        // Refined flat port: 1.5px kind ring, neutral interior, 5px output
-        // kind pin or 4px graph-coloured input socket.
-        fill_circle(canvas, cx, cy, vis, palette::rgb(accent));
-        let inner = vis - ring_w as f32;
-        if inner > 0.0 {
-            fill_circle(canvas, cx, cy, inner, palette::rgb(palette::NODE));
-        }
-        let contact_diameter = match side {
-            PortSide::Input => d::GRAPH_PORT_INPUT_DIAMETER,
-            PortSide::Output => d::GRAPH_PORT_OUTPUT_DIAMETER,
-        };
-        let contact_r = vis * contact_diameter / d::GRAPH_PORT_DIAMETER;
-        let contact_color = match side {
-            PortSide::Input => palette::rgb(palette::GRAPH),
-            PortSide::Output => palette::rgb(accent),
-        };
-        fill_circle(canvas, cx, cy, contact_r, contact_color);
     }
 }
 

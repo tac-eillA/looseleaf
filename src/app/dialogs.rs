@@ -148,6 +148,7 @@ impl AeroApp {
         let max_w = (viewport.width - px(24.)).max(px(320.));
         let max_h = (viewport.height - px(48.)).max(px(240.));
         let element = match modal {
+            Modal::Library(lib) => self.render_library(lib, max_w, max_h, cx),
             Modal::Build(dialog) => self.render_build_dialog(dialog, max_w, max_h, cx),
             Modal::Memory(dialog) => self.render_memory_dialog(dialog, max_w, max_h, cx),
             Modal::Confirm(confirm) => self.render_confirm_dialog(confirm, max_w, max_h, cx),
@@ -164,6 +165,7 @@ impl AeroApp {
             return Vec::new();
         };
         match modal {
+            Modal::Library(lib) => lib.focus(self, cx),
             Modal::Build(dialog) => vec![
                 self.focus_modal_close.clone(),
                 dialog.instructions.focus_handle(cx),
@@ -197,6 +199,7 @@ impl AeroApp {
     /// Authorize/confirm/Replace/destructive controls are never the default.
     pub(super) fn modal_initial_focus(&self, cx: &App) -> Option<FocusHandle> {
         match self.modal.as_ref()? {
+            Modal::Library(lib) => Some(lib.initial(self, cx)),
             Modal::Build(_) | Modal::Confirm(_) => Some(self.focus_modal_cancel.clone()),
             Modal::Memory(dialog) => Some(dialog.input.focus_handle(cx)),
             Modal::Message(_) => Some(self.focus_modal_primary.clone()),

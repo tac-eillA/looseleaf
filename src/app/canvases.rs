@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::*;
-use gpui_component::ActiveTheme as _;
 use uuid::Uuid;
 
 use crate::graph::{Graph, NodeId};
@@ -37,6 +36,7 @@ enum GraphSaveStatus {
 /// Owned rail intent so the entity callback can defer onto a Window safely.
 enum RailCommand {
     Select(Uuid),
+    Reveal(NodeId),
     Create(String),
     Rename(Uuid, String),
     Duplicate(Uuid, String),
@@ -63,8 +63,7 @@ impl AeroApp {
             cx.notify();
             return;
         };
-        let graph = self.editor.read(cx).graph().clone();
-        let rail = cx.new(|cx| Rail::new(&book, &graph, window, cx));
+        let rail = cx.new(|cx| Rail::new(&book, &self.editor, window, cx));
         let sub = cx.subscribe(&rail, |this, _rail, event: &RailEvent, cx| {
             this.on_rail_event(event, cx);
         });
@@ -80,9 +79,8 @@ impl AeroApp {
         let (Some(book), Some(rail)) = (self.canvas_book.clone(), self.rail.clone()) else {
             return;
         };
-        let graph = self.editor.read(cx).graph().clone();
         self.rail_dialog_open_state = rail.update(cx, |rail, cx| {
-            rail.sync(&book, &graph, cx);
+            rail.sync(&book, &self.editor, cx);
             rail.dialog_open()
         });
     }
@@ -93,64 +91,73 @@ impl AeroApp {
         if let Some(rail) = self.rail.as_ref() {
             return rail.clone().into_any_element();
         }
-        // Empty-workspace placeholder: same 184px matte panel footprint as
-        // the real expanded rail so opening a workspace does not shift the
-        // canvas stage horizontally.
-        let ui_font = cx.theme().font_family.clone();
-        skin::panel()
-            .flex_none()
-            .w(px(crate::rail::EXPANDED_WIDTH))
-            .h_full()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(12.))
-            .overflow_hidden()
+        crate::rail::sidebar()
             .child(
                 div()
+                    .flex_none()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon(UiIcon::Folder, 14., rgb(d::TERTIARY)))
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(crate::rail::section_header("Canvases", cx))
+                    .child(crate::rail::canvas_row(
+                        &self.graph_doc.title,
+                        true,
+                        false,
+                        cx,
+                    )),
+            )
+            .child(
+                crate::rail::node_outline(
+                    &self.editor,
+                    true,
+                    cx,
+                    cx.listener(|this, id: &NodeId, window, cx| {
+                        this.reveal_canvas_node(*id, window, cx)
+                    }),
+                )
+                .max_h(relative(0.5)),
+            )
+            .child(div().flex_1().min_h_0())
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
                     .child(
                         div()
-                            .font_family(ui_font.clone())
                             .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(16.))
-                            .text_color(rgb(d::SECONDARY))
-                            .child("Canvases & actions"),
-                    ),
-            )
-            .child(
-                div()
-                    .font_family(ui_font.clone())
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(rgb(d::SECONDARY))
+                            .line_height(px(18.))
+                            .text_color(rgb(d::TERTIARY))
+                            .child("Open a folder to save more canvases and build with an agent."),
+                    )
                     .child(
-                        "Choose a workspace folder to create named canvases and pin reusable actions.",
+                        skin::button("rail-choose-folder", "", Tone::Secondary)
+                            .w_full()
+                            .h(px(34.))
+                            .gap(px(7.))
+                            .focusable()
+                            .tab_stop(true)
+                            .child(icon(UiIcon::FolderOpen, 16., rgb(d::SECONDARY)))
+                            .child("Open workspace")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_workspace_folder(window, cx);
+                            })),
                     ),
-            )
-            .child(div().flex_1().min_h(px(0.)))
-            .child(
-                skin::button("rail-choose-folder", "Choose folder…", Tone::Primary)
-                    .w_full()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.choose_workspace_folder(window, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .font_family(ui_font)
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .text_color(rgb(d::TERTIARY))
-                    .child("Edits remain a local draft until you choose a folder."),
             )
             .into_any_element()
+    }
+
+    fn reveal_canvas_node(&mut self, id: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_some() || self.rail_dialog_open(cx) || self.is_canvas_op_busy() {
+            return;
+        }
+        self.narrow_rail_open = false;
+        self.editor
+            .update(cx, |editor, cx| editor.reveal_node(id, window, cx));
+        cx.notify();
     }
 
     // -- Rail events -------------------------------------------------------
@@ -168,6 +175,7 @@ impl AeroApp {
         }
         let command = match event {
             RailEvent::Select(id) => RailCommand::Select(*id),
+            RailEvent::RevealNode(id) => RailCommand::Reveal(*id),
             RailEvent::Create(name) => RailCommand::Create(name.clone()),
             RailEvent::Rename(id, name) => RailCommand::Rename(*id, name.clone()),
             RailEvent::Duplicate(id, name) => RailCommand::Duplicate(*id, name.clone()),
@@ -224,7 +232,12 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(command, RailCommand::Select(_) | RailCommand::Create(_)) {
+            self.narrow_rail_open = false;
+            cx.notify();
+        }
         match command {
+            RailCommand::Reveal(id) => self.reveal_canvas_node(id, window, cx),
             RailCommand::Select(id) => self.select_canvas(id, window, cx),
             RailCommand::Create(name) => self.create_canvas(name, window, cx),
             RailCommand::Rename(id, name) => self.rename_canvas(id, name, window, cx),

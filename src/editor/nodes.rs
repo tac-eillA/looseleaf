@@ -2,9 +2,8 @@
 //!
 //! Cards are real GPUI elements (not painted pixels) so text stays crisp,
 //! hover/press states are native and `img` can display decoded thumbnails of
-//! the images embedded in the graph. Graphite Desk cards are neutral flat
-//! surfaces: a 3px kind strip, a soft F/S/N badge, a readable title/preview/meta
-//! stack that is budgeted per card height, and no gradients, gloss or glow.
+//! the images embedded in the graph. A small glyph and label identify the
+//! kind, leaving the rest of the card for its title, preview and thumbnail.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -17,18 +16,20 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 
 use aero::design as d;
+use aero::design::card::{CardLayout, PREVIEW_PLACEHOLDER, header_columns};
+use aero::icons::{UiIcon, icon};
 
 use crate::editor::Editor;
-use crate::editor::geometry::{HEADER_H, PortSide, port_hit_radius, port_visual_radius};
+use crate::editor::geometry::{PortSide, port_hit_radius, port_visual_radius};
 use crate::editor::model;
 use crate::editor::theme;
 use crate::graph::{NodeId, NodeKind};
 
-/// Measure one short monospaced run from the real font advances. Used only
+/// Measure one short image count from the real font advances. Used only
 /// for fixed header columns (badge/kind/image tag), never for ellipsis
 /// fitting: overflowing text is shaped and truncated natively by GPUI's own
 /// element in O(n) with cached glyph widths.
-fn measure_mono_run(
+fn measure_tag_run(
     cx: &Context<Editor>,
     text: &str,
     size: f32,
@@ -47,19 +48,19 @@ fn measure_mono_run(
     width
 }
 
-const MAX_MONO_TAG_CACHE: usize = 64;
+const MAX_IMAGE_TAG_CACHE: usize = 64;
 
-/// Cache key for one measured header image tag: text system instance, mono
+/// Cache key for one measured header image tag: text system instance,
 /// font family, exact zoom-derived font size and image count.
 #[derive(Clone, PartialEq, Eq)]
-struct MonoTagKey {
+struct ImageTagKey {
     text_system: usize,
     family: gpui::SharedString,
     size_bits: u32,
     image_count: usize,
 }
 
-impl MonoTagKey {
+impl ImageTagKey {
     fn new(text_system: usize, family: gpui::SharedString, size: f32, image_count: usize) -> Self {
         Self {
             text_system,
@@ -71,17 +72,17 @@ impl MonoTagKey {
 }
 
 #[derive(Default)]
-struct MonoTagWidthCache {
-    entries: Vec<(MonoTagKey, f32)>,
+struct ImageTagWidthCache {
+    entries: Vec<(ImageTagKey, f32)>,
 }
 
-impl MonoTagWidthCache {
-    fn get_or_measure(&mut self, key: MonoTagKey, measure: impl FnOnce() -> f32) -> f32 {
+impl ImageTagWidthCache {
+    fn get_or_measure(&mut self, key: ImageTagKey, measure: impl FnOnce() -> f32) -> f32 {
         if let Some((_, width)) = self.entries.iter().find(|(cached, _)| *cached == key) {
             return *width;
         }
         let width = measure();
-        if self.entries.len() >= MAX_MONO_TAG_CACHE {
+        if self.entries.len() >= MAX_IMAGE_TAG_CACHE {
             self.entries.remove(0);
         }
         self.entries.push((key, width));
@@ -90,10 +91,10 @@ impl MonoTagWidthCache {
 }
 
 thread_local! {
-    static MONO_TAG_WIDTHS: RefCell<MonoTagWidthCache> = RefCell::new(MonoTagWidthCache::default());
+    static IMAGE_TAG_WIDTHS: RefCell<ImageTagWidthCache> = RefCell::new(ImageTagWidthCache::default());
 }
 
-/// Exact mono tag width with glyph/zoom/token reuse: repeated cards and
+/// Exact tag width with glyph/zoom/token reuse: repeated cards and
 /// repaints at the same zoom share one measurement, and the cache is bounded.
 fn measured_tag_width(
     cx: &Context<Editor>,
@@ -103,33 +104,13 @@ fn measured_tag_width(
     family: &gpui::SharedString,
 ) -> f32 {
     let text_system = cx.text_system() as *const _ as usize;
-    let key = MonoTagKey::new(text_system, family.clone(), size, image_count);
-    MONO_TAG_WIDTHS.with(|cache| {
+    let key = ImageTagKey::new(text_system, family.clone(), size, image_count);
+    IMAGE_TAG_WIDTHS.with(|cache| {
         cache
             .borrow_mut()
-            .get_or_measure(key, || measure_mono_run(cx, text, size, family))
+            .get_or_measure(key, || measure_tag_run(cx, text, size, family))
     })
 }
-
-/// Split the header row after the badge into explicit kind and image-tag
-/// columns. The tag keeps its measured width when it fits, otherwise it takes
-/// the remaining column and the kind word is omitted rather than overlapping.
-fn header_columns(inner_w: f32, badge_w: f32, gap: f32, tag_measured: Option<f32>) -> (f32, f32) {
-    let after_badge = (inner_w - badge_w - gap).max(0.0);
-    match tag_measured {
-        None => (after_badge, 0.0),
-        Some(measured) => {
-            let tag_w = measured.clamp(0.0, after_badge);
-            if tag_w + gap < after_badge {
-                (after_badge - tag_w - gap, tag_w)
-            } else {
-                (0.0, after_badge)
-            }
-        }
-    }
-}
-
-const PREVIEW_PLACEHOLDER: &str = "No description yet — add one in the inspector.";
 
 /// Prepared single-line card text for one frame. Text is only prepared when
 /// visible; every line comes from a strictly bounded UTF-8-safe prefix and is
@@ -181,7 +162,7 @@ fn wrap_source_char_cap(budget: usize, lines: usize) -> usize {
 fn prepare_card_text(
     title: &str,
     preview: &str,
-    plan: &CardTextPlan,
+    plan: &CardLayout,
     show_detail: bool,
     text_w: f32,
 ) -> PreparedCardText {
@@ -242,13 +223,12 @@ pub(super) struct CardSpec<'a> {
     pub index: usize,
     pub node_id: NodeId,
     pub kind: NodeKind,
+    pub blueprint: Option<&'a crate::graph::Blueprint>,
     /// Already trimmed / placeholder-aware title.
     pub title: &'a str,
     pub title_empty: bool,
     /// Collapsed one-line body preview.
     pub preview: &'a str,
-    pub body_lines: usize,
-    pub body_chars: usize,
     pub image_count: usize,
     pub thumbnail: Option<Arc<RenderImage>>,
     /// `(x, y, w, h)` in canvas-local screen pixels.
@@ -262,117 +242,35 @@ pub(super) struct CardSpec<'a> {
     pub interactive: bool,
 }
 
-/// Measured vertical type budget for one card at a given zoom. Mirrored by
-/// the capture rasterizer (`capture/raster.rs`) so the model-facing crop
-/// shows exactly the same lines as the live card.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct CardTextPlan {
-    pub title_font: f32,
-    pub title_line_h: f32,
-    pub title_max_lines: usize,
-    /// `0..=2` preview lines; admitted only when the column can hold them.
-    pub preview_lines: usize,
-    pub preview_font: f32,
-    pub preview_line_h: f32,
-    pub show_meta: bool,
-    pub meta_font: f32,
-    pub meta_line_h: f32,
-    pub gap: f32,
-}
-
-pub(super) fn card_text_plan(z: f32, card_height_world: f32) -> CardTextPlan {
-    let header_h = (HEADER_H * z).max(19.0);
-    let pad_top = (7.0 * z).max(4.0);
-    let pad_bottom = (6.0 * z).max(4.0);
-    let avail = (card_height_world * z - 2.0 - header_h - pad_top - pad_bottom).max(0.0);
-
-    let title_font = (theme::TITLE_WORLD * z).max(theme::TITLE_MIN);
-    let title_line_h = title_font * theme::TITLE_LINE;
-    let preview_font = (theme::PREVIEW_WORLD * z).max(theme::PREVIEW_MIN);
-    let preview_line_h = preview_font * theme::PREVIEW_LINE;
-    let meta_font = (theme::META_WORLD * z).max(theme::META_MIN);
-    let meta_line_h = meta_font * theme::META_LINE;
-    let gap = (1.5 * z).max(1.0);
-
-    if z < theme::DETAIL_ZOOM {
-        let title_max_lines = if avail + 0.01 >= title_line_h * 2.0 {
-            2
-        } else {
-            1
-        };
-        return CardTextPlan {
-            title_font,
-            title_line_h,
-            title_max_lines,
-            preview_lines: 0,
-            preview_font,
-            preview_line_h,
-            show_meta: false,
-            meta_font,
-            meta_line_h,
-            gap,
-        };
-    }
-
-    // Detail mode: the title always gets one full line. Meta and up to two
-    // preview lines are admitted only when the measured column can hold them,
-    // so shorter kinds (System, 108 world units) drop secondary lines before
-    // anything can overflow or collide.
-    let mut remaining = avail - title_line_h;
-    let mut show_meta = false;
-    if z >= theme::META_ZOOM && remaining + 0.01 >= gap + meta_line_h {
-        show_meta = true;
-        remaining -= gap + meta_line_h;
-    }
-    let preview_lines = if remaining + 0.01 >= gap + preview_line_h {
-        let extra = remaining - gap - preview_line_h;
-        if extra + 0.01 >= preview_line_h { 2 } else { 1 }
-    } else {
-        0
-    };
-    CardTextPlan {
-        title_font,
-        title_line_h,
-        title_max_lines: 1,
-        preview_lines,
-        preview_font,
-        preview_line_h,
-        show_meta,
-        meta_font,
-        meta_line_h,
-        gap,
-    }
-}
-
 pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyElement {
     let (x, y, w, h) = spec.screen;
     let z = spec.zoom;
     let vkind = model::visual_kind(spec.kind);
     let palette = theme::kind_palette(vkind);
     let card_h_world = vkind.card_height();
-    let plan = card_text_plan(z, card_h_world);
+    let plan = CardLayout::new(z, card_h_world);
     let show_detail = z >= theme::DETAIL_ZOOM;
     let radius = (theme::CARD_RADIUS_WORLD * z).max(theme::CARD_RADIUS_MIN);
     let node_id = spec.node_id;
-    let mono_family = cx.theme().mono_font_family.clone();
+    let tag_family = cx.theme().font_family.clone();
 
-    // No resting shadow. Selected cards get a crisp 2px iris spread ring (zero
-    // blur, no glow); dragging adds only the elevation shadow.
-    let mut shadows: Vec<BoxShadow> = Vec::new();
+    let (offset_y, blur, opacity) = if spec.dragging {
+        (8.0, 22.0, 0.36)
+    } else {
+        (2.0, 8.0, 0.18)
+    };
+    let mut shadows = vec![BoxShadow {
+        color: theme::alpha(0x000000, opacity),
+        offset: point(px(0.0), px(offset_y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.0),
+    }];
     if spec.selected {
         shadows.push(BoxShadow {
             color: theme::alpha(d::ACCENT, 1.0),
             offset: point(px(0.0), px(0.0)),
             blur_radius: px(0.0),
-            spread_radius: px(2.0),
-        });
-    }
-    if spec.dragging {
-        shadows.push(BoxShadow {
-            color: theme::alpha(0x000000, 0.38),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(22.0),
-            spread_radius: px(0.0),
+            spread_radius: px(1.0),
         });
     }
 
@@ -382,98 +280,76 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         rgb(theme::CARD_BORDER)
     };
 
-    // ---- Header band (flat neutral surface with a bottom hairline) ---------
-    let header_h = (HEADER_H * z).max(19.0);
-    let header_pad_x = (8.0 * z).max(6.0);
-    let header_gap = (6.0 * z).max(4.0);
-    let badge_w = (theme::BADGE_W_WORLD * z).max(theme::BADGE_W_MIN);
-    let badge_h = (theme::BADGE_H_WORLD * z).max(theme::BADGE_H_MIN);
-    let badge_r = (5.0 * z).max(4.0);
-    let badge_font = (theme::BADGE_LETTER_WORLD * z).max(theme::BADGE_LETTER_MIN);
-    let kind_font = (theme::KIND_WORD_WORLD * z).max(theme::KIND_WORD_MIN);
-    let tag_font = (theme::IMAGE_TAG_WORLD * z).max(theme::IMAGE_TAG_MIN);
-
+    let glyph = match spec.kind {
+        NodeKind::Function => UiIcon::Code,
+        NodeKind::System => UiIcon::Box,
+        NodeKind::Note => UiIcon::Note,
+    };
     let badge = div()
         .flex_none()
-        .w(px(badge_w))
-        .h(px(badge_h))
+        .w(px(plan.badge_w))
+        .h(px(plan.badge_h))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(badge_r))
+        .rounded(px(plan.badge_radius))
         .bg(rgb(palette.soft))
-        .text_size(px(badge_font))
-        .font_weight(FontWeight::SEMIBOLD)
-        .line_height(px(badge_font * 1.05))
-        .text_color(rgb(palette.accent))
-        .child(d::kind_letter(spec.kind));
+        .child(icon(glyph, plan.icon_size, rgb(palette.accent)));
 
-    let header_inner_w = (w - 2.0 - 2.0 * header_pad_x).max(0.0);
-    let tag_text = (spec.image_count > 0).then(|| format!("{} IMG", spec.image_count));
-    let tag_measured = tag_text
-        .as_ref()
-        .map(|text| measured_tag_width(cx, spec.image_count, text, tag_font, &mono_family));
-    let (kind_w, tag_w) = header_columns(header_inner_w, badge_w, header_gap, tag_measured);
-    let mut header = div()
+    let tag_text = plan.image_label(spec.image_count);
+    let tag_measured = tag_text.as_ref().map(|text| {
+        measured_tag_width(cx, spec.image_count, text, plan.tag_font, &tag_family).ceil() + 1.0
+    });
+    let (kind_w, tag_w) = header_columns(
+        plan.inner_width(w),
+        plan.badge_w,
+        plan.header_gap,
+        tag_measured,
+    );
+    let header = div()
         .flex_none()
         .w_full()
-        .h(px(header_h))
+        .h(px(plan.header_h))
+        .pt(px(plan.header_h - plan.badge_h))
+        .px(px(plan.pad_x))
         .flex()
-        .flex_row()
         .items_center()
-        .gap(px(header_gap))
-        .px(px(header_pad_x))
-        .bg(rgb(d::NODE))
-        .border_b(px(1.0))
-        .border_color(rgb(d::LINE_SUBTLE))
-        .child(badge);
-    if kind_w > 0.0 {
-        header = header.child(
-            div().flex_none().w(px(kind_w)).flex().flex_col().child(
+        .gap(px(plan.header_gap))
+        .child(badge)
+        .when(kind_w > 0.0, |row| {
+            row.child(
                 div()
+                    .flex_none()
                     .w(px(kind_w))
                     .truncate()
-                    .text_size(px(kind_font))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(kind_font * 1.2))
-                    .text_color(rgb(d::SECONDARY))
-                    .child(d::kind_word(spec.kind)),
-            ),
-        );
-    }
-    if let Some(tag) = tag_text
-        && tag_w > 0.0
-    {
-        header = header.child(
-            div().flex_none().w(px(tag_w)).flex().flex_col().child(
+                    .text_size(px(plan.kind_font))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(plan.badge_h))
+                    .text_color(rgb(palette.accent))
+                    .child(if spec.blueprint.is_some() {
+                        "LuaJIT"
+                    } else {
+                        spec.kind.label()
+                    }),
+            )
+        })
+        .when_some(tag_text.filter(|_| tag_w > 0.0), |row, tag| {
+            row.child(
                 div()
+                    .flex_none()
                     .w(px(tag_w))
                     .truncate()
-                    .font_family(mono_family.clone())
-                    .text_size(px(tag_font))
-                    .font_weight(FontWeight::NORMAL)
-                    .line_height(px(tag_font * 1.2))
+                    .font_family(tag_family)
+                    .text_size(px(plan.tag_font))
+                    .line_height(px(plan.badge_h))
                     .text_color(rgb(d::TERTIARY))
                     .child(tag),
-            ),
-        );
-    }
+            )
+        });
 
-    // ---- Body -------------------------------------------------------------
-    // GPUI/Taffy mis-measures percentage-width text nested in padded flex
-    // columns, so every text block gets the exact pixel width available to it.
-    let pad_x = (10.0 * z).max(7.0);
-    let pad_top = (7.0 * z).max(4.0);
-    let pad_bottom = (6.0 * z).max(4.0);
-    let gap_x = (8.0 * z).max(5.0);
-    let tsize = (46.0 * z).max(30.0);
+    // Fixed screen-space columns prevent text from painting under a thumbnail.
     let has_thumb = spec.image_count > 0;
-    let inner_w = (w - 2.0 - 2.0 * pad_x).max(40.0);
-    let text_w = if has_thumb {
-        (inner_w - tsize - gap_x).max(24.0)
-    } else {
-        inner_w
-    };
+    let text_w = plan.text_width(w, has_thumb);
 
     let title_color = if spec.title_empty {
         rgb(d::TERTIARY)
@@ -523,33 +399,6 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
             }))
     });
 
-    let meta_left = if spec.body_chars == 0 {
-        String::new()
-    } else {
-        format!("{} ln · {} ch", spec.body_lines, spec.body_chars)
-    };
-    let meta_right = if spec.image_count > 0 {
-        model::plural_images(spec.image_count)
-    } else {
-        String::new()
-    };
-    let meta_el = div()
-        .mt_auto()
-        .w(px(text_w))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .font_family(mono_family.clone())
-        .text_size(px(plan.meta_font))
-        .font_weight(FontWeight::NORMAL)
-        .line_height(px(plan.meta_line_h))
-        .text_color(rgb(d::TERTIARY))
-        .whitespace_nowrap()
-        .child(div().flex_1().min_w_0().truncate().child(meta_left))
-        .child(div().flex_none().whitespace_nowrap().child(meta_right));
-
     let mut text_col = div()
         .flex_none()
         .w(px(text_w))
@@ -561,7 +410,6 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
     if let Some(preview_el) = preview_el {
         text_col = text_col.child(preview_el);
     }
-    let text_col = text_col.when(plan.show_meta, |col| col.child(meta_el));
 
     let body = div()
         .flex_1()
@@ -569,18 +417,17 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         .w_full()
         .flex()
         .flex_row()
-        .gap(px(gap_x))
-        .px(px(pad_x))
-        .pt(px(pad_top))
-        .pb(px(pad_bottom))
+        .gap(px(plan.thumbnail_gap))
+        .px(px(plan.pad_x))
+        .pt(px(plan.pad_top))
+        .pb(px(plan.pad_bottom))
         .overflow_hidden()
         .child(text_col)
         .when(has_thumb, |row| {
             let thumb_r = (6.0 * z).max(4.0);
             let thumb_box = div()
                 .flex_none()
-                .w(px(tsize))
-                .h(px(tsize))
+                .size(px(plan.thumbnail))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -596,27 +443,10 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
                         .object_fit(ObjectFit::Cover)
                         .rounded(px(thumb_r)),
                 ),
-                None => thumb_box.child(
-                    div()
-                        .font_family(mono_family.clone())
-                        .text_size(px(plan.meta_font))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(rgb(d::TERTIARY))
-                        .child("IMG"),
-                ),
+                None => thumb_box.child(icon(UiIcon::Image, plan.icon_size, rgb(d::TERTIARY))),
             };
             row.child(thumb_box)
         });
-
-    // 3px kind strip inside the card border, clipped by the rounded card.
-    let strip_w = (theme::KIND_STRIP_WORLD * z).max(1.0);
-    let kind_strip = div()
-        .absolute()
-        .left(px(1.0))
-        .top(px(1.0))
-        .bottom(px(1.0))
-        .w(px(strip_w))
-        .bg(rgb(palette.accent));
 
     let base = div()
         .absolute()
@@ -634,7 +464,41 @@ pub(super) fn render_node_card(spec: CardSpec, cx: &mut Context<Editor>) -> AnyE
         .shadow(shadows);
 
     let selected = spec.selected;
-    let card = base.child(kind_strip).child(header).child(body);
+    let mut card = base.child(header).child(body);
+    if let Some(bp) = spec.blueprint {
+        let row_h = d::card::PIN_ROW * z;
+        let mut pins = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(d::PANEL));
+        for i in 0..d::card::pin_rows(bp) {
+            let label = |names: &[String]| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px((12. * z).max(8.)))
+                    .line_height(px(row_h))
+                    .text_color(rgb(d::SECONDARY))
+                    .child(names.get(i).cloned().unwrap_or_default())
+            };
+            pins = pins.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(row_h))
+                    .px(px(plan.pad_x))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(label(&bp.inputs))
+                    .child(label(&bp.outputs).text_right()),
+            );
+        }
+        card = card.child(pins);
+    }
     if spec.interactive {
         card.id(("node-card", spec.index))
             .when(spec.dragging, |c| c.cursor_grabbing())
@@ -670,6 +534,8 @@ pub(super) struct PortFlags {
 }
 
 pub(super) struct PortSpec {
+    pub pin: usize,
+    pub named: bool,
     pub index: usize,
     pub node_id: NodeId,
     pub side: PortSide,
@@ -697,6 +563,11 @@ pub(super) fn render_port(spec: PortSpec, cx: &mut Context<Editor>) -> AnyElemen
     // Hit target keeps the previous geometry; visuals no longer balloon on
     // hover because state is carried by ring weight/colour and the halo.
     let hit = port_hit_radius(z).max(base_vis * 1.22 + 6.0);
+    let hit = if spec.named {
+        hit.min(d::card::PIN_ROW * z * 0.5)
+    } else {
+        hit
+    };
     let (cx_pos, cy_pos) = spec.center;
     let danger = spec.flags.invalid;
     let is_input = spec.side == PortSide::Input;
@@ -792,12 +663,16 @@ pub(super) fn render_port(spec: PortSpec, cx: &mut Context<Editor>) -> AnyElemen
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, ev, window, cx| {
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.focus_handle);
                     match side {
-                        PortSide::Input => this.on_input_port_pressed(node_id, ev, window, cx),
-                        PortSide::Output => this.on_output_port_pressed(node_id, ev, window, cx),
+                        PortSide::Input => {
+                            this.connect_input(node_id, spec.pin, ev.position, window, cx)
+                        }
+                        PortSide::Output => {
+                            this.on_output_port_pressed(node_id, spec.pin, ev, window, cx)
+                        }
                     }
                 }),
             )
@@ -814,22 +689,17 @@ mod tests {
 
     const HEIGHTS: [f32; 3] = [FUNCTION_H, SYSTEM_H, NOTE_H];
 
-    fn stack_used(plan: &CardTextPlan) -> f32 {
+    fn stack_used(plan: &CardLayout) -> f32 {
         let mut used = plan.title_line_h * plan.title_max_lines as f32;
         if plan.preview_lines > 0 {
             used += plan.gap + plan.preview_lines as f32 * plan.preview_line_h;
-        }
-        if plan.show_meta {
-            used += plan.gap + plan.meta_line_h;
         }
         used
     }
 
     fn available(z: f32, h_world: f32) -> f32 {
-        let header_h = (HEADER_H * z).max(19.0);
-        let pad_top = (7.0 * z).max(4.0);
-        let pad_bottom = (6.0 * z).max(4.0);
-        h_world * z - 2.0 - header_h - pad_top - pad_bottom
+        let plan = CardLayout::new(z, h_world);
+        h_world * z - 2.0 - plan.header_h - plan.pad_top - plan.pad_bottom
     }
 
     #[test]
@@ -892,7 +762,7 @@ mod tests {
         let huge_preview = "word ".repeat(200_000);
         for h_world in HEIGHTS {
             for z in [0.4_f32, 0.5, 0.71] {
-                let plan = card_text_plan(z, h_world);
+                let plan = CardLayout::new(z, h_world);
                 assert_eq!(plan.preview_lines, 0);
                 reset_card_preview_prep_calls();
                 model::reset_card_text_work();
@@ -924,7 +794,7 @@ mod tests {
         preview.push_str(&"word ".repeat(200_000));
         for z in [0.72_f32, 0.88, 1.8] {
             for h_world in HEIGHTS {
-                let plan = card_text_plan(z, h_world);
+                let plan = CardLayout::new(z, h_world);
                 assert!(plan.preview_lines > 0, "zoom {z} kind height {h_world}");
                 reset_card_preview_prep_calls();
                 let mut first = None;
@@ -967,11 +837,11 @@ mod tests {
     }
 
     #[test]
-    fn mono_tag_width_cache_reuses_per_token_and_zoom_and_stays_bounded() {
+    fn image_tag_width_cache_reuses_per_token_and_zoom_and_stays_bounded() {
         let family = gpui::SharedString::new_static("Mono");
-        let mut cache = MonoTagWidthCache::default();
+        let mut cache = ImageTagWidthCache::default();
         let mut calls = 0usize;
-        let key = MonoTagKey::new(1, family.clone(), 10.5, 1);
+        let key = ImageTagKey::new(1, family.clone(), 10.5, 1);
         for _ in 0..100 {
             let width = cache.get_or_measure(key.clone(), || {
                 calls += 1;
@@ -981,37 +851,37 @@ mod tests {
         }
         assert_eq!(calls, 1, "same token/zoom/font must be measured once");
 
-        let other_zoom = MonoTagKey::new(1, family.clone(), 11.0, 1);
+        let other_zoom = ImageTagKey::new(1, family.clone(), 11.0, 1);
         let _ = cache.get_or_measure(other_zoom, || {
             calls += 1;
             34.0
         });
-        let other_count = MonoTagKey::new(1, family.clone(), 10.5, 12);
+        let other_count = ImageTagKey::new(1, family.clone(), 10.5, 12);
         let _ = cache.get_or_measure(other_count, || {
             calls += 1;
             51.0
         });
-        let other_family = MonoTagKey::new(1, gpui::SharedString::new_static("Mono2"), 10.5, 1);
+        let other_family = ImageTagKey::new(1, gpui::SharedString::new_static("Mono2"), 10.5, 1);
         let _ = cache.get_or_measure(other_family, || {
             calls += 1;
             36.0
         });
         assert_eq!(calls, 4);
 
-        for i in 0..(MAX_MONO_TAG_CACHE * 2) {
-            let key = MonoTagKey::new(2, family.clone(), 10.5 + i as f32, 1);
+        for i in 0..(MAX_IMAGE_TAG_CACHE * 2) {
+            let key = ImageTagKey::new(2, family.clone(), 10.5 + i as f32, 1);
             let _ = cache.get_or_measure(key, || {
                 calls += 1;
                 30.0
             });
         }
-        assert!(cache.entries.len() <= MAX_MONO_TAG_CACHE);
+        assert!(cache.entries.len() <= MAX_IMAGE_TAG_CACHE);
         let before = calls;
         let _ = cache.get_or_measure(
-            MonoTagKey::new(
+            ImageTagKey::new(
                 2,
                 family.clone(),
-                10.5 + (MAX_MONO_TAG_CACHE * 2 - 1) as f32,
+                10.5 + (MAX_IMAGE_TAG_CACHE * 2 - 1) as f32,
                 1,
             ),
             || {
@@ -1027,38 +897,40 @@ mod tests {
         for step in 40..=180 {
             let z = step as f32 / 100.0;
             for h_world in HEIGHTS {
-                let plan = card_text_plan(z, h_world);
+                let plan = CardLayout::new(z, h_world);
                 let used = stack_used(&plan);
                 let avail = available(z, h_world);
                 assert!(
                     used <= avail + 0.5,
                     "zoom {z:.2} height {h_world}: text stack {used:.2} exceeds {avail:.2} ({plan:?})"
                 );
+                assert!(plan.thumbnail <= avail, "zoom {z}: thumbnail clips");
                 assert!(plan.title_max_lines >= 1, "title always visible");
-                assert!(plan.title_font >= theme::TITLE_MIN - f32::EPSILON);
+                assert!(plan.title_font >= d::GRAPH_TITLE_MIN - f32::EPSILON);
                 if plan.preview_lines > 0 {
-                    assert!(plan.preview_font >= theme::PREVIEW_MIN - f32::EPSILON);
-                }
-                if plan.show_meta {
-                    assert!(plan.meta_font >= theme::META_MIN - f32::EPSILON);
+                    assert!(plan.preview_font >= d::GRAPH_PREVIEW_MIN - f32::EPSILON);
                 }
             }
         }
     }
 
     #[test]
-    fn thresholds_match_detail_and_meta_contracts() {
+    fn image_counts_share_a_row_with_the_kind_at_detail_zoom() {
         for h_world in HEIGHTS {
-            let below = card_text_plan(0.719, h_world);
+            let below = CardLayout::new(0.719, h_world);
             assert_eq!(below.preview_lines, 0);
-            assert!(!below.show_meta);
-            let detail = card_text_plan(0.72, h_world);
+            assert!(!below.show_image_count);
+            let detail = CardLayout::new(0.72, h_world);
             assert!(detail.preview_lines >= 1, "preview visible at 0.72");
-            assert!(!detail.show_meta, "meta hidden below 0.88");
-            let near = card_text_plan(0.879, h_world);
-            assert!(!near.show_meta);
-            let meta = card_text_plan(0.88, h_world);
-            assert!(meta.show_meta, "meta visible at 0.88");
+            assert!(!detail.show_image_count, "image count hidden below 0.88");
+            let near = CardLayout::new(0.879, h_world);
+            assert!(!near.show_image_count);
+            let meta = CardLayout::new(0.88, h_world);
+            assert!(meta.show_image_count, "image count visible at 0.88");
+            assert!(near.image_label(1).is_none());
+            assert!(meta.image_label(0).is_none());
+            assert_eq!(meta.image_label(1).as_deref(), Some("1 image"));
+            assert_eq!(meta.image_label(3).as_deref(), Some("3 images"));
             assert_eq!(meta.title_max_lines, 1);
         }
     }
@@ -1066,29 +938,29 @@ mod tests {
     #[test]
     fn system_card_keeps_title_and_two_preview_lines_at_one_and_point_eight_eight() {
         for z in [0.88_f32, 1.0, 1.8] {
-            let plan = card_text_plan(z, SYSTEM_H);
+            let plan = CardLayout::new(z, SYSTEM_H);
             assert_eq!(plan.title_max_lines, 1);
             assert_eq!(plan.preview_lines, 2, "zoom {z}: {plan:?}");
-            assert!(plan.show_meta, "zoom {z}");
+            assert!(plan.show_image_count, "zoom {z}");
             assert!(stack_used(&plan) <= available(z, SYSTEM_H) + 0.01);
         }
         // Function and Note have room to spare at the same zoom levels.
         for z in [0.88_f32, 1.0, 1.8] {
             for h_world in [FUNCTION_H, NOTE_H] {
-                let plan = card_text_plan(z, h_world);
+                let plan = CardLayout::new(z, h_world);
                 assert_eq!(plan.preview_lines, 2);
-                assert!(plan.show_meta);
+                assert!(plan.show_image_count);
             }
         }
     }
 
     #[test]
     fn overview_titles_never_pretend_to_fit_two_lines_in_a_short_card() {
-        let plan = card_text_plan(0.4, FUNCTION_H);
+        let plan = CardLayout::new(0.4, FUNCTION_H);
         assert_eq!(plan.title_max_lines, 1);
         assert_eq!(plan.preview_lines, 0);
-        assert!(!plan.show_meta);
-        let plan = card_text_plan(0.5, FUNCTION_H);
+        assert!(!plan.show_image_count);
+        let plan = CardLayout::new(0.5, FUNCTION_H);
         assert_eq!(plan.title_max_lines, 2);
     }
 }

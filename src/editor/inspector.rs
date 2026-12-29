@@ -1,10 +1,7 @@
 //! Context-sensitive inspector panel for the graph editor.
 //!
-//! Graphite Desk layout: a 248px docked panel at wide sizes and a 296px
-//! overlay sheet in compact mode. It shows either the selected node (title,
-//! multi-line description, image attachments), the selected wire (its
-//! endpoints and a disconnect action), the graph overview with controls, or
-//! the Draw palette with the new ink swatches.
+//! A selection opens a dock on the right or a dismissible sheet on narrow
+//! windows. The shared header names the current object and always offers Close.
 
 use std::sync::Arc;
 
@@ -25,10 +22,10 @@ use crate::graph::{EdgeId, ImageId, NodeId};
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::Tone;
 
-const TITLE_INPUT_H: f32 = 30.0;
-const BODY_INPUT_H: f32 = 124.0;
+const TITLE_INPUT_H: f32 = 36.;
+const BODY_INPUT_H: f32 = 204.;
 /// Horizontal and vertical padding inside the inspector body.
-const BODY_PAD: f32 = 12.0;
+const BODY_PAD: f32 = 16.;
 
 impl Editor {
     /// Render the inspector column (docked `width = INSPECTOR_WIDTH`) or the
@@ -47,108 +44,49 @@ impl Editor {
         self.prune_control_focus();
 
         let in_draw = self.tool == Tool::Draw;
-        let stroke_count = self.graph.strokes().len();
-        let mono = cx.theme().mono_font_family.clone();
-        let (accent, state, detail) = if in_draw {
-            (
-                self.pen_color,
-                "INK",
-                format!(
-                    "{stroke_count} STROKE{}",
-                    if stroke_count == 1 { "" } else { "S" }
-                ),
-            )
+        let (glyph, title, tint) = if in_draw {
+            match self.draw_tool {
+                DrawTool::Pen => (UiIcon::Pen, "Pen", self.pen_color),
+                DrawTool::Eraser => (UiIcon::Eraser, "Eraser", d::ACCENT),
+                DrawTool::Capture => (UiIcon::Capture, "Capture", d::ACCENT),
+            }
         } else {
             match self.selection {
-                Selection::Node(id) => match self.graph.node(id) {
-                    Some(node) => {
-                        let idx = self
-                            .graph
-                            .nodes()
-                            .iter()
-                            .position(|n| n.id == id)
-                            .unwrap_or(0);
-                        (d::kind_color(node.kind), "NODE", format!("#{:02}", idx + 1))
-                    }
-                    None => (d::TERTIARY, "NODE", "—".to_string()),
-                },
-                Selection::Edge(_) => (d::ACCENT, "WIRE", "LINK".to_string()),
-                Selection::None => (
-                    d::ACCENT,
-                    "GRAPH",
-                    format!("{} NODES", self.graph.node_count()),
-                ),
+                Selection::Node(id) => {
+                    let kind = self.graph.node(id).expect("validated selection").kind;
+                    let glyph = match kind {
+                        crate::graph::NodeKind::Function => UiIcon::Code,
+                        crate::graph::NodeKind::System => UiIcon::Box,
+                        crate::graph::NodeKind::Note => UiIcon::Note,
+                    };
+                    (glyph, kind.label(), d::kind_color(kind))
+                }
+                Selection::Edge(_) => (UiIcon::Link, "Connection", d::ACCENT),
+                Selection::None => (UiIcon::Graph, "Canvas details", d::ACCENT),
             }
         };
-
-        // ---- 36px header: INSPECTOR / state + count (+ 30px close on sheet)
-        let header_left = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .font_family(mono.clone())
-                    .text_size(px(d::FONT_MIN))
-                    .line_height(px(15.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(d::TEXT))
-                    .whitespace_nowrap()
-                    .child("INSPECTOR"),
-            )
-            .child(
-                div()
-                    .font_family(mono.clone())
-                    .text_size(px(d::FONT_MIN))
-                    .line_height(px(15.0))
-                    .text_color(rgb(d::TERTIARY))
-                    .child("/"),
-            )
-            .child(
-                div()
-                    .font_family(mono.clone())
-                    .text_size(px(d::FONT_MIN))
-                    .line_height(px(15.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(accent))
-                    .whitespace_nowrap()
-                    .child(state),
-            );
-
-        let mut header_right = div().flex().flex_row().items_center().gap(px(6.0)).child(
-            div()
-                .font_family(mono.clone())
-                .text_size(px(d::FONT_MIN))
-                .line_height(px(15.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(d::TERTIARY))
-                .whitespace_nowrap()
-                .child(detail),
-        );
-        if sheet {
-            let mut close = flat_button("aero-inspector-close", Tone::Quiet, true)
-                .size(px(30.0))
-                .p(px(0.0))
-                .tooltip(tip("Close inspector (Esc)"))
-                .child(inherited_icon(UiIcon::Close, 14.0));
-            close = self.bind_control(close, ControlKey::SheetClose, true, cx);
-            header_right = header_right.child(close);
-        }
+        let close =
+            crate::skin::icon_button("aero-inspector-close", UiIcon::Close, Tone::Quiet, true)
+                .tooltip(tip("Close inspector"));
         let header = div()
             .flex_none()
-            .h(px(36.0))
+            .h(px(52.))
             .w_full()
             .px(px(BODY_PAD))
             .flex()
-            .flex_row()
             .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .border_b(px(1.0))
+            .gap(px(9.))
+            .border_b_1()
             .border_color(rgb(d::LINE_SUBTLE))
-            .child(header_left)
-            .child(header_right);
+            .child(icon(glyph, 18., rgb(tint)))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(self.bind_control(close, ControlKey::SheetClose, true, cx));
 
         let content_w = (width - 2.0 - 2.0 * BODY_PAD).max(120.0);
 
@@ -232,13 +170,12 @@ impl Editor {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(d::RADIUS_PANE))
-            .border_1()
+            .border_l_1()
             .text_color(rgb(d::TEXT));
         if sheet {
             panel = panel
                 .bg(rgb(d::OVERLAY))
-                .border_color(rgb(0x343B4A))
+                .border_color(rgb(d::LINE))
                 .shadow(vec![BoxShadow {
                     color: alpha(0x000000, 0.42),
                     offset: point(px(0.0), px(12.0)),
@@ -265,18 +202,11 @@ impl Editor {
         content_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(node) = self.graph.node(node_id).cloned() else {
+        let Some(node) = self.graph.node(node_id) else {
             return div().into_any_element();
         };
-        let index = self
-            .graph
-            .nodes()
-            .iter()
-            .position(|n| n.id == node_id)
-            .unwrap_or(0);
-        let kind = node.kind;
-        let kind_color = d::kind_color(kind);
-        let kind_soft = d::kind_soft(kind);
+        let is_function = node.kind == crate::graph::NodeKind::Function;
+        let custom = node.blueprint.is_some();
         let prerequisites = self
             .graph
             .edges()
@@ -319,56 +249,6 @@ impl Editor {
         let image_count = image_rows.len();
         let error = self.inspector_error.clone();
 
-        let badge = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(20.0))
-                    .h(px(18.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(d::RADIUS_TAG))
-                    .bg(rgb(kind_soft))
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(kind_color))
-                    .child(d::kind_letter(kind)),
-            )
-            .child(
-                div()
-                    .text_size(px(d::FONT_LABEL))
-                    .line_height(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(kind_color))
-                    .child(kind.label()),
-            );
-
-        let badge_row = div()
-            .flex_none()
-            .w(px(content_w))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(6.0))
-            .child(badge)
-            .child(
-                div()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(d::FONT_MIN))
-                    .line_height(px(15.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(d::TERTIARY))
-                    .whitespace_nowrap()
-                    .child(format!("#{:02}", index + 1)),
-            );
-
         let deps_text = format!(
             "{} prerequisite{} · {} dependent{}",
             prerequisites,
@@ -388,6 +268,7 @@ impl Editor {
                 Input::new(&self.title_input)
                     .w_full()
                     .h(px(TITLE_INPUT_H))
+                    .text_size(px(14.))
                     .px(px(8.0))
                     .rounded(px(d::RADIUS_CONTROL))
                     .border_1()
@@ -395,12 +276,6 @@ impl Editor {
                     .bg(rgb(d::SUNKEN)),
             );
 
-        let body_chars = node.body.chars().count();
-        let body_lines = node
-            .body
-            .lines()
-            .count()
-            .max(if node.body.is_empty() { 0 } else { 1 });
         let body_field = div()
             .flex_none()
             .flex()
@@ -412,22 +287,14 @@ impl Editor {
                 Input::new(&self.body_input)
                     .w_full()
                     .h(px(BODY_INPUT_H))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded(px(d::RADIUS_CONTROL))
                     .border_1()
                     .border_color(rgb(d::LINE))
                     .bg(rgb(d::SUNKEN)),
-            )
-            .child(
-                div()
-                    .text_size(px(d::FONT_MIN))
-                    .line_height(px(15.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(d::TERTIARY))
-                    .child(format!(
-                        "{body_chars} characters · {body_lines} lines · edits save live"
-                    )),
             );
 
         // ---- Images section -------------------------------------------------
@@ -455,30 +322,7 @@ impl Editor {
                     ),
             );
 
-        if image_rows.is_empty() {
-            images_section = images_section.child(
-                card()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(17.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(d::TEXT))
-                            .child("No images yet"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(d::FONT_LABEL))
-                            .line_height(px(17.0))
-                            .text_color(rgb(d::SECONDARY))
-                            .child("PNG, JPEG or WebP · up to 20 MB. Embedded in the graph."),
-                    ),
-            );
-        } else {
+        if !image_rows.is_empty() {
             let row_inner = content_w - 2.0 * 8.0 - 2.0;
             let text_w = (row_inner - 34.0 - 28.0 - 16.0).max(48.0);
             let name_budget = ((text_w / 6.7).floor() as usize).max(6);
@@ -561,17 +405,22 @@ impl Editor {
         let attach_label = if self.pending_pick.is_some() {
             "Picker open…"
         } else {
-            "+ Attach image…"
+            "Attach image…"
         };
         let mut attach = flat_button("aero-attach-image", Tone::Secondary, true)
             .w_full()
             .h(px(32.0))
-            .child(button_body(Tone::Secondary, true, None, attach_label));
+            .tooltip(tip("PNG, JPEG or WebP up to 20 MB"))
+            .child(button_body(
+                Tone::Secondary,
+                true,
+                Some(UiIcon::Paperclip),
+                attach_label,
+            ));
         attach = self.bind_control(attach, ControlKey::AttachImage, true, cx);
         images_section = images_section.child(attach);
 
-        let mut column = inspector_body(content_w, 12.0)
-            .child(badge_row)
+        let mut column = inspector_body(content_w, 16.0)
             .child(
                 div()
                     .text_size(px(d::FONT_LABEL))
@@ -582,6 +431,17 @@ impl Editor {
             .child(title_field)
             .child(body_field);
 
+        if is_function {
+            let button = flat_button("edit-blueprint", Tone::Secondary, true)
+                .gap(px(7.))
+                .child(inherited_icon(UiIcon::Graph, 15.))
+                .child(if custom {
+                    "Edit code and pins"
+                } else {
+                    "Create reusable node"
+                });
+            column = column.child(self.bind_control(button, ControlKey::ConfigureNode, true, cx));
+        }
         if let Some(error) = error {
             column = column.child(
                 div()
@@ -667,6 +527,16 @@ impl Editor {
             from.unwrap_or_else(|| ("Removed node".to_string(), crate::graph::NodeKind::Function));
         let (to_name, to_kind) =
             to.unwrap_or_else(|| ("Removed node".to_string(), crate::graph::NodeKind::Function));
+        let from_name = if let Some(out) = edge.output {
+            format!("{from_name} · {out}")
+        } else {
+            from_name
+        };
+        let to_name = if let Some(input) = edge.input {
+            format!("{to_name} · {input}")
+        } else {
+            to_name
+        };
         let from_accent = d::kind_color(from_kind);
         let to_accent = d::kind_color(to_kind);
         let short_id: String = edge.id.to_string().chars().take(8).collect();
@@ -1266,7 +1136,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(heading("Colour", selected_name, &mono))
+            .child(heading("Color", selected_name, &mono))
             .child(colour_row);
 
         // ---- 32px width segmented control ----------------------------------
@@ -1312,106 +1182,33 @@ impl Editor {
             ))
             .child(width_segment);
 
-        // ---- Text-first sketch status card ---------------------------------
-        let (status_dot, status_title, status_detail) = if stroke_count > 0 {
-            (
-                pen_color,
-                format!(
-                    "Sketch · {stroke_count} stroke{}",
-                    if stroke_count == 1 { "" } else { "s" }
-                ),
-                "Joins the model brief as an image (drawing.png).",
-            )
+        let mut body = inspector_body(content_w, 18.).child(tool_row);
+        if pen_active {
+            body = body.child(colour_section).child(width_section);
+        } else if eraser_active {
+            body = body.child(eraser_section);
         } else {
-            (
-                d::TERTIARY,
-                "Sketch · empty".to_string(),
-                "Draw ink — it joins the model brief as an image (drawing.png).",
-            )
-        };
-        let status = card()
-            .id("aero-sketch-status")
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .px(px(10.0))
-            .py(px(8.0))
+            body = body.child(div().text_size(px(13.)).line_height(px(20.)).text_color(rgb(d::SECONDARY))
+                .child("Drag a rectangle around part of the canvas. Double-tap inside it to send the crop to your model."));
+        }
+        let body = body
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(6.0))
-                            .rounded_full()
-                            .bg(rgb(status_dot)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .line_height(px(17.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(d::TEXT))
-                            .child(status_title),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(d::FONT_LABEL))
-                    .line_height(px(17.0))
-                    .text_color(rgb(d::SECONDARY))
-                    .child(status_detail),
-            );
-
-        let key_hint = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .text_size(px(d::FONT_LABEL))
-                    .line_height(px(16.0))
+                    .border_t_1()
+                    .border_color(rgb(d::LINE_SUBTLE))
+                    .pt(px(14.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
                     .text_color(rgb(d::TERTIARY))
-                    .whitespace_nowrap()
-                    .child("B Pen · E Eraser · R Capture"),
+                    .child(if stroke_count == 0 {
+                        "Sketches are included as an image when you build the graph.".to_string()
+                    } else {
+                        format!(
+                            "{stroke_count} stroke{} · Included in the build as an image",
+                            if stroke_count == 1 { "" } else { "s" }
+                        )
+                    }),
             )
-            .child(
-                div()
-                    .text_size(px(d::FONT_LABEL))
-                    .line_height(px(16.0))
-                    .text_color(rgb(d::TERTIARY))
-                    .whitespace_nowrap()
-                    .child("V Select · Esc exits · right-drag erases"),
-            );
-
-        // Body: 12px side padding, 12/8 vertical padding, 8px rhythm. The
-        // compact sheet scrolls this body when the client is short; the footer
-        // below is fixed so Clear ink / Done stay reachable at ~980x624.
-        let body = div()
-            .flex_none()
-            .w(px(content_w + 2.0 * BODY_PAD))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .px(px(BODY_PAD))
-            .pt(px(12.0))
-            .pb(px(8.0))
-            .child(tool_row)
-            .child(eraser_section)
-            .child(colour_section)
-            .child(width_section)
-            .child(status)
-            .child(key_hint)
             .into_any_element();
 
         // Fixed footer: destructive-outline Clear ink + iris Done, both 32px.

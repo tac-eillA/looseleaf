@@ -28,30 +28,24 @@ import traceback
 from pathlib import Path
 
 OPT_IN_ENV = "AERO_NATIVE_UI_SMOKE"
-SCREEN_SIZE = "1440x900x24"
+SCREEN_SIZE = "1600x1000x24"
 WINDOW_SIZE = (1320, 860)
 SETTLE_SECONDS = 2.0
 FAKE_MODEL = "aero-fake/fake-vision"
 
-# Standard 1320x860 window-relative coordinates for the Graphite Desk shell:
-# 48px app header + 30px status strip + graph document bar above the workspace
-# row; below that a 184px canvas rail, a 40px editor toolbar (centered at
-# y=165), the scene stage (x=208..1046, y=191..826), and a 248px docked
-# inspector on the right. Draw mode exposes Pen/Eraser/Capture in the
-# inspector; the selection page has an action bar above the 24px footer with
-# Append at the bottom-right. Measured against a fresh 1320x860 native frame.
+# Window-relative coordinates. Opening the pen docks settings on the right,
+# moving the centered palette 144px left. The history buttons stay anchored.
 COORD = {
-    "draw_tool": (561, 165),
-    "undo": (613, 165),
-    "redo": (644, 165),
-    "capture_tool": (1251, 212),
-    "rail_add_canvas": (119, 165),
-    "rail_canvas_first": (100, 200),
-    "rail_canvas_second": (100, 245),
-    "append_proposal": (1218, 812),
+    "draw_tool": (564, 96),
+    "undo": (258, 824),
+    "redo": (288, 824),
+    "capture_tool": (496, 96),
+    "rail_add_canvas": (193, 86),
+    "rail_canvas_first": (100, 124),
+    "rail_canvas_second": (100, 162),
+    "append_proposal": (1218, 836),
 }
-# Interior of the graph stage (not the inspector or rail) for stroke checks.
-CANVAS_BOUNDS = (210, 193, 834, 632)  # x, y, width, height
+CANVAS_BOUNDS = (222, 56, 810, 804)
 INK_STROKE = [(300, 680), (340, 680), (380, 680), (410, 700)]
 CAPTURE_RECT = (260, 630, 240, 110)  # x, y, width, height (encloses INK_STROKE)
 SINGLE_TAP = (320, 665)
@@ -1308,6 +1302,15 @@ class SmokeRunner:
         time.sleep(0.8)
         self.check_app_alive()
 
+        self.set_stage("resize")
+        for width, height in [(520, 420), (1000, 720), WINDOW_SIZE]:
+            self.xdo("windowsize", self.win, str(width), str(height))
+            time.sleep(0.4)
+            self.check_app_alive()
+            geometry = parse_geometry(self.xdo("getwindowgeometry", "--shell", self.win).stdout)
+            if (geometry["width"], geometry["height"]) != (width, height):
+                self.fail("window did not resize to %dx%d" % (width, height))
+
         # Stage 1: draw one stroke and wait for autosave.
         self.set_stage("draw")
         self.click(*COORD["draw_tool"], settle=0.6)
@@ -1582,6 +1585,57 @@ class SmokeRunner:
         )
         self.log("[reopen] restored active second canvas and persisted first graph")
 
+        # Create a reusable function in the empty canvas. Only Generate may
+        # contact the fake model. Save, re-open and place independent copies.
+        self.set_stage("node-library")
+        self.click(*COORD["rail_canvas_second"], settle=0.6)
+        self.click(990, 96)
+        self.click(907, 289)
+        for x, y, value in [
+            (460, 204, "Add numbers"),
+            (460, 275, "Add a and b."),
+            (460, 381, "a, b"),
+            (730, 381, "total"),
+        ]:
+            self.click(x, y, settle=0.1)
+            self.type_text(value, settle=0.1)
+        self.click(900, 456, settle=1.0)
+        calls = [r for r in self.read_pi_log() if r["kind"] == "node"]
+        self.check(len(calls) == 1, "expected a single node generation request")
+        call = calls[0]
+        self.check(not call["attachments"] and not call["cwd_entries"], "node generation leaked context")
+        self.check("--no-tools" in call["argv"], "node generation allowed tools")
+        self.check("Add a and b." in call["prompt"], "missing plain-language specification")
+        self.click(788, 734, settle=0.5)
+        library = self.xdg_data / "aero" / "nodes.json"
+        self.check(library.is_file(), "Save to library did not persist a template")
+        saved = self.read_json(library)[0]
+        definition = saved["blueprint"]
+        self.check(definition["inputs"] == ["a", "b"] and definition["outputs"] == ["total"],
+                   "incorrect library pins")
+        self.check("input.a + input.b" in definition["code"], "generated LuaJIT code missing")
+        for n in range(2):
+            if n:
+                self.click(990, 96)
+            self.click(574, 350)
+            self.click(914, 734, settle=0.95)
+        copies = self.read_json(second_graph_path)["nodes"]
+        self.check(len(copies) == 2 and copies[0]["id"] != copies[1]["id"]
+                   and all(c["blueprint"] == definition for c in copies), "library copy mismatch")
+        self.click(739, 506)
+        self.click(803, 538, settle=1.0)
+        wired = self.read_json(second_graph_path)
+        self.check(len(wired["edges"]) == 1 and wired["edges"][0]["output"] == "total"
+                   and wired["edges"][0]["input"] == "b", "named pin connection failed")
+        self.drag([(739, 506), (758, 506), (784, 506), (803, 506)], release_wait=1.0)
+        wired = self.read_json(second_graph_path)
+        self.check(len(wired["edges"]) == 2 and {e["input"] for e in wired["edges"]} == {"a", "b"},
+                   "drag to the other named pin failed")
+        self.save_snapshot("named-pins.json", wired)
+        self.click(*COORD["rail_canvas_first"], settle=0.5)
+        self.check(self.read_json(self.graph_path) == appended, "library edit changed another canvas")
+        self.log("[library] generated once, saved, placed two copies and connected total to b")
+
         self.send_wm_delete(self.win)
         self.wait_app_exit(timeout=10.0)
         self.check(
@@ -1596,7 +1650,7 @@ class SmokeRunner:
             "expected exactly 1 proposal across the whole run, saw %d" % self.proposal_count(),
         )
         self.check(
-            all(record.get("kind") in ("version", "list_models", "proposal") for record in final_records),
+            all(record.get("kind") in ("version", "list_models", "proposal", "node") for record in final_records),
             "unexpected fake Pi invocation remained in the log: %r"
             % [record.get("kind") for record in final_records],
         )

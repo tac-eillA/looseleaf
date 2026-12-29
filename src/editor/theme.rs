@@ -1,8 +1,7 @@
 //! Editor palette derived from the shared [`aero::design`] tokens.
 //!
-//! Graphite Desk keeps the graph surface calm: a flat `#0C0E13` ground,
-//! neutral `#161A23` cards, hairline structure, and kind colour only as data
-//! encoding (Function = iris, System = jade, Note = sand).
+//! Card typography and spacing are shared with the capture renderer through
+//! `aero::design::card`.
 
 use gpui::{Hsla, rgb};
 
@@ -20,33 +19,8 @@ pub const CARD_BORDER_HOVER: u32 = d::GRAPH_CARD_BORDER_HOVER;
 pub const CARD_RADIUS_WORLD: f32 = d::GRAPH_CARD_RADIUS_WORLD;
 pub const CARD_RADIUS_MIN: f32 = d::GRAPH_CARD_RADIUS_MIN;
 
-/// Kind strip along the left edge of every node card (world units).
-pub const KIND_STRIP_WORLD: f32 = d::GRAPH_KIND_STRIP_WORLD;
-
-/// World-unit type sizes and their screen-pixel floors (Graphite Desk).
-pub const TITLE_WORLD: f32 = d::GRAPH_TITLE_WORLD;
-pub const TITLE_MIN: f32 = d::GRAPH_TITLE_MIN;
-pub const TITLE_LINE: f32 = d::GRAPH_TITLE_LINE;
-pub const PREVIEW_WORLD: f32 = d::GRAPH_PREVIEW_WORLD;
-pub const PREVIEW_MIN: f32 = d::GRAPH_PREVIEW_MIN;
-pub const PREVIEW_LINE: f32 = d::GRAPH_PREVIEW_LINE;
-pub const META_WORLD: f32 = d::GRAPH_META_WORLD;
-pub const META_MIN: f32 = d::GRAPH_META_MIN;
-pub const META_LINE: f32 = d::GRAPH_META_LINE;
-pub const KIND_WORD_WORLD: f32 = d::GRAPH_KIND_WORD_WORLD;
-pub const KIND_WORD_MIN: f32 = d::GRAPH_KIND_WORD_MIN;
-pub const IMAGE_TAG_WORLD: f32 = d::GRAPH_IMAGE_TAG_WORLD;
-pub const IMAGE_TAG_MIN: f32 = d::GRAPH_IMAGE_TAG_MIN;
-pub const BADGE_LETTER_WORLD: f32 = d::GRAPH_BADGE_LETTER_WORLD;
-pub const BADGE_LETTER_MIN: f32 = d::GRAPH_BADGE_LETTER_MIN;
-pub const BADGE_W_WORLD: f32 = d::GRAPH_BADGE_W_WORLD;
-pub const BADGE_H_WORLD: f32 = d::GRAPH_BADGE_H_WORLD;
-pub const BADGE_W_MIN: f32 = d::GRAPH_BADGE_W_MIN;
-pub const BADGE_H_MIN: f32 = d::GRAPH_BADGE_H_MIN;
-
-/// Detail thresholds: preview/meta below `.72`, meta alone below `.88`.
+/// Preview threshold.
 pub const DETAIL_ZOOM: f32 = d::GRAPH_DETAIL_ZOOM;
-pub const META_ZOOM: f32 = d::GRAPH_META_ZOOM;
 
 /// Wire styling in screen pixels.
 pub const WIRE_REST_W: f32 = d::GRAPH_WIRE_REST_W;
@@ -120,7 +94,6 @@ mod tests {
         assert_eq!(CARD_BORDER, d::GRAPH_CARD_BORDER);
         assert_eq!(CARD_BORDER_HOVER, d::GRAPH_CARD_BORDER_HOVER);
         assert_eq!(DETAIL_ZOOM, d::GRAPH_DETAIL_ZOOM);
-        assert_eq!(META_ZOOM, d::GRAPH_META_ZOOM);
         assert_eq!(PORT_DIAMETER, d::GRAPH_PORT_DIAMETER);
         assert_eq!(PORT_OUTPUT_DIAMETER, 5.0);
         assert_eq!(PORT_INPUT_DIAMETER, 4.0);

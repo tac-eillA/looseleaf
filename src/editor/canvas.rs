@@ -267,8 +267,8 @@ fn paint_dot(sx: f32, sy: f32, radius: f32, color: Hsla, window: &mut Window) {
 }
 
 /// Dotted grid in world space. The cell doubles when zoomed far out so dots
-/// never crowd into noise. Minor dots sit at 18% tertiary ink, every second
-/// intersection at 30%, and every fourth at 46% — never dominating the cards.
+/// never crowd into noise. Every second and fourth intersection uses a
+/// slightly larger, brighter dot to keep the major divisions legible.
 fn paint_grid(
     origin: (f32, f32),
     width: f32,

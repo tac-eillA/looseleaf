@@ -125,8 +125,8 @@ fn two_documents_with_same_image_id_and_different_pixels_do_not_bleed() {
     );
     assert_ne!(first_png, second_png);
     let second_img = decode_rgba(&second_png);
-    // Thumbnail centre inside the card at world (242, 91) -> pixel (444, 162).
-    let centre = second_img.get_pixel(444, 162).0;
+    // Thumbnail centre inside the card at world (238, 97) -> pixel (436, 174).
+    let centre = second_img.get_pixel(436, 174).0;
     assert!(
         centre[1] > 140 && centre[0] < 120,
         "second document rendered its own green thumbnail, got {centre:?}"
@@ -144,7 +144,7 @@ fn two_documents_with_same_image_id_and_different_pixels_do_not_bleed() {
     assert_eq!(first_again, first_png);
     assert_ne!(first_again, second_png);
     let first_img = decode_rgba(&first_again);
-    let centre = first_img.get_pixel(444, 162).0;
+    let centre = first_img.get_pixel(436, 174).0;
     assert!(
         centre[0] > 170 && centre[2] > 170 && centre[1] < 110,
         "first document kept its own magenta thumbnail, got {centre:?}"
@@ -531,7 +531,7 @@ fn wide_25000x500_image_within_graph_pixel_cap_renders() {
         .expect("width > 20000 must not be rejected as a placeholder");
     assert_eq!(thumb_decode_attempts(), 1);
     let img = decode_rgba(&png);
-    let centre = img.get_pixel(444, 162).0;
+    let centre = img.get_pixel(436, 174).0;
     assert!(
         centre[1] > 140 && centre[0] < 120,
         "wide image thumbnail rendered its green pixels, got {centre:?}"
@@ -657,15 +657,4 @@ fn streaming_preview_and_ellipsis_match_gpui_model_behavior() {
     assert!(matches!(clean_inline("plain"), Cow::Borrowed("plain")));
     assert_eq!(clean_inline("a\nb\rz\u{2028}q"), "a b z q");
     assert_eq!(clean_inline("héllo 🧪 界"), "héllo 🧪 界");
-
-    // Body stats count Unicode scalar values like chars(), not bytes.
-    for body in ["", "abc", "héllo\n\n wörld 🧪", "a\n b\n"] {
-        let (lines, chars) = body_stats(body);
-        assert_eq!(chars, body.chars().count(), "chars for {body:?}");
-        assert_eq!(
-            lines,
-            body.lines().filter(|line| !line.trim().is_empty()).count(),
-            "lines for {body:?}"
-        );
-    }
 }

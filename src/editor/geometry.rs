@@ -6,8 +6,6 @@
 
 /// Width of a node card in world units.
 pub const NODE_W: f32 = 236.0;
-/// Height of the glossy header strip on every card, in world units.
-pub const HEADER_H: f32 = 30.0;
 /// Card heights per visual kind (world units).
 pub const FUNCTION_H: f32 = 118.0;
 pub const SYSTEM_H: f32 = 108.0;
@@ -223,7 +221,8 @@ impl Viewport {
             };
         }
         let avail_w = (width - pad * 2.0).max(40.0);
-        let avail_h = (height - pad * 2.0).max(40.0);
+        // Keep fitted nodes clear of the floating tools and view controls.
+        let avail_h = (height - 2. * 76.).max(40.);
         // Never zoom past 1.08x on fit so a tiny starter graph still feels
         // like an instrument instead of a blown-up poster.
         let zoom = (avail_w / bounds.width())
