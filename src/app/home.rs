@@ -400,6 +400,17 @@ impl AeroApp {
             .child(recent)
             .child(
                 action(
+                    "home-projects",
+                    "Project tools",
+                    UiIcon::History,
+                    Tone::Secondary,
+                    HubAction::Projects,
+                    cx,
+                )
+                .justify_start(),
+            )
+            .child(
+                action(
                     "home-models",
                     "Choose agent model",
                     UiIcon::Model,

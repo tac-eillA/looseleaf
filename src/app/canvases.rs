@@ -337,9 +337,24 @@ impl AeroApp {
         self.begin_canvas_op(CanvasOpRequest::Select { canvas_id }, false, window, cx);
     }
 
-    pub(super) fn restore_transfer(&mut self, transfer: std::sync::Arc<aero::canvases::projects::Transfer>, window:&mut Window,cx:&mut Context<Self>) {
-        if self.lock_or_report(window,cx) || self.workspace.is_none() { return; }
-        self.begin_canvas_op(CanvasOpRequest::Create{name:String::new(),transfer:Some(transfer)},false,window,cx);
+    pub(super) fn restore_transfer(
+        &mut self,
+        transfer: std::sync::Arc<aero::canvases::projects::Transfer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.lock_or_report(window, cx) || self.workspace.is_none() {
+            return;
+        }
+        self.begin_canvas_op(
+            CanvasOpRequest::Create {
+                name: String::new(),
+                transfer: Some(transfer),
+            },
+            false,
+            window,
+            cx,
+        );
     }
 
     fn create_canvas(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -351,7 +366,15 @@ impl AeroApp {
             self.focus_handle.focus(window);
             return;
         }
-        self.begin_canvas_op(CanvasOpRequest::Create { name, transfer:None }, false, window, cx);
+        self.begin_canvas_op(
+            CanvasOpRequest::Create {
+                name,
+                transfer: None,
+            },
+            false,
+            window,
+            cx,
+        );
     }
 
     fn rename_canvas(

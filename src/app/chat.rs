@@ -5599,6 +5599,14 @@ impl AeroApp {
         self.autosave_gate.set_workspace_authority(graph_handle);
         self.draft_to_clear_on_save = carried_draft;
         self.canvas_book = Some(book);
+        let project_settings_error = bundle.project_settings.is_err();
+        self.project_settings = bundle.project_settings.unwrap_or_default();
+        // A workspace load may finish while a utility page is open. Drop its
+        // pending reads and draft fields together with the old document.
+        if self.hub == Some(super::Hub::Projects) {
+            self.hub = None;
+        }
+        self.projects = Default::default();
         self.install_editor(graph, window, cx);
         let editor_graph = self.editor.read(cx).graph();
         let mut doc = GraphDoc::starter();
@@ -5689,6 +5697,9 @@ impl AeroApp {
                     cx,
                 );
             }
+        }
+        if project_settings_error {
+            self.error("Project settings could not be read. Profile variables are unavailable. Check project.json before saving settings.",cx);
         }
         if let Some(warning) = chat_warning {
             self.error(
@@ -6328,6 +6339,7 @@ fn load_local_draft_for_carry_path(path: &Path, expected: &GraphRevision) -> Loc
 /// never mutates the visible app state, and it contains only `Send` types so it
 /// can be produced on a background thread.
 pub(super) struct WorkspaceBundle {
+    pub project_settings: anyhow::Result<aero::canvases::projects::ProjectSettings>,
     pub canonical: PathBuf,
     pub memory: String,
     pub graph: Graph,
@@ -6422,6 +6434,7 @@ pub(super) fn load_workspace_bundle(store: &Store, path: &Path) -> Result<Worksp
         .map_err(|err| format!("The most recent chat couldn't be opened:\n\n{err:#}"))?;
 
     Ok(WorkspaceBundle {
+        project_settings: book.project_settings(),
         canonical,
         memory,
         graph,

@@ -1405,6 +1405,7 @@ impl AeroApp {
         let shortcuts = self.editor.read(cx).shortcuts.clone();
         let editor = cx.new(|cx| {
             let mut editor = crate::editor::Editor::new(graph, window, cx);
+            editor.set_run_variables(self.project_settings.variables());
             editor.shortcuts = shortcuts;
             editor
         });

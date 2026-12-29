@@ -18,6 +18,7 @@ mod hub;
 mod key_guard;
 mod library;
 mod persist;
+mod projects;
 mod reading_plan;
 mod remap;
 mod setup;
@@ -284,6 +285,8 @@ pub fn register_key_bindings(cx: &mut App) {
 
 pub struct AeroApp {
     hub: Option<Hub>,
+    project_settings: aero::canvases::projects::ProjectSettings,
+    projects: projects::Projects,
     setup: setup::Setup,
     diagnostics: diagnostics::Diagnostics,
     commands: commands::Commands,
@@ -517,6 +520,8 @@ impl AeroApp {
 
         let mut app = Self {
             hub: None,
+            project_settings: Default::default(),
+            projects: Default::default(),
             setup: Default::default(),
             commands: Default::default(),
             recorder: Default::default(),

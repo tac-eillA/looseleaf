@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 pub(super) enum Hub {
     Setup,
     Home,
+    Projects,
     Settings,
     Diagnostics,
     Commands,
@@ -21,6 +22,7 @@ pub(super) enum Hub {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum HubAction {
     Home,
+    Projects,
     Resume,
     Workspace,
     Models,
@@ -52,6 +54,7 @@ impl HubAction {
     fn page(self) -> Option<Hub> {
         Some(match self {
             Self::Home => Hub::Home,
+            Self::Projects => Hub::Projects,
             Self::Settings => Hub::Settings,
             Self::Diagnostics => Hub::Diagnostics,
             Self::Help => Hub::Help,
@@ -173,11 +176,13 @@ impl AeroApp {
         self.workspace_menu_open = false;
         self.narrow_rail_open = false;
         self.chat_render.close_history();
+        self.projects = Default::default();
         self.hub = Some(page);
         self.recorder = Default::default();
         self.commands = Default::default();
         self.focus_handle.focus(w);
         match page {
+            Hub::Projects => self.prepare_projects(w, cx),
             Hub::Commands => self.prepare_commands(w, cx),
             Hub::Diagnostics => self.refresh_diagnostics(cx),
             _ => {}
@@ -186,6 +191,7 @@ impl AeroApp {
     }
 
     pub(super) fn close_hub(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.projects = Default::default();
         self.hub = None;
         self.recorder = Default::default();
         self.commands = Default::default();
@@ -348,6 +354,7 @@ impl AeroApp {
         );
         let body = match page {
             Hub::Home => self.render_home(w, cx),
+            Hub::Projects => self.render_projects(cx),
             Hub::Setup => self.render_setup(w, cx),
             Hub::Commands => self.render_commands(w, cx),
             Hub::Help => self.render_help(w, cx),

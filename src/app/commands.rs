@@ -89,6 +89,14 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
             "",
         ),
         Entry::new(
+            A::Projects,
+            I::History,
+            "Project",
+            "Project tools",
+            "revisions snapshot recovery backup transfer import export sync profiles variables attachments search chats functions",
+            "",
+        ),
+        Entry::new(
             A::Library,
             I::Box,
             "Create",
