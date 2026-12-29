@@ -39,7 +39,9 @@ Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
 - **Work with an agent.** Open a trusted folder, select a model under
   **More** and use **Chat** for read-only questions. Each Build needs
   separate authorization. Review the [permissions](docs/security.md#agent-permissions)
-  before allowing commands or file edits.
+  before allowing commands or file edits. Use [Agent tasks](docs/user-guide.md#supervise-an-agent)
+  to see tool events and usage, then review individual files under
+  **Git and checkpoints**.
 
 Press `F` to focus on the canvas, `Space` for the tool wheel and `0` to fit
 the graph. The [user guide](docs/user-guide.md) covers wiring, functions,
@@ -49,6 +51,7 @@ capture, dictation, pinned actions and recovery.
 
 - [Setup, coding agents and offline speech](SETUP.md)
 - [Checks and native UI tests](docs/verification.md)
+- [Release notes and verified desktop updates](docs/releases.md)
 - [Development roadmap](docs/roadmap.md)
 - [Security, storage and execution limits](docs/security.md)
 - [Packaging](packaging/README.md) and [third-party notices](packaging/THIRD_PARTY_NOTICES.txt)

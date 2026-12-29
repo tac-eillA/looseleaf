@@ -1,10 +1,9 @@
 # Aero development roadmap
 
-The [user guide](user-guide.md) describes features available today. The
-remaining phases below describe planned work. Each phase should preserve
-older saved graphs, offline editing, runnable LuaJIT dataflow, resize behavior
-and explicit approval for agent actions. Test changes against the
-[verification guide](verification.md) and document any platform gaps.
+All five phases are implemented in the Rust and GPUI desktop app.
+The [user guide](user-guide.md) covers everyday use. The
+[verification guide](verification.md) lists the offline regressions and
+remaining checks on real services, devices and platforms.
 
 ## 1. Application foundation — implemented
 
@@ -70,13 +69,24 @@ and explicit approval for agent actions. Test changes against the
   files and audio. Live services, physical devices and native macOS and
   Windows behavior remain [manual checks](verification.md#automation-and-voice).
 
-## 5. Agent supervision
+## 5. Agent supervision — implemented
 
-- Route models by role and discover and test local inference. Show the
-  context being sent, live tasks, tool calls and usage, including token
-  counts and costs when available.
-- Show Git status, branches, commits and diffs. Add checkpoints before
-  authorized builds, change review and selective rollback that protects
-  unrelated work. Keep each build subject to explicit approval.
-- Extend troubleshooting with safe logs. Add release discovery, changelogs
-  and user-controlled verified updates for supported installations.
+- [Model routing](user-guide.md#choose-models-by-role) pins Chat, Build,
+  Proposals and Generation independently. Discover and test compatible
+  loopback servers on demand. Actual local requests still run through Pi.
+- Review the outgoing chat context. Every Build requires fresh approval.
+  [Agent tasks](user-guide.md#supervise-an-agent) shows active tools,
+  elapsed time and provider-reported usage and costs. The copyable session
+  log omits prompts, paths, commands and raw errors.
+- [Git and checkpoints](user-guide.md#git-and-checkpoints) shows status,
+  branches, recent commits and staged and unstaged diffs. Builds snapshot
+  eligible files before dispatch. Review and confirm individual restores
+  while the checkpoint is in memory. Later edits and Git changes can
+  prevent a restore.
+- [Releases](releases.md) provides a bundled changelog and manual stable
+  release checks. Opted-in Linux desktop copies support verified binary
+  replacement on normal exit. Other installations use manual updates.
+- The [Linux regression](verification.md#agent-supervision-and-releases)
+  uses fake provider events and a disposable Git repository. Published
+  releases, live providers, physical devices and native Windows and macOS
+  behavior remain manual checks.

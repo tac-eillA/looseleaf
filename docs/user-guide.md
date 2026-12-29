@@ -343,6 +343,32 @@ Choose a **specific vision-capable model** before sending attached images,
 canvas drawings or captured regions. **Pi default** cannot verify image support.
 A hosted provider receives the request under its own retention policy.
 
+### Choose models by role
+
+Open **Settings → Model routing** or search for **Model routing** with
+`Ctrl/Cmd+K`. Choose a model in the picker, then use **Pin picker** on a
+role. An unpinned role follows future picker changes. Pins apply across
+workspaces and survive a restart. Change or remove them here.
+
+| Role | Where Aero uses it |
+| --- | --- |
+| Chat | Ask messages and read-only pinned actions |
+| Build | Authorized chat, graph and pinned action builds |
+| Proposals | Graph proposals from dictation and capture |
+| Generation | Lua and pin suggestions in the node library |
+
+![Model routing with individual pins and local inference controls](model-routing.png)
+
+**Discover** checks OpenAI-compatible servers on loopback ports 11434,
+1234, 8080 and 8000, plus the configured loopback endpoint if it has a
+root or `/v1` path. **Test** sends only “Reply with OK.” to one model and
+reports whether text came back and how long it took. Both checks bypass
+proxies, refuse redirects and omit credentials. These checks do not run Pi
+or establish tool or vision support. Pin a discovered model using the
+buttons under it. Actual local agent requests still need Pi. For a server
+that requires credentials, configure the endpoint and key variable name
+in the picker, then pin it.
+
 ## Review a build
 
 1. Choose a trusted workspace and model. In Linkboard, select **Slug generation**
@@ -372,6 +398,71 @@ A regular message includes workspace memory and recent messages from the
 current conversation. Graph builds and pinned actions start dedicated chats
 with workspace memory and no prior conversation. Review **Edit memory** before
 putting sensitive information in a shared prompt.
+
+In Ask mode, type a message and choose **Context** to inspect the exact
+prompt Aero has assembled. **Send Ask** submits it and **Cancel** preserves
+the draft. The regular **Send** button still sends an Ask directly.
+**Review build** always shows the prompt before **Authorize & send**.
+If you change the destination, conversation or context, review again.
+History is limited to 12 entries, 2,000 characters each and 6,000 in total.
+The provider may add its own instructions or read workspace files using
+the permitted tools.
+
+### Supervise an agent
+
+Choose **Tasks** in an active chat or search for **Agent tasks**. The live
+panel shows the model, elapsed time, latest activity and up to six recent
+tool events. Use **Chat** to read the full stream or **Stop** to cancel.
+A command may produce both start and completion events.
+
+![Agent tasks during a supervised build with a simulated Pi tool event](agent-tasks.png)
+
+The session log holds the latest 32 requests across workspaces, including
+tool-free proposals. Provider reports can include input, output, cache read,
+cache write and reasoning tokens and a USD cost. These categories can
+overlap. Missing counters are left out and Aero never estimates prices.
+Use the provider’s account statement for billing.
+
+**Diagnostics → Agent log → Copy safe log** copies only the Aero version,
+provider type, task type, outcome, elapsed milliseconds and tool event
+count. It excludes prompts, model IDs, responses, paths, tool arguments,
+error details and usage. **Clear finished** removes completed summaries.
+This does not erase chat history, Activity messages or checkpoints.
+
+### Git and checkpoints
+
+Open **Agent tasks → Git and checkpoints** or search for **checkpoints**.
+Use **Status**, **Branches**, **Commits**, **Unstaged** and **Staged**
+to inspect the local repository. **Refresh** reads it again. Aero shows
+up to 30 commits affecting the open folder and does not fetch, switch
+branches or change the index.
+
+Each authorized build takes a file checkpoint before the provider starts.
+**Builds** compares eligible files before and after the run, including
+changes from other programs. Checkpoints also work in ordinary folders.
+For example, if you edited a file before the build, restoring it brings
+back your edited text, even if that text was never committed.
+
+1. Choose a build by time, then **Review** beside a file. Read both sides
+   of the change. A preview may be shortened or unavailable for binary data.
+2. Choose **Restore file** or **Remove file** for a newly created file.
+   This affects the whole file, including any concurrent edits shown.
+3. Confirm the individual operation. Aero refuses a stale file, a changed
+   branch, commit or index, or a missing parent directory. It leaves other
+   files alone. Use Git or your own backup if a restore is unavailable.
+
+Only the last three builds across workspaces are kept, in memory until
+exit. [Checkpoint limits and exclusions](security.md#checkpoint-scope)
+apply. Stopping a build cannot reverse external actions.
+
+### Releases and updates
+
+Open **Settings → Aero updates** for notes on this build. **Check for
+updates** contacts GitHub only when requested. On an eligible Linux
+desktop installation, verify the download and separately choose
+**Install on quit**. You can cancel before quitting. Other installations
+use their original update method. See [release verification and
+installation requirements](releases.md).
 
 ### Named canvases and pinned actions
 

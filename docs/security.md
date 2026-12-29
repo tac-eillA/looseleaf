@@ -115,6 +115,32 @@ temporary workspace. Aero validates responses and rejects reported tool
 use. See the [user guide](user-guide.md) for what each action shares.
 Treat responses as untrusted. Hosted providers control their retention policies.
 
+### Checkpoint scope
+
+A build checkpoint covers ordinary files beneath the selected workspace.
+Aero skips links, multiply linked files, special files, files over 4 MiB,
+and on Unix files with special permission bits. It excludes Git, Mercurial
+and Subversion metadata, `.direnv`, `.venv`, `__pycache__`, `node_modules`,
+`target`, `dist`, `Aero Data`, `.env`, `.env.*`, `.ssh`, `.netrc`, `.npmrc` and
+temporary restore names. Other ignored files can be included. The exclusions
+do not constrain the agent’s tools or hide tracked files from Git diffs.
+Use a dedicated trusted folder and keep independent backups.
+
+The initial scan must succeed within 20,000 directory entries, 80 directory
+levels and 64 MiB of eligible file contents. Otherwise Aero stops before
+launching the provider. A failed final scan or unverifiable Git state disables
+restore. Aero checks file identity, contents, modification time, permissions,
+workspace identity and Git state before replacing a file. Restore needs
+hard-link support and does not recreate directories, extended attributes
+or ownership. It does not revert Git commits, staging, network requests or
+commands. Changes made during the run by another editor cannot be distinguished
+from agent edits.
+
+Model pins live in private `model-routes.json`. A malformed file blocks
+model dispatch until repaired. No route grants Build access. The task log
+keeps session summaries separately from private transcript and Activity
+text. Read the [release trust model](releases.md) before opting into updates.
+
 ## Run data and project transfers
 
 Debugging uses the same worker limits as a canvas run. Time spent paused

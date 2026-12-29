@@ -104,6 +104,37 @@ authorized checks of public HTTPS, RSS, GitHub and mail or browser handoff.
 Review a generated .ics file before importing it. Verify on macOS and
 Windows with native builds. Packaging fixtures cannot test these paths.
 
+### Agent supervision and releases
+
+Run the supervised build regression with Git, xclip and the same private
+display and OCR prerequisites as Automation.
+
+```sh
+AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_supervision.py --binary target/release/aero
+```
+
+The script uses a disposable Git repository with staged and unstaged edits.
+It pins Build, restarts with a different picker model, checks Ask context,
+cancels a build and approves a fresh one. A fake Pi process waits while the
+test inspects live tool events, then reports 42 input tokens, 8 output tokens
+and $0.125. The test reads the private clipboard to check safe log content,
+inspects the branch, commit, status and both diffs, then restores one file to
+its uncommitted contents. The unrelated file and index must remain unchanged.
+The script opens the installed changelog without checking the network.
+
+The locked suite also tests local model discovery and inference with a
+loopback fixture, provider usage with synthetic event streams, checkpoint
+limits, concurrent changes, Git filters, symlinks and failed scans. Run
+`cargo test --locked --lib updates::` for the [inert release fixtures](releases.md#offline-checks).
+The Linux packaging check needs `setfattr` and `getfattr` to exercise opt-in.
+
+Before distribution, use a separate test account and installation for
+authorized checks of actual provider usage, local inference through Pi,
+published GitHub metadata, CDN transfer and a verified executable after
+restart. Compare token counts and prices against provider records. Test
+cancel and discard before a real installation. Native macOS and Windows
+checks should cover Git inspection, file restore and manual update guidance.
+
 ### Additional manual checks
 
 For manual editor checks, start the editor tutorial in Help and follow the
