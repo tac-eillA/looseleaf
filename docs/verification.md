@@ -31,6 +31,12 @@ aero's own graphs, canvases, chats and settings live in the app-data root. Only 
 
 ## Feature-to-check matrix
 
+### Local canvas execution
+
+Choose **Library → Clamp value → Add to canvas → Run canvas**. Expect `10` and `true`. Place a second copy and connect the first `result` to the second `value`. Run again. The second node should receive 10 and return `10` and `false`. Clear the first node’s value and run again to see **Error** and **Blocked**. Check that disconnecting the wire restores the second node’s original value of 15. Reopen the graph and verify that input values remain and results are cleared.
+
+Run `cargo test --locked --bin aero execution::` for dataflow and VM limits, and `cargo test --locked --test node_execution` for the headless worker. The [native smoke test](../tests/native_ui/README.md) checks generation, placement, wiring, local execution and copying an output in the desktop app.
+
 ### Models and routing
 
 | Feature | Do this and expect | Automated signal |

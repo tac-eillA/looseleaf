@@ -49,7 +49,11 @@ X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is s
    closes cleanly again.
 7. **Node library.** Generates an addition function with the fake Pi CLI, checks
    the saved source and pins, places two independent copies and wires one output
-   to both inputs using click and drag. Checks that the other canvas is unchanged.
+   to both inputs using click and drag.
+8. **Run canvas.** Starts with missing values, enters 4 and 6, runs the real
+   LuaJIT workers and copies the second node’s output. Checks that the value
+   is 20, the run leaves saved data unchanged, no additional generation
+   request was made and the other canvas is unchanged.
 
 It does not check pixel-level appearance, overview zoom capture, model picking,
 Dictate, canvas rename or duplicate or delete dialogs, rejection states, real

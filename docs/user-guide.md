@@ -28,7 +28,7 @@ In Chat, start from the composer or choose a starter question to fill it in. Che
 
 The header `Graph` and `Chat` tabs, workspace and model selectors, file controls, rail controls, editor toolbar and palette controls, composer mode segment and enabled `Send` or `Stop` button are tab stops that activate with Enter or Space and show focus styling. Disabled controls and the neutral disabled `Send` button are skipped. The workspace menu traps Tab and Shift+Tab among its visible recent rows and `Choose folder…`, and Esc closes it, returning focus to the workspace selector on Graph or to the composer on Chat when a workspace is open. App modals such as **Authorize graph build**, **Authorize workspace build**, `Edit memory…` and confirmations trap Tab and Shift+Tab inside the modal. Initial focus lands on `Cancel` for Build and confirm dialogs, the memory field for `Edit memory…` and the primary button for a message dialog. Esc closes the modal, and focus returns to the Build graph trigger, `New`, `Open` or the active panel rather than staying in the closed modal. Rail text forms and **Pin action** dialogs trap Tab and Shift+Tab, open with focus in the name field, close with Esc and restore the prior focus. Enter submits a rail text form or **Pin action** dialog only while the name field owns focus, so after clicking another option refocus the name field or click the submit button. The delete confirmation starts focus on `Cancel` and also keeps Tab and Shift+Tab inside the dialog.
 
-While the canvas or an editor-owned control has focus, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete` or `Backspace` deletes the selected node or wire, arrow keys nudge the selected node by 8 world units or 1 unit with `Shift`, `+` or `=` zooms in, `-` zooms out, `F` or `0` fits the view, `B` enters Draw with Pen, `E` selects Eraser, `R` selects Capture, `V` returns to Select and Esc follows the editor cancel sequence. Typing in the `Title` or `Description` fields does not trigger canvas shortcuts. In the wide dock those inspector inputs keep their own Esc behavior, while an open compact sheet closes on Esc first. Esc in the composer or another focused text field outside the editor does not trigger canvas actions.
+While the canvas or an editor-owned control has focus, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Delete` or `Backspace` deletes the selected node or wire, arrow keys nudge the selected node by 8 world units or 1 unit with `Shift`, `+` or `=` zooms in, `-` zooms out, `F` or `0` fits the view, `B` enters Draw with Pen, `E` selects Eraser, `R` selects Capture, `V` returns to Select and Esc follows the editor cancel sequence. Typing in the title, description or node input fields does not trigger canvas shortcuts. In the wide dock those inspector inputs keep their own Esc behavior, while an open compact sheet closes on Esc first. Esc in the composer or another focused text field outside the editor does not trigger canvas actions.
 
 The action panel starts with focus in its first input, or on `Cancel` when there are no inputs. Tab and Shift+Tab move through its inputs and between Close, Cancel and the enabled primary action, and Close, Cancel or Esc closes it without sending. Esc closes the model picker, including from a focused text field. Dictate routes Esc through its cancel and discard guard. The captured-region panel stops active crop rendering or a model run on the first Esc and closes on the next Esc when idle. Picker rows, chat sidebar rows and their action buttons, transcript action toggles, and many Dictate and captured-region buttons remain pointer driven. Screen-reader semantics, complete Tab order and keyboard activation of those controls are not comprehensively verified.
 
@@ -41,13 +41,28 @@ The action panel starts with focus in its first input, or on `Cancel` when there
 5. Review the source. A node begins with `return function(input)`, reads named fields from the input table, returns a table keyed by output names and ends with `end`. The bundled LuaJIT compiler checks syntax. Check the behavior and returned keys yourself, especially after changing any pins.
 6. Choose **Save to library** to reuse the definition across workspaces. Open it and choose **Add to canvas**. You can also add a one-off copy without saving. Select **Edit code and pins** in a placed node’s inspector to change just that copy. **Save changes** updates a library definition for future placements.
 
-![A saved LuaJIT node with three inputs and two outputs](node-library.png)
+![The Clamp value example with three inputs and two outputs](node-library.png)
 
 Drag a right-hand output to a left-hand input, or click each in turn. One output can feed several inputs. Each named input accepts one wire. Disconnect affected wires before removing or renaming pins or converting a connected ordinary Function. Cycles are rejected.
 
 A graph keeps its own copies of definitions and named connections. Deleting a library entry leaves existing canvases intact. The private library lives in `nodes.json` under aero’s local app-data directory. It is limited to 8 MiB, with up to 64 KiB of source per node.
 
-The canvas does not execute scripts. Graph Build and pinned actions include the relevant function source and wiring in the agent prompt. Review generated code before authorizing workspace changes. A successful syntax check cannot establish that the logic is correct or safe.
+## Run a canvas
+
+Choose **Library → Clamp value → Add to canvas** for an offline example with sample inputs. Choose **Run canvas** at the bottom of the canvas. The node receives `value = 15`, `minimum = 1` and `maximum = 10`. Its pins display `result = 10` and `changed = true`.
+
+1. Select a LuaJIT node. Under **Inputs**, enter a value for each unwired pin. Numbers, booleans, JSON arrays and objects keep their types. Plain text works too. Use `"42"` for the string 42, or `""` for empty text. Blank fields are missing inputs. Lua tables use 1-based array indices. JSON `null` is unsupported.
+2. Connect a right-hand output to a left-hand input. The wire overrides the typed value until you disconnect it. You can send one output to multiple inputs.
+3. Choose **Run canvas** to run all custom functions locally in dependency order. **Stop** cancels a running graph. Ordinary Function, System and Note cards are planning content. To give a plain Function executable behavior, select **Create reusable node** and define its pins and code.
+4. Read the short values beside the pins. Select a card to see the source of each wired input and copy the full JSON value of an output. A failed node shows its error. Nodes waiting for its data show **Blocked**. Independent branches can still complete. Fix the input or code and run again.
+
+![The first node adds 4 and 6. Both inputs of the second node receive 10 and its output is 20.](canvas-run.png)
+
+Each instance saves its own input text with the graph, up to 8 KiB per pin. Avoid entering secrets. Results are temporary. Changing an input, definition or wire clears them. Opening a canvas, placing a node or generating code never runs it.
+
+**Run canvas** needs no model or workspace access. Each node runs in a separate process with a restricted LuaJIT environment, a 3-second timeout and an 8 MiB Lua memory limit. A canvas run has 30 seconds. [More on execution limits](security-performance.md#local-node-execution).
+
+**Build graph** and pinned actions include the relevant function source and wiring in the agent prompt. The app omits the local input fields and run results from that prompt. Review generated code before running it or authorizing workspace changes.
 
 ## Defaults, model routes and provider boundaries
 

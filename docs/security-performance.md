@@ -114,7 +114,15 @@ cargo-audit audit --file Cargo.lock
 
 ## 2. Agent permissions and process boundaries
 
-Prompts, graph content and node text are stored and compiled as data. aero never executes graph text or substitutes placeholders recursively. Sends happen only after an explicit send, authorization or capture gesture. While an agent runs, mode, chat, workspace and model are locked. `Stop` cancels and terminates the active process tree, keeps partial output and unlocks the UI. Completed shell commands or edits cannot be undone by `Stop`.
+### Local node execution
+
+Opening, saving and compiling a graph do not execute custom code. **Run canvas** starts each LuaJIT function in a fresh worker process with a cleared environment and private temporary working directory. The parent passes only its definition and resolved inputs. The VM accepts text source and exposes selected base, math, string, table and bit functions. It omits file, network, OS, FFI, debug and module loading APIs. LuaJIT runs with trace compilation off so the instruction hook can interrupt loops. These restrictions and process separation do not constitute an operating-system sandbox. Review code from untrusted sources.
+
+Each node has an 8 MiB Lua heap budget, a million-instruction limit and a three-second wall timeout. The parent can terminate the worker. Input and output tables each allow up to 64 KiB of JSON, 4,096 values and 24 nested levels. The run stops at 30 seconds or 4 MiB of cumulative results. Inputs are stored as ordinary graph data, including values temporarily overridden by wires. Results stay in memory unless copied. Agent briefs include custom source and wiring and omit local input values and runtime results.
+
+### Agent runs
+
+aero treats prompt text as data and substitutes placeholders only once. Sends happen only after an explicit send, authorization or capture gesture. While an agent runs, mode, chat, workspace and model are locked. `Stop` cancels and terminates the active process tree, keeps partial output and unlocks the UI. Completed shell commands or edits cannot be undone by `Stop`.
 
 Pinned action inputs are explicit. The panel, pin, conversation transcript and follow-up history store only the action summary and literal workflow placeholders, never the entered values. Values are sent only for that live run and inserted literally once without recursive expansion. If the placeholder-only stored entry still exceeds a fresh chat's storage budget, aero refuses before flushing the graph, creating a chat or changing views, keeps the draft and inputs and does not echo input values. The model's reply may still quote input values or other content it sees, and aero cannot censor arbitrary model output.
 

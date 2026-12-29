@@ -1,6 +1,6 @@
 # aero
 
-Plan a coding task on a canvas, review the prompt, then send it to your coding agent. aero is a native Rust desktop app for Linux, macOS, and Windows.
+Connect and run reusable functions on a canvas, or turn a visual plan into a brief for your coding agent. aero is a native Rust desktop app for Linux, macOS, and Windows.
 
 ![The Linkboard starter graph in aero’s resizable editor](docs/workspace.png)
 
@@ -28,7 +28,11 @@ For read-only questions, use **Ask** in Chat. Each **Build** requires fresh appr
 
 Choose **Library → New node** on the canvas. Describe what the function should do, name its inputs and outputs, then choose **Generate code**. Review the LuaJIT source and choose **Save to library**. Open the saved node and choose **Add to canvas** to place a copy.
 
-Try the built-in **Clamp value** example without a model. Drag between pins to connect nodes. The canvas checks syntax and includes the code and connections in the build brief. [Learn how custom nodes work](docs/user-guide.md#reusable-nodes).
+For a quick offline run, choose **Library → Clamp value → Add to canvas**, then **Run canvas**. The example limits 15 to the range 1 through 10 and returns `result = 10` and `changed = true`. Select the card to change its inputs.
+
+Drag an output to another node’s input, then run again. Values appear on both ends of the wire. In the example below, the first node adds 4 and 6. Both inputs of the second node receive 10 and its output is 20. [Learn how canvas execution works](docs/user-guide.md#run-a-canvas).
+
+![Two LuaJIT functions passing a total of 10 through two wires and returning 20](docs/canvas-run.png)
 
 ## Documentation
 

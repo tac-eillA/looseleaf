@@ -1632,9 +1632,38 @@ class SmokeRunner:
         self.check(len(wired["edges"]) == 2 and {e["input"] for e in wired["edges"]} == {"a", "b"},
                    "drag to the other named pin failed")
         self.save_snapshot("named-pins.json", wired)
+        self.log("[library] generated once, saved, placed two copies and wired total to a and b")
+
+        # Exercise the actual worker and the card-to-inspector data path.
+        # Run with missing values first. The first error opens its inspector.
+        self.set_stage("run-canvas")
+        self.click(710, 821, settle=0.65)
+        self.click(1100, 278)
+        self.type_text("4")
+        self.click(1100, 336)
+        self.type_text("6", settle=0.85)
+        expected = {"a": "4", "b": "6"}
+        before_run = self.read_json(second_graph_path)
+        self.check(before_run["nodes"][0].get("input_values") == expected,
+                   "missing-input run did not open the first node for editing")
+        self.click(1160, 832, settle=1.0)
+        self.click(775, 420, settle=0.45)
+        self.check(self.read_json(second_graph_path) == before_run, "run persisted transient data")
+        # Copy the second node's full output and paste it into the first
+        # node's editable input to observe the clipboard without an X client.
+        self.click(1288, 435)
+        self.click(465, 416)
+        self.click(1100, 278)
+        self.key("ctrl+a")
+        self.key("ctrl+v", settle=0.95)
+        pasted = self.read_json(second_graph_path)["nodes"][0].get("input_values")
+        self.check(pasted == {"a": "20", "b": "6"},
+                   "expected (4 + 6) + (4 + 6) from the second node, saw %r" % pasted)
+        self.check(len([r for r in self.read_pi_log() if r["kind"] == "node"]) == 1,
+                   "Run canvas made another generation request")
+        self.log("[run] two local LuaJIT nodes passed 10 to both inputs and returned 20")
         self.click(*COORD["rail_canvas_first"], settle=0.5)
         self.check(self.read_json(self.graph_path) == appended, "library edit changed another canvas")
-        self.log("[library] generated once, saved, placed two copies and connected total to b")
 
         self.send_wm_delete(self.win)
         self.wait_app_exit(timeout=10.0)
