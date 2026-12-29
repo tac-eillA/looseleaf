@@ -14,6 +14,7 @@ pub(super) enum Hub {
     Diagnostics,
     Commands,
     Help,
+    Shortcuts,
     Activity,
 }
 
@@ -38,8 +39,8 @@ pub(super) enum HubAction {
     SaveAs,
     ReviewBuild,
     NewChat,
-    Focus,
-    Fit,
+    Shortcuts,
+    Editor(crate::editor::EditorCommand),
     Node(crate::graph::NodeId),
     Canvas(Uuid),
     Pinned(Uuid),
@@ -54,6 +55,7 @@ impl HubAction {
             Self::Settings => Hub::Settings,
             Self::Diagnostics => Hub::Diagnostics,
             Self::Help => Hub::Help,
+            Self::Shortcuts => Hub::Shortcuts,
             Self::Setup => Hub::Setup,
             Self::Activity => Hub::Activity,
             _ => return None,
@@ -106,6 +108,17 @@ impl AeroApp {
                 || app.canvas_menu_open
                 || !matches!(app.view, MainView::Tab(_))
             {
+                return;
+            }
+            if app.hub == Some(Hub::Shortcuts)
+                && let Some(command) = app.recorder.active
+            {
+                // Capture before app bindings, including Review Build, can fire.
+                cx.stop_propagation();
+                let stroke = event.keystroke.clone();
+                w.defer(cx, move |_, cx| {
+                    entity.update(cx, |app, cx| app.capture_shortcut(command, &stroke, cx));
+                });
                 return;
             }
             let key = event.keystroke.key.as_str();
@@ -161,6 +174,7 @@ impl AeroApp {
         self.narrow_rail_open = false;
         self.chat_render.close_history();
         self.hub = Some(page);
+        self.recorder = Default::default();
         self.commands = Default::default();
         self.focus_handle.focus(w);
         match page {
@@ -173,6 +187,7 @@ impl AeroApp {
 
     pub(super) fn close_hub(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.hub = None;
+        self.recorder = Default::default();
         self.commands = Default::default();
         self.focus_active_panel_in(w, cx);
         cx.notify();
@@ -231,8 +246,7 @@ impl AeroApp {
                     A::Library => self.open_library(None, cx),
                     A::Node(id) => self.reveal_canvas_node(id, w, cx),
                     A::Canvas(id) => self.select_canvas(id, w, cx),
-                    A::Focus => self.editor.update(cx, |e, cx| e.toggle_focus_mode(w, cx)),
-                    A::Fit => self.editor.update(cx, |e, cx| e.fit_view(cx)),
+                    A::Editor(command) => self.editor.update(cx, |e, cx| e.command(command, w, cx)),
                     A::Reading | A::Clamp => {
                         let placed = self.editor.update(cx, |e, cx| {
                             if action == A::Reading {
@@ -337,6 +351,7 @@ impl AeroApp {
             Hub::Setup => self.render_setup(w, cx),
             Hub::Commands => self.render_commands(w, cx),
             Hub::Help => self.render_help(w, cx),
+            Hub::Shortcuts => self.shortcuts_page(cx),
             Hub::Diagnostics => self.render_diagnostics(w, cx),
             Hub::Settings => self.settings_page(w, cx),
             Hub::Activity => self.activity_page(cx),
@@ -352,7 +367,7 @@ impl AeroApp {
     }
 }
 
-fn content_page(
+pub(super) fn content_page(
     id: &'static str,
     title: &'static str,
     subtitle: &'static str,
@@ -554,8 +569,8 @@ impl AeroApp {
                     ))
                     .child(row(
                         "Keyboard shortcuts",
-                        "Find canvas tools and commands.",
-                        link("Open help", HubAction::Help),
+                        "Change canvas keys or restore their defaults.",
+                        link("Edit shortcuts", HubAction::Shortcuts),
                         compact,
                     ))
                     .child(row(

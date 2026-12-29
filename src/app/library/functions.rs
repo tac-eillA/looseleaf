@@ -345,7 +345,12 @@ impl AeroApp {
                 item
             }
         };
-        let draft = cx.new(|cx| Editor::function_draft(item.graph, window, cx));
+        let shortcuts = editor.shortcuts.clone();
+        let draft = cx.new(|cx| {
+            let mut draft = Editor::function_draft(item.graph, window, cx);
+            draft.shortcuts = shortcuts;
+            draft
+        });
         let events = cx.subscribe(&draft, |app, editor, event: &EditorEvent, cx| {
             let Some(Modal::Library(lib)) = &mut app.modal else {
                 return;

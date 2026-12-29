@@ -2,6 +2,7 @@
 //! workspace. Resolving a pinned action remains the normal guarded UI flow.
 
 use super::*;
+use crate::editor::{EditorCommand, Shortcuts};
 use crate::graph::NodeKind;
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
@@ -26,7 +27,7 @@ struct Entry {
     category: &'static str,
     label: String,
     terms: String,
-    shortcut: &'static str,
+    shortcut: String,
 }
 
 impl Entry {
@@ -36,7 +37,7 @@ impl Entry {
         category: &'static str,
         label: &str,
         aliases: &str,
-        shortcut: &'static str,
+        shortcut: impl Into<String>,
     ) -> Self {
         let label = label.trim();
         Self {
@@ -45,12 +46,12 @@ impl Entry {
             category,
             label: label.to_owned(),
             terms: format!("{label} {category} {aliases}").to_lowercase(),
-            shortcut,
+            shortcut: shortcut.into(),
         }
     }
 }
 
-fn catalog(graph: &Graph, book: Option<&CanvasBook>) -> Vec<Entry> {
+fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Vec<Entry> {
     use HubAction as A;
     use UiIcon as I;
 
@@ -144,15 +145,6 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>) -> Vec<Entry> {
             "Mod+S",
         ),
         Entry::new(
-            A::Focus,
-            I::Eye,
-            "Canvas",
-            "Toggle focus mode",
-            "hide show controls",
-            "F",
-        ),
-        Entry::new(A::Fit, I::Fit, "Canvas", "Fit canvas", "zoom view all", "0"),
-        Entry::new(
             A::Clamp,
             I::Code,
             "Example",
@@ -201,14 +193,48 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>) -> Vec<Entry> {
             "",
         ),
         Entry::new(
+            A::Shortcuts,
+            I::Keyboard,
+            "Aero",
+            "Edit canvas shortcuts",
+            "remap key bindings customize keyboard",
+            "",
+        ),
+        Entry::new(
             A::Help,
             I::Keyboard,
             "Aero",
             "Help and shortcuts",
-            "keys keyboard guide tutorial",
+            "keys keyboard guide",
             "F1",
         ),
     ];
+    for &command in EditorCommand::ALL {
+        use EditorCommand as E;
+        let glyph = match command {
+            E::SelectAll => I::Select,
+            E::Copy | E::Duplicate => I::Copy,
+            E::Paste => I::Plus,
+            E::Delete => I::Trash,
+            E::Group | E::Ungroup | E::Collapse => I::Box,
+            E::Focus | E::Minimap => I::Eye,
+            E::Fit => I::Fit,
+            E::Tutorial => I::Sparkles,
+            E::Bookmark => I::Pin,
+            E::NextBookmark => I::ArrowRight,
+            E::PreviousBookmark => I::ArrowLeft,
+            E::RemoveBookmark => I::Unpin,
+            _ => I::Graph,
+        };
+        entries.push(Entry::new(
+            A::Editor(command),
+            glyph,
+            "Canvas",
+            command.label(),
+            command.aliases(),
+            bindings.hint(command),
+        ));
+    }
     if let Some(book) = book {
         for canvas in book.canvases() {
             entries.push(Entry::new(
@@ -371,6 +397,7 @@ impl AeroApp {
             entries: Rc::new(catalog(
                 self.editor.read(cx).graph(),
                 self.canvas_book.as_ref(),
+                &self.editor.read(cx).shortcuts,
             )),
             ..Default::default()
         };
@@ -474,7 +501,7 @@ impl AeroApp {
                         let hint = if row.shortcut.is_empty() {
                             row.category
                         } else {
-                            row.shortcut
+                            row.shortcut.as_str()
                         };
                         div()
                             .w_full()
@@ -567,6 +594,18 @@ impl AeroApp {
         let mut guides = v_flex().w_full().gap(px(8.)).flex_none();
         for (title, body, button, action) in [
             (
+                "Organize a canvas",
+                "Try selecting and moving nodes together with step-by-step guidance in the editor.",
+                "Start tutorial",
+                HubAction::Editor(EditorCommand::Tutorial),
+            ),
+            (
+                "Canvas shortcuts",
+                "Assign a key to any editor command listed in Commands. Change a binding or restore the defaults.",
+                "Edit shortcuts",
+                HubAction::Shortcuts,
+            ),
+            (
                 "Run a function offline",
                 "Add Clamp value, run the canvas and change its input to see a new result.",
                 "Open library",
@@ -614,12 +653,25 @@ impl AeroApp {
                             ),
                     )
                     .child(
-                        skin::button(button, button, Tone::Secondary).on_click(cx.listener(
-                            move |app, _, window, cx| app.run_hub_action(action, window, cx),
-                        )),
+                        skin::button(button, button, Tone::Secondary)
+                            .tab_index(0)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.run_hub_action(action, window, cx)
+                            })),
                     ),
             );
         }
+        let bindings = &self.editor.read(cx).shortcuts;
+        let hints: Vec<_> = EditorCommand::ALL
+            .iter()
+            .copied()
+            .map(|command| (command.label(), bindings.hint(command)))
+            .filter(|(_, hint)| !hint.is_empty())
+            .collect();
+        let assigned: Vec<_> = hints
+            .iter()
+            .map(|(label, key)| (*label, key.as_str()))
+            .collect();
         let keys = v_flex()
             .flex_1()
             .min_w(px(0.))
@@ -643,18 +695,19 @@ impl AeroApp {
                 "On the canvas",
                 &[
                     ("Select, draw, erase, capture", "V / B / E / R"),
-                    ("Show or hide controls", "F"),
+                    ("Toggle selection", "Shift+click"),
+                    ("Box selection", "Shift+drag"),
+                    ("Pan on empty canvas", "Drag"),
                     ("Tool wheel", "Space"),
-                    ("Fit canvas", "0"),
                     ("Zoom in or out", "+ / −"),
                     ("Nudge selection", "Arrow keys"),
                     ("Fine nudge", "Shift+Arrow"),
-                    ("Delete selection", "Delete"),
                     ("Undo", "Mod+Z"),
                     ("Redo", "Mod+Shift+Z"),
                 ],
                 cx,
-            ));
+            ))
+            .child(keyboard_group("Assigned canvas shortcuts", &assigned, cx));
 
         let tips = v_flex().flex_1().min_w(px(0.)).gap(px(12.)).child(guides)
             .child(div().text_size(px(12.5)).text_color(rgb(d::SECONDARY)).line_height(px(18.)).whitespace_normal()
@@ -680,7 +733,7 @@ impl AeroApp {
     }
 }
 
-fn keyboard_group(title: &'static str, rows: &[(&'static str, &'static str)], cx: &App) -> Div {
+fn keyboard_group(title: &'static str, rows: &[(&'static str, &str)], cx: &App) -> Div {
     let mut group = v_flex().w_full().flex_none().child(
         div()
             .text_size(px(14.))
@@ -706,11 +759,40 @@ fn keyboard_group(title: &'static str, rows: &[(&'static str, &'static str)], cx
 
 #[cfg(test)]
 mod tests {
-    use super::{CanvasBook, Commands, Graph, HubAction, Rc, Store, catalog, search};
+    use super::{
+        CanvasBook, Commands, EditorCommand, Graph, HubAction, Rc, Shortcuts, Store, catalog,
+        search,
+    };
+
+    #[test]
+    fn all_canvas_commands_are_searchable_once_and_show_the_current_binding() {
+        let mut keys = Shortcuts::default();
+        keys.bind(
+            EditorCommand::Left,
+            &gpui::Keystroke::parse("shift-i").unwrap(),
+        )
+        .unwrap();
+        let entries = catalog(&Graph::starter(), None, &keys);
+        for &command in EditorCommand::ALL {
+            let action = HubAction::Editor(command);
+            assert_eq!(entries.iter().filter(|e| e.action == action).count(), 1);
+            let entry = &entries[search(&entries, command.label())[0]];
+            assert_eq!(entry.action, action);
+            assert_eq!(entry.shortcut, keys.hint(command));
+        }
+        for (query, expected) in [
+            ("remap", HubAction::Shortcuts),
+            ("tutorial", HubAction::Editor(EditorCommand::Tutorial)),
+            ("auto layout", HubAction::Editor(EditorCommand::Auto)),
+            ("snap to grid", HubAction::Editor(EditorCommand::Grid)),
+        ] {
+            assert_eq!(entries[search(&entries, query)[0]].action, expected);
+        }
+    }
 
     #[test]
     fn command_search_ranks_titles_and_matches_multiple_terms_and_aliases() {
-        let entries = catalog(&Graph::starter(), None);
+        let entries = catalog(&Graph::starter(), None, &Shortcuts::default());
         let first = |query| entries[search(&entries, query)[0]].action;
         assert_eq!(first("  dIcTaTE  "), HubAction::Dictate);
         assert_eq!(first("whisper"), HubAction::Dictate);
@@ -732,7 +814,7 @@ mod tests {
         let build = book
             .pin_build_action(canvas.id, None, "Update notes")
             .unwrap();
-        let entries = catalog(&Graph::new(), Some(&book));
+        let entries = catalog(&Graph::new(), Some(&book), &Shortcuts::default());
         let first = |query| &entries[search(&entries, query)[0]];
         assert_eq!(first("CAFÉ").action, HubAction::Canvas(canvas.id));
         assert_eq!(first("pinned ask").action, HubAction::Pinned(ask.id));
@@ -743,7 +825,7 @@ mod tests {
     #[test]
     fn command_navigation_wraps_resets_and_cannot_activate_stale_results() {
         let mut commands = Commands {
-            entries: Rc::new(catalog(&Graph::new(), None)),
+            entries: Rc::new(catalog(&Graph::new(), None, &Shortcuts::default())),
             ..Default::default()
         };
         commands.filter("");

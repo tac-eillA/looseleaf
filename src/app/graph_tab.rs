@@ -1402,7 +1402,12 @@ impl AeroApp {
         cx: &mut Context<Self>,
     ) {
         self.invalidate_build_preview();
-        let editor = cx.new(|cx| crate::editor::Editor::new(graph, window, cx));
+        let shortcuts = self.editor.read(cx).shortcuts.clone();
+        let editor = cx.new(|cx| {
+            let mut editor = crate::editor::Editor::new(graph, window, cx);
+            editor.shortcuts = shortcuts;
+            editor
+        });
         let sub = cx.subscribe(&editor, |this, _editor, event: &EditorEvent, cx| {
             this.on_editor_event(event, cx);
         });

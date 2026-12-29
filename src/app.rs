@@ -19,6 +19,7 @@ mod key_guard;
 mod library;
 mod persist;
 mod reading_plan;
+mod remap;
 mod setup;
 mod state;
 mod ui;
@@ -286,6 +287,7 @@ pub struct AeroApp {
     setup: setup::Setup,
     diagnostics: diagnostics::Diagnostics,
     commands: commands::Commands,
+    recorder: remap::Recorder,
     activity: hub::Activity,
     focus_hub: [FocusHandle; 3],
     /// Local persistence handle; `None` when the data folder could not be
@@ -517,6 +519,7 @@ impl AeroApp {
             hub: None,
             setup: Default::default(),
             commands: Default::default(),
+            recorder: Default::default(),
             diagnostics: Default::default(),
             activity: Default::default(),
             focus_hub: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -835,6 +838,7 @@ impl AeroApp {
                         self.store = Some(store.clone());
                         self.store_error = None;
                         let fresh = self.load_setup(window, cx);
+                        self.load_shortcuts(&store, cx);
                         self.apply_loaded_settings(&settings, window, cx);
                         if fresh {
                             self.open_hub(Hub::Setup, window, cx);
