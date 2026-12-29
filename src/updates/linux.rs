@@ -198,6 +198,16 @@ fn stage(source: impl Read, package: &Package) -> io::Result<Verified> {
 
 static PENDING: Mutex<Option<Verified>> = Mutex::new(None);
 
+// An unrelated fork can inherit the open file description until exec.
+// Release the lock explicitly on every exit, including verification errors.
+struct DirectoryLock(File);
+
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Verified {
     pub fn schedule(self) {
         *PENDING.lock().unwrap() = Some(self);
@@ -208,6 +218,7 @@ impl Verified {
         let directory = target.parent().unwrap();
         let lock = File::open(directory)?;
         lock.try_lock().map_err(io::Error::from)?;
+        let _guard = DirectoryLock(lock);
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         self.file.rewind()?;
         verified_copy(self.file, &mut temp, &self.package)?;
