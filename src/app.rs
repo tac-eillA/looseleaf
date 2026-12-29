@@ -9,12 +9,17 @@ mod canvas_ops;
 mod canvases;
 mod chat;
 mod chrome;
+mod commands;
+mod diagnostics;
 mod dialogs;
 mod graph_tab;
+mod home;
+mod hub;
 mod key_guard;
 mod library;
 mod persist;
 mod reading_plan;
+mod setup;
 mod state;
 mod ui;
 
@@ -48,6 +53,7 @@ use crate::store::{
 
 use aero::gesture::Region;
 
+use hub::{Hub, HubAction};
 use persist::AutosaveGate;
 use state::*;
 
@@ -276,6 +282,12 @@ pub fn register_key_bindings(cx: &mut App) {
 }
 
 pub struct AeroApp {
+    hub: Option<Hub>,
+    setup: setup::Setup,
+    diagnostics: diagnostics::Diagnostics,
+    commands: commands::Commands,
+    activity: hub::Activity,
+    focus_hub: [FocusHandle; 3],
     /// Local persistence handle; `None` when the data folder could not be
     /// opened (the error screen is shown and Retry is offered).
     store: Option<Store>,
@@ -502,6 +514,12 @@ impl AeroApp {
         });
 
         let mut app = Self {
+            hub: None,
+            setup: Default::default(),
+            commands: Default::default(),
+            diagnostics: Default::default(),
+            activity: Default::default(),
+            focus_hub: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             store: None,
             store_error: None,
             guidance: None,
@@ -606,8 +624,9 @@ impl AeroApp {
             tablet: crate::tablet::TabletSession::start(window, cx),
         };
 
+        app.install_hub_keys(cx);
         app.load_from_store(window, cx);
-        if app.view == MainView::Tab(Tab::Graph) && app.store.is_some() {
+        if app.hub.is_none() && app.view == MainView::Tab(Tab::Graph) && app.store.is_some() {
             app.editor.read(cx).focus_canvas(window);
         }
 
@@ -761,7 +780,7 @@ impl AeroApp {
     /// Current overlay signature observed by the root key-activation guard.
     fn key_guard_overlay(&self) -> key_guard::OverlayState {
         key_guard::OverlayState {
-            modal_open: self.modal.is_some(),
+            modal_open: self.modal.is_some() || self.hub.is_some(),
             rail_dialog_open: self.rail_dialog_open_state,
             workspace_menu_open: self.workspace_menu_open || self.canvas_menu_open,
             action_panel_open: self.action_panel.is_some() || self.view == MainView::ActionPanel,
@@ -815,7 +834,13 @@ impl AeroApp {
                     Ok(settings) => {
                         self.store = Some(store.clone());
                         self.store_error = None;
+                        let fresh = self.load_setup(window, cx);
                         self.apply_loaded_settings(&settings, window, cx);
+                        if fresh {
+                            self.open_hub(Hub::Setup, window, cx);
+                        } else if self.start_home() {
+                            self.open_hub(Hub::Home, window, cx);
+                        }
                     }
                     Err(err) => {
                         self.store = None;
@@ -899,6 +924,7 @@ impl AeroApp {
         self.banner_seq = self.banner_seq.wrapping_add(1);
         let seq = self.banner_seq;
         let text = text.into();
+        self.activity.record(kind, &text);
         self.banner = Some(Banner {
             kind,
             text: text.clone(),
@@ -982,9 +1008,13 @@ impl AeroApp {
         let local = self.local.clone();
         cx.spawn(async move |weak, cx| {
             let result = cx
-                .background_spawn(
-                    async move { agent::discover_cancellable(source, &local, &cancel) },
-                )
+                .background_spawn(async move {
+                    if agent::cli_available(source) {
+                        agent::discover_cancellable(source, &local, &cancel)
+                    } else {
+                        Ok(Vec::new())
+                    }
+                })
                 .await;
             let _ = weak.update(cx, |app, cx| app.finish_model_discovery(seq, result, cx));
         })
@@ -1029,10 +1059,8 @@ impl AeroApp {
             }
             Ok(_) => {
                 self.model_attention = true;
-                self.error(
-                    "No Pi models were found. Open More to choose a model and source.",
-                    cx,
-                );
+                // An offline installation needs no provider. The model chip
+                // and diagnostics already offer setup when the user wants it.
             }
             Err(err) => {
                 self.model_attention = true;
@@ -1907,6 +1935,10 @@ impl AeroApp {
     }
 
     fn focus_active_panel_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.is_some() {
+            self.focus_handle.focus(window);
+            return;
+        }
         match self.view {
             MainView::Tab(Tab::Graph) if self.modal.is_none() => {
                 self.editor.read(cx).focus_canvas(window);
@@ -1977,10 +2009,16 @@ impl AeroApp {
     }
 
     fn on_show_graph_action(&mut self, _: &ShowGraph, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.is_some() {
+            return;
+        }
         self.request_tab(Tab::Graph, window, cx);
     }
 
     fn on_show_chat_action(&mut self, _: &ShowChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.is_some() {
+            return;
+        }
         self.request_tab(Tab::Chat, window, cx);
     }
 
@@ -1990,6 +2028,9 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hub.is_some() {
+            return;
+        }
         if self.is_canvas_op_busy() {
             self.info(
                 "Wait for the current canvas operation to finish before starting a new chat.",
@@ -2021,6 +2062,9 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hub.is_some() {
+            return;
+        }
         if self.is_canvas_op_busy() {
             self.info(
                 "Wait for the current canvas operation to finish before starting a graph build.",
@@ -2055,6 +2099,9 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hub.is_some() {
+            return;
+        }
         if self.is_canvas_op_busy() {
             self.info(
                 "Wait for the current canvas operation to finish before opening another graph.",
@@ -2077,6 +2124,9 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hub.is_some() {
+            return;
+        }
         if self.is_canvas_op_busy() {
             self.info(
                 "Wait for the current canvas operation to finish before saving a copy of the graph.",
@@ -3143,7 +3193,10 @@ impl Render for AeroApp {
             .min_h(px(0.))
             .relative()
             .overflow_hidden()
-            .child(self.render_main(window, cx));
+            .child(match self.hub {
+                Some(page) => self.render_hub(page, window, cx),
+                None => self.render_main(window, cx),
+            });
 
         let shell = div()
             .relative()
@@ -3153,10 +3206,13 @@ impl Render for AeroApp {
             .bg(chrome::col(d::SHELL))
             .text_color(chrome::col(d::TEXT))
             .overflow_hidden()
-            .when(self.view != MainView::Tab(Tab::Graph), |s| {
-                s.child(self.render_header(window, cx))
+            .when(
+                self.hub.is_none() && self.view != MainView::Tab(Tab::Graph),
+                |s| s.child(self.render_header(window, cx)),
+            )
+            .when(self.hub.is_none(), |s| {
+                s.children(self.render_status_strip())
             })
-            .children(self.render_status_strip())
             .child(main);
 
         root = root.child(shell);

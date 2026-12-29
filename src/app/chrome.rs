@@ -12,9 +12,9 @@ use gpui_component::input::{Input, InputState};
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
 
-use super::AeroApp;
 use super::persist;
 use super::state::*;
+use super::{AeroApp, Hub};
 
 /// Overlay border shared by menus, banners and dialogs.
 pub(super) const OVERLAY_BORDER: u32 = d::LINE;
@@ -520,7 +520,33 @@ impl AeroApp {
             .child(left)
             .child(tabs)
             .child(div().flex_1().min_w_0())
+            .when(matches!(self.view, MainView::Tab(_)), |s| {
+                s.child(self.hub_link(0, true, cx))
+                    .child(self.hub_link(1, true, cx))
+                    .child(self.hub_link(2, true, cx))
+            })
             .child(self.model_chip(narrow, cx))
+    }
+
+    fn hub_link(&self, index: usize, compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (label, glyph, page) = [
+            ("Home", UiIcon::Graph, Hub::Home),
+            ("Commands", UiIcon::Search, Hub::Commands),
+            ("Settings", UiIcon::Settings, Hub::Settings),
+        ][index];
+        let id = ("hub-link", index);
+        let link = if compact {
+            skin::icon_button(id, glyph, Tone::Quiet, true)
+        } else {
+            button(id, label, None, Tone::Quiet, true, 30.).px(px(7.))
+        };
+        let tip = match index {
+            1 => format!("Commands  ·  {}+K", primary_modifier()),
+            2 => format!("Settings  ·  {}+,", primary_modifier()),
+            _ => label.to_owned(),
+        };
+        with_focus(link.tooltip(hint(tip)), &self.focus_hub[index])
+            .on_click(cx.listener(move |app, _, window, cx| app.open_hub(page, window, cx)))
     }
 
     fn workspace_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -717,6 +743,7 @@ impl AeroApp {
         if !self.is_running() && !self.build_preview_pending && !self.is_action_busy() {
             handles.extend([self.focus_doc_dictate.clone(), self.focus_doc_build.clone()]);
         }
+        handles.extend(self.focus_hub.iter().cloned());
         handles.extend(self.focus_appearance.iter().cloned());
         handles
     }
@@ -795,6 +822,14 @@ impl AeroApp {
             ))
             .child(self.model_chip(false, cx))
             .child(self.render_graph_actions(cx))
+            .child(hairline())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_between()
+                    .children((0..3).map(|i| self.hub_link(i, false, cx))),
+            )
             .child(hairline())
             .child(heading("Appearance".into()))
             .child(modes)
@@ -1402,7 +1437,7 @@ impl AeroApp {
 }
 
 /// A small version of the launcher's ring and detached terminal.
-fn brand_mark() -> Div {
+pub(super) fn brand_mark() -> Div {
     div()
         .relative()
         .flex_none()

@@ -2429,7 +2429,17 @@ impl Editor {
         cx.notify();
     }
 
-    fn fit_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn can_leave_canvas(&self) -> bool {
+        self.drag.is_none()
+            && self.ink_gesture.is_none()
+            && !self.wheel.is_open()
+            && !self.add_menu
+            && self.pending_pick.is_none()
+            && self.region_state.precise_drag().is_none()
+            && self.wiring.is_none()
+    }
+
+    pub(crate) fn fit_view(&mut self, cx: &mut Context<Self>) {
         self.region_state.cancel();
         if self.canvas_size.0 <= 1.0 || self.canvas_size.1 <= 1.0 {
             self.needs_fit = true;

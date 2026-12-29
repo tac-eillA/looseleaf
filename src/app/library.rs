@@ -37,7 +37,7 @@ fn template_from_node(n: &crate::graph::Node) -> NodeTemplate {
     }
 }
 
-fn example() -> NodeTemplate {
+pub(super) fn example() -> NodeTemplate {
     let code = r#"return function(input)
     local result = math.max(input.minimum, math.min(input.maximum, input.value))
     return { result = result, changed = result ~= input.value }
@@ -56,7 +56,10 @@ end"#;
 
 // Seed only fresh, unmodified examples. Reopening a placed function must
 // preserve each instance's values, including fields the user cleared.
-fn example_inputs(node: &NodeTemplate, target: Option<NodeId>) -> Option<BTreeMap<String, String>> {
+pub(super) fn example_inputs(
+    node: &NodeTemplate,
+    target: Option<NodeId>,
+) -> Option<BTreeMap<String, String>> {
     (target.is_none() && node == &example()).then(|| {
         BTreeMap::from([
             ("value".into(), "15".into()),

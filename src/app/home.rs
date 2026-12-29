@@ -169,8 +169,9 @@ fn schematic(graph: &Graph) -> impl IntoElement {
             }
         },
     )
-    .w_full()
-    .h(px(128.))
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 impl AeroApp {
@@ -189,8 +190,7 @@ impl AeroApp {
         let workspace = self
             .workspace
             .as_ref()
-            .map(|ws| ws.name.as_str())
-            .unwrap_or("Local draft");
+            .map_or("On this device", |ws| ws.name.as_str());
         let mut top = div().flex().items_center().gap(px(8.)).child(
             div()
                 .flex_1()
@@ -289,7 +289,9 @@ impl AeroApp {
             .when(!narrow && !graph.nodes().is_empty(), |s| {
                 s.child(
                     div()
+                        .relative()
                         .w(relative(0.39))
+                        .h(px(128.))
                         .flex_none()
                         .bg(col(d::GRAPH))
                         .rounded(px(8.))
@@ -349,9 +351,9 @@ impl AeroApp {
         let quick = column()
             .child(titles().child(heading("Add to current canvas")))
             .child(examples);
-        let mut recent = skin::panel().flex().flex_col().p(px(4.));
+        let mut recent = skin::panel().w_full().min_w_0().flex().flex_col().p(px(4.));
         if self.recents.is_empty() {
-            recent = recent.child(div().p(px(14.)).child(secondary("Open a trusted project folder to use chats and named canvases. Recent folders will appear here.")));
+            recent = recent.child(div().w_full().p(px(14.)).child(secondary("Open a trusted folder for chats and named canvases. Your recent folders will appear here.").whitespace_normal()));
         }
         for (index, path) in self.recents.iter().take(8).enumerate() {
             let active = self.workspace.as_ref().is_some_and(|ws| ws.path == *path);

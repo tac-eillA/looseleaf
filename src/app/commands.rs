@@ -174,7 +174,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>) -> Vec<Entry> {
             "Aero",
             "Settings",
             "preferences appearance theme light dark",
-            "",
+            "Mod+,",
         ),
         Entry::new(
             A::Activity,
@@ -206,7 +206,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>) -> Vec<Entry> {
             "Aero",
             "Help and shortcuts",
             "keys keyboard guide tutorial",
-            "",
+            "F1",
         ),
     ];
     if let Some(book) = book {
@@ -280,6 +280,12 @@ fn search(entries: &[Entry], query: &str) -> Vec<usize> {
 }
 
 impl Commands {
+    pub(super) fn search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn filter(&mut self, query: &str) {
         self.results = Rc::new(search(&self.entries, query));
         self.active = 0;
@@ -622,6 +628,8 @@ impl AeroApp {
                 "In Aero",
                 &[
                     ("Commands", "Mod+K"),
+                    ("Settings", "Mod+,"),
+                    ("Help", "F1"),
                     ("Graph and chat", "Mod+1 / Mod+2"),
                     ("New chat", "Mod+N"),
                     ("Open graph", "Mod+O"),
@@ -698,7 +706,7 @@ fn keyboard_group(title: &'static str, rows: &[(&'static str, &'static str)], cx
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{CanvasBook, Commands, Graph, HubAction, Rc, Store, catalog, search};
 
     #[test]
     fn command_search_ranks_titles_and_matches_multiple_terms_and_aliases() {

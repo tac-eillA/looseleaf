@@ -394,7 +394,7 @@ fn validate_opened_private_file(path: &Path, meta: &fs::Metadata) -> io::Result<
 /// Open an existing managed private file for reading, rejecting managed
 /// symlinks, FIFOs and other non-regular files, validating ownership and
 /// single-link state, and tightening historical Unix modes to `0600`.
-pub(crate) fn open_private_file_if_exists(path: &Path) -> io::Result<Option<fs::File>> {
+pub fn open_private_file_if_exists(path: &Path) -> io::Result<Option<fs::File>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {

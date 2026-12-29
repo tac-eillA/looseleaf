@@ -53,7 +53,7 @@ impl Editor {
         self.focus_mode
     }
 
-    pub(super) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_menu = false;
         self.wheel.dismiss();
         self.compact_inspector_open = false;

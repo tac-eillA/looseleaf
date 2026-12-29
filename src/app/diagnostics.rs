@@ -448,6 +448,7 @@ impl AeroApp {
             }))
         });
         let heading = div()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -458,7 +459,7 @@ impl AeroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Diagnostics"),
             )
-            .child(description(build_info()));
+            .child(description(build_info()).whitespace_nowrap());
         let tools = div()
             .flex()
             .flex_wrap()

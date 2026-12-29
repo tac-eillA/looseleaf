@@ -150,7 +150,12 @@ impl AeroApp {
             .into_any_element()
     }
 
-    fn reveal_canvas_node(&mut self, id: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reveal_canvas_node(
+        &mut self,
+        id: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.modal.is_some() || self.rail_dialog_open(cx) || self.is_canvas_op_busy() {
             return;
         }
@@ -303,7 +308,12 @@ impl AeroApp {
 
     // -- Canvas CRUD -------------------------------------------------------
 
-    fn select_canvas(&mut self, canvas_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_canvas(
+        &mut self,
+        canvas_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.lock_or_report(window, cx) {
             return;
         }

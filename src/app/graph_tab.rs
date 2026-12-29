@@ -843,7 +843,8 @@ impl AeroApp {
         match event {
             EditorEvent::ChromeChanged => cx.notify(),
             EditorEvent::ShowPlan => {
-                if self.view == MainView::Tab(Tab::Graph)
+                if self.hub.is_none()
+                    && self.view == MainView::Tab(Tab::Graph)
                     && self.modal.is_none()
                     && !self.rail_dialog_open(cx)
                     && !self.workspace_menu_open
