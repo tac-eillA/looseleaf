@@ -25,7 +25,7 @@ case "$BIN" in
   *) BIN="$(pwd -P)/$BIN" ;;
 esac
 
-unset PREFIX BINDIR DATADIR XDG_DATA_HOME DESTDIR AERO_BIN RELEASE_DIR CARGO_TARGET_DIR
+unset PREFIX BINDIR DATADIR XDG_DATA_HOME DESTDIR AERO_BIN RELEASE_DIR CARGO_TARGET_DIR AERO_DESKTOP_UPDATES
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/aero-linux-check.XXXXXX")
 cleanup() {
@@ -345,5 +345,30 @@ assert_absent "$pkg/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
 [ "$(cat -- "$pkg/usr/bin/keep")" = "keep" ] || fail "uninstall touched unrelated file"
 [ "$(cat -- "$pkg/usr/share/doc/aero/keep")" = "keep-doc" ] || fail "uninstall touched unrelated doc file"
 printf 'ok: uninstall unlinks final destination symlinks without touching their targets\n'
+
+# 6. Updates require a deliberate opt-in on a default installation.
+update_home="$TMP_ROOT/update-home"
+mkdir -p "$update_home"
+expect_fail "updates on a staged install" "default user install" \
+  env HOME="$update_home" DESTDIR="$TMP_ROOT/updates-stage" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
+assert_absent "$TMP_ROOT/updates-stage"
+expect_fail "updates on a custom prefix" "default user install" \
+  env HOME="$update_home" PREFIX="$TMP_ROOT/updates-custom" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
+assert_absent "$TMP_ROOT/updates-custom"
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+  HOME="$update_home" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN" >"$TMP_ROOT/updates-install.log"
+  update_bin="$update_home/.local/bin/aero"
+  [ "$(getfattr --only-values -n user.aero.desktop-updates -- "$update_bin" 2>/dev/null)" = github-stable-v1 ] || fail "missing update opt-in"
+  assert_same "$BIN" "$update_bin"
+  HOME="$update_home" "$INSTALL" "$BIN" >"$TMP_ROOT/updates-reinstall.log"
+  if getfattr --only-values -n user.aero.desktop-updates -- "$update_bin" 2>/dev/null; then
+    fail "ordinary reinstall retained update opt-in"
+  fi
+  HOME="$update_home" "$UNINSTALL" >"$TMP_ROOT/updates-uninstall.log"
+  assert_absent "$update_bin"
+  printf 'ok: desktop update opt-in and default reinstall\n'
+else
+  printf 'skip: setfattr and getfattr needed to check the optional desktop update marker\n'
+fi
 
 printf 'Linux packaging checks passed.\n'

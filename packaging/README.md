@@ -29,6 +29,12 @@ cargo build --release --locked
 scripts/install-desktop.sh
 ```
 
+The default install uses manual reinstallation. For an optional,
+user-controlled updater on supported GNU/Linux desktop installs, see
+[Releases and desktop updates](../docs/releases.md). The flag
+`AERO_DESKTOP_UPDATES=1` requires a separate source binary, a default user
+destination, `setfattr` and a filesystem with user extended attributes.
+
 Regenerate the PNG after editing the SVG:
 
 ```sh

@@ -30,6 +30,9 @@ Environment:
   DESTDIR         Optional staging root prepended to every installed path
   AERO_BIN        Release executable to install (positional BINARY wins)
   RELEASE_DIR     Directory containing the release build
+  AERO_DESKTOP_UPDATES
+                  1 opts a default user install into manual verified updates
+                  (requires setfattr and user xattrs; disabled by default)
 
 Examples:
   cargo build --release && scripts/install-desktop.sh
@@ -191,6 +194,23 @@ command -v install >/dev/null 2>&1 || die "the 'install' command is required"
 [ -f "$DESKTOP_SRC" ] || die "missing launcher source: $DESKTOP_SRC"
 [ -f "$NOTICES_SRC" ] || die "missing notices source: $NOTICES_SRC"
 
+# Only an explicit installer request can opt in a default user binary. Never
+# mark package-manager files, staged copies, symlinks or the source binary.
+case "${AERO_DESKTOP_UPDATES:-0}" in
+  0) ;;
+  1)
+    [ -n "${HOME:-}" ] && [ -z "$DESTDIR_CLEAN" ] && [ "$PREFIX_DIR" = "$HOME/.local" ] && \
+      [ "$BIN_DIR" = "$HOME/.local/bin" ] || die "desktop updates require a default user install"
+    [ ! -L "$HOME" ] && [ ! -L "$PREFIX_DIR" ] && [ ! -L "$BIN_DIR" ] && \
+      [ ! -L "$BIN_DIR/aero" ] || die "desktop updates do not support symlinks"
+    if [ -e "$BIN_DIR/aero" ] && [ "$BIN_SRC" -ef "$BIN_DIR/aero" ]; then
+      die "desktop updates require a separate source binary"
+    fi
+    command -v setfattr >/dev/null 2>&1 || die "desktop updates require setfattr"
+    ;;
+  *) die "AERO_DESKTOP_UPDATES must be 0 or 1" ;;
+esac
+
 # Resolve the staging root and reject any symlink component in destinations
 # before creating directories or writing files.
 DESTDIR_ROOT=""
@@ -232,6 +252,12 @@ install -m 0644 -- "$SVG_SRC" "$SVG_DEST"
 install -m 0644 -- "$PNG_SRC" "$PNG_DEST"
 install -m 0644 -- "$DESKTOP_SRC" "$DESKTOP_DEST"
 install -m 0644 -- "$NOTICES_SRC" "$NOTICES_DEST"
+
+if [ "${AERO_DESKTOP_UPDATES:-0}" = 1 ]; then
+  setfattr -n user.aero.desktop-updates -v github-stable-v1 -- "$BIN_DEST" || \
+    die "installed without updates; the filesystem must support user extended attributes"
+  printf 'Manual verified updates enabled for this desktop copy.\n'
+fi
 
 printf 'Installed aero desktop integration:\n'
 printf '  binary   %s -> %s\n' "$BIN_SRC" "$BIN_DEST"
