@@ -475,8 +475,16 @@ fn card_caption(body: &str) -> String {
             }
         })
         .collect::<String>();
+    // Normalize before truncating so the prefix and source share byte offsets,
+    // even when a multibyte control character becomes an ASCII space.
+    let text = text.chars().map(inline_char).collect::<String>();
     let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut result = bounded_inline_prefix(&clean, 256, CARD_PREVIEW_MAX_BYTES, false);
+    let mut result = bounded_inline_prefix(
+        &clean,
+        CARD_PREVIEW_MAX_CHARS,
+        CARD_PREVIEW_MAX_BYTES,
+        false,
+    );
     if result.len() < clean.len()
         && !clean[result.len()..].starts_with(' ')
         && let Some(space) = result.rfind(' ')
@@ -505,7 +513,11 @@ fn card_captions_preserve_code_and_surface_definition_paths() {
         card_caption("Do not change `**/*.rs`.\n\nDetails"),
         "Do not change **/*.rs."
     );
-    assert_eq!(card_caption(&"🦀".repeat(4096)).chars().count(), 256);
+    assert_eq!(card_caption("a\u{0080}界"), "a 界");
+    assert_eq!(
+        card_caption(&"🦀".repeat(4096)).chars().count(),
+        CARD_PREVIEW_MAX_CHARS
+    );
 }
 
 /// Bounded card text derived from the node's kind, title, and body.
@@ -2499,13 +2511,18 @@ mod tests {
         assert!(display.preview.chars().count() <= CARD_PREVIEW_MAX_CHARS);
         assert!(display.preview.len() <= CARD_PREVIEW_MAX_BYTES);
         let (inline_work, preview_work) = card_text_work();
-        assert!(inline_work <= CARD_TITLE_MAX_CHARS + 1);
+        // Both title and caption use bounded_inline_prefix. Each may inspect
+        // one additional scalar to detect truncation.
+        assert!(display.caption.chars().count() <= CARD_PREVIEW_MAX_CHARS);
+        assert!(display.caption.len() <= CARD_PREVIEW_MAX_BYTES);
+        assert!(inline_work <= CARD_TITLE_MAX_CHARS + 1 + CARD_PREVIEW_MAX_CHARS + 1);
         assert!(
             preview_work <= CARD_PREVIEW_MAX_CHARS * 2,
             "preview prefix scanned {preview_work} chars of a 1 MiB body"
         );
         let first_title = display.title.clone();
         let first_preview = display.preview.clone();
+        let first_caption = display.caption.clone();
         assert_eq!(cache.rebuild_count(), 1);
 
         // Repeated repaints are served from the revision-invalidated cache:
@@ -2515,6 +2532,7 @@ mod tests {
             let again = cache.get_or_update(graph.node(id).unwrap());
             assert_eq!(again.title, first_title);
             assert_eq!(again.preview, first_preview);
+            assert_eq!(again.caption, first_caption);
         }
         assert_eq!(cache.rebuild_count(), 1);
         assert_eq!(card_cache_hits(), 50);
@@ -2535,6 +2553,7 @@ mod tests {
         let display = cache.get_or_update(graph.node(id).unwrap());
         assert_eq!(display.title, "Fresh title with control");
         assert_eq!(display.preview, "Fresh body • updated");
+        assert_eq!(display.caption, "Fresh body • updated");
         assert!(!display.title.contains('W'));
         assert!(!display.preview.contains("word"));
         assert_eq!(cache.rebuild_count(), 2);
