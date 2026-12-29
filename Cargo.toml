@@ -67,6 +67,8 @@ x11rb = { version = "0.13", features = ["xinput"] }
 # link ALSA.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 cpal = "0.18.2"
+tray-icon = { version = "0.21", default-features = false }
+notify-rust = { version = "4", default-features = false }
 
 # Native pen pressure on Windows/macOS (src/tablet/windows.rs, macos.rs).
 # These crates/versions are already transitive dependencies of gpui/rfd in
