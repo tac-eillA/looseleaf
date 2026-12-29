@@ -13,6 +13,11 @@ binary, run `cargo build --release --locked` before the platform packaging
 command. The [packaging guide](packaging/README.md) covers signing, staging,
 installation paths and optional speech files.
 
+An empty profile opens the [setup tour](docs/user-guide.md#first-launch-and-home).
+You can skip it and work offline. Existing profiles keep their startup behavior.
+Open **More → Settings → Run checks** for a local inventory of storage,
+agent tools and speech files. Use the model picker to verify account access.
+
 ### Linux
 
 On x86-64 Linux, the [Nix shell](shell.nix) supplies Clang,

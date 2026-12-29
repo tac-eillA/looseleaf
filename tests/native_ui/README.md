@@ -14,6 +14,11 @@ X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is s
 
 ## What it covers
 
+First, an empty profile selects Home, skips setup in a narrow window and
+restarts. Command search adds Clamp to the starter graph. The test verifies
+that replaying setup preserves preferences, nodes and wires and that no
+prompt was sent. The remaining checks use a separate existing profile.
+
 1. **Draw.** Clicks the pen in the floating toolbar, moves the brush shelf to
    the right, chooses Broad and draws in focus mode. Waits for autosave and
    checks for exactly one 8 px stroke, no stray toolbar ink and the correct shape,

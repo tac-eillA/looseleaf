@@ -29,7 +29,9 @@ AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_smoke.py --binary target/rele
 
 The runner creates a private Xvfb display, workspace and data directory.
 It resizes the actual window to 520 × 420, 1000 × 720 and 1320 × 860. It
-checks appearance, focus, the tool wheel, drawing and capture, canvas
+checks fresh setup, Home on restart, command search and tour replay before
+opening an existing profile. It then checks appearance, focus, the tool
+wheel, drawing and capture, canvas
 persistence, reading-plan wiring, isolated function authoring, placement
 and undo. A fake Pi supplies proposals. Real LuaJIT workers add 4 and 6,
 then pass 10 to both inputs of a second node to produce 20.

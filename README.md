@@ -10,6 +10,8 @@ project. The canvas and local execution work without an account.
 
 Install the [platform dependencies](SETUP.md) and run `cargo run --locked`.
 On NixOS with Rust installed, use `nix-shell --run 'cargo run --locked'`.
+The [first-run tour](docs/user-guide.md#first-launch-and-home) works offline.
+Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
 
 - **Run offline.** Choose **+ → Library → Clamp value → Add to canvas** and
   run the canvas. Change the input from 15 to 7 and run again to see the
@@ -36,6 +38,7 @@ capture, dictation, pinned actions and recovery.
 
 - [Setup, coding agents and offline speech](SETUP.md)
 - [Checks and native UI tests](docs/verification.md)
+- [Development roadmap](docs/roadmap.md)
 - [Security, storage and execution limits](docs/security.md)
 - [Packaging](packaging/README.md) and [third-party notices](packaging/THIRD_PARTY_NOTICES.txt)
 - [GPUI](vendor/gpui/README.aero.md) and [xattr](vendor/xattr/README.aero.md) patches

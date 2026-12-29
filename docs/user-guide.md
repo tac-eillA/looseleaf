@@ -2,9 +2,34 @@
 
 [Canvas](#canvas-controls) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
 
+## First launch and Home
+
+The four-step tour lets you pick an appearance and startup view, review
+what leaves your device, check optional tools and choose a starting point.
+Press `Esc` to skip it. No account or model download is required. **More →
+Settings → Replay setup** opens it again without resetting your draft.
+
+Choose **More → Home** to resume work, open a recent workspace or add an
+example to the current graph. Adding an example is undoable. Select **Run**
+or **Fetch & run** when you want to execute it. In **Settings**, choose
+**Home** or **Canvas** for subsequent launches. Both restore your work.
+
+![Home showing the starter graph, recent workspaces and examples](home.png)
+
+Press `Ctrl/Cmd+K` and type part of a command, canvas, node or pinned action
+name. Move with the arrow keys and press `Enter` to activate a result. Running
+a pinned Ask can send a request. Builds still require separate approval.
+Use `Ctrl/Cmd+,` for Settings, `F1` for Help and `Esc` to return to your work.
+
+**Activity** shows up to 48 recent messages from this session. They can
+include paths and provider errors. **Settings → Run checks → Copy report**
+copies version and status information without those messages or file paths.
+These checks look for local tools and files. They do not test credentials,
+open the microphone or load speech models.
+
 ## Canvas controls
 
-On first launch you can edit **Linkboard**, a sample URL shortener, in a
+The starter graph lets you edit **Linkboard**, a sample URL shortener, in a
 private local draft. The top-left workspace menu opens a trusted project folder.
 Toggle the sidebar to switch canvases, find a node or run a pinned action.
 **Chat** and **More** sit at the top right. Use **More** for files, model
