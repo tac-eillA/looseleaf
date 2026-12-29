@@ -63,7 +63,11 @@ impl Editor {
     }
 
     pub(super) fn tools_top(&self) -> f32 {
-        toolbar_top(self.canvas_size.0)
+        if self.function_draft {
+            if self.canvas_size.1 < 320. { 4. } else { 16. }
+        } else {
+            toolbar_top(self.canvas_size.0)
+        }
     }
 
     fn focused_add_item(&self, window: &Window) -> Option<usize> {
@@ -191,7 +195,9 @@ impl Editor {
             .child(
                 div()
                     .absolute()
-                    .top(px(self.tools_top() + 56.))
+                    .top(px(
+                        (self.tools_top() + 56.).min((self.canvas_size.1 - 174.).max(0.))
+                    ))
                     .left_0()
                     .right_0()
                     .flex()

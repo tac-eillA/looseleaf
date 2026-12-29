@@ -91,37 +91,37 @@ impl BuildPreviewGuard {
     ) -> Option<&'static str> {
         if workspace != Some(self.workspace.as_path()) {
             return Some(
-                "The workspace changed while the build preview was being prepared, so it was not opened. Press Build graph to prepare it for the current workspace.",
+                "The workspace changed while the build preview was being prepared, so it was not opened. Press Review build to prepare it for the current workspace.",
             );
         }
         if canvas_id != self.canvas_id {
             return Some(
-                "The active canvas changed while the build preview was being prepared, so it was not opened. Press Build graph to prepare it for the current canvas.",
+                "The active canvas changed while the build preview was being prepared, so it was not opened. Press Review build to prepare it for the current canvas.",
             );
         }
         if graph != &self.expected_graph || title != self.title {
             return Some(
-                "The graph changed while the build preview was being prepared, so it was not opened. Press Build graph to prepare the updated graph.",
+                "The graph changed while the build preview was being prepared, so it was not opened. Press Review build to prepare the updated graph.",
             );
         }
         if model != &self.model || local != &self.local {
             return Some(
-                "The model or endpoint changed while the build preview was being prepared, so it was not opened. Press Build graph to try again.",
+                "The model or endpoint changed while the build preview was being prepared, so it was not opened. Press Review build to try again.",
             );
         }
         if memory_save_pending {
             return Some(
-                "Workspace memory is still being saved, so the build preview was not opened. Wait for the save to finish and press Build graph to try again.",
+                "Workspace memory is still being saved, so the build preview was not opened. Wait for the save to finish and press Review build to try again.",
             );
         }
         if guidance != self.guidance.as_deref() {
             return Some(
-                "Workspace guidance changed while the build preview was being prepared, so it was not opened. Press Build graph to try again.",
+                "Workspace guidance changed while the build preview was being prepared, so it was not opened. Press Review build to try again.",
             );
         }
         if memory != self.memory {
             return Some(
-                "Workspace memory changed while the build preview was being prepared, so it was not opened. Press Build graph to prepare it for the current memory.",
+                "Workspace memory changed while the build preview was being prepared, so it was not opened. Press Review build to prepare it for the current memory.",
             );
         }
         None
@@ -139,17 +139,17 @@ fn build_dialog_context_stale_reason(
 ) -> Option<&'static str> {
     if memory_save_pending {
         return Some(
-            "Workspace memory is still being saved, so the build was not sent. Wait for the save to finish and press Build graph to review it again.",
+            "Workspace memory is still being saved, so the build was not sent. Wait for the save to finish and press Review build to review it again.",
         );
     }
     if frozen_guidance != current_guidance {
         return Some(
-            "Workspace guidance changed while this dialog was open, so the build was not sent. Press Build graph to try again.",
+            "Workspace guidance changed while this dialog was open, so the build was not sent. Press Review build to try again.",
         );
     }
     if frozen_memory != current_memory {
         return Some(
-            "Workspace memory changed while this dialog was open, so the build was not sent. Press Build graph to prepare it for the current memory.",
+            "Workspace memory changed while this dialog was open, so the build was not sent. Press Review build to prepare it for the current memory.",
         );
     }
     None
@@ -169,7 +169,7 @@ fn build_dialog_dispatch_prompt(
     let extra = instructions.trim();
     if extra != preview.extra {
         return Err(
-            "The additional instructions changed after the preview was updated, so the build was not sent. Press Build graph to review the exact prompt again.",
+            "The additional instructions changed after the preview was updated, so the build was not sent. Press Review build to review the exact prompt again.",
         );
     }
     let expected = build_dialog_preview(task, extra, frozen_guidance.unwrap_or(""), frozen_memory);
@@ -178,7 +178,7 @@ fn build_dialog_dispatch_prompt(
         || expected.prompt_chars != preview.prompt_chars
     {
         return Err(
-            "The build preview no longer matches the approved workspace context, so the build was not sent. Press Build graph to prepare it again.",
+            "The build preview no longer matches the approved workspace context, so the build was not sent. Press Review build to prepare it again.",
         );
     }
     Ok(preview.prompt.to_string())
@@ -2359,14 +2359,14 @@ impl AeroApp {
             PreviewCompletionGate::ModalOpen => return,
             PreviewCompletionGate::Occupied => {
                 self.info(
-                    "The build preview wasn't opened because another dialog or view became active. Close it and press Build graph to try again.",
+                    "The build preview wasn't opened because another dialog or view became active. Close it and press Review build to try again.",
                     cx,
                 );
                 return;
             }
             PreviewCompletionGate::Running => {
                 self.info(
-                    "A reply started while the build preview was being prepared, so it was not opened. Stop it and press Build graph to try again.",
+                    "A reply started while the build preview was being prepared, so it was not opened. Stop it and press Review build to try again.",
                     cx,
                 );
                 return;
@@ -2535,7 +2535,7 @@ impl AeroApp {
 
         if self.is_running() {
             self.error(
-                "A reply started while this dialog was open, so the build was not sent. Press Build graph to try again.",
+                "A reply started while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,
             );
             self.focus_prompt(window, cx);
@@ -2567,7 +2567,7 @@ impl AeroApp {
         }
         if self.model != dialog.model || self.local != dialog.local {
             self.error(
-                "The model or endpoint changed while this dialog was open, so the build was not sent. Press Build graph to try again.",
+                "The model or endpoint changed while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,
             );
             self.focus_prompt(window, cx);
@@ -2575,7 +2575,7 @@ impl AeroApp {
         }
         if self.canvas_book.as_ref().map(|book| book.active_id()) != dialog.source_canvas_id {
             self.error(
-                "The active canvas changed while this dialog was open, so the build was not sent. Press Build graph to try again.",
+                "The active canvas changed while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,
             );
             self.focus_prompt(window, cx);
@@ -2585,7 +2585,7 @@ impl AeroApp {
             || self.graph_doc.title != dialog.graph_title
         {
             self.error(
-                "The graph changed while this dialog was open, so the build was not sent. Press Build graph to try again.",
+                "The graph changed while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,
             );
             self.focus_prompt(window, cx);

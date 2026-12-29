@@ -3523,7 +3523,7 @@ impl AeroApp {
             self.model_attention = true;
             if self.model_discovering {
                 self.info(
-                    "Still looking for your Pi models — try again in a moment, or click the model chip to choose one.",
+                    "Still looking for your Pi models — try again in a moment, or open the model picker to choose one.",
                     cx,
                 );
             } else {

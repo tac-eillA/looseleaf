@@ -3742,7 +3742,15 @@ impl Editor {
     }
 
     fn render_view_controls(&mut self, cx: &mut Context<Self>) -> Div {
-        let tiny = self.canvas_size.0 < 370.;
+        let (width, height) = self.canvas_size;
+        let short = self.function_draft && height < 320.;
+        let tiny = width < 370.;
+        // The run control shares one row with history and zoom on a small
+        // laptop. Hide just the percentage to leave space for View plan.
+        let single_row = (500. ..680.).contains(&width)
+            && !self.function_draft
+            && self.graph.nodes().iter().any(|n| n.blueprint.is_some());
+        let bottom = if short { 4. } else { 16. };
         let mut history = Self::floating_bar().when(self.show_shelf(), |b| b.flex_col());
         let mut zoom = Self::floating_bar();
         let modifier = if cfg!(target_os = "macos") {
@@ -3795,7 +3803,7 @@ impl Editor {
                 "Fit canvas  ·  0",
             ),
         ] {
-            if key == ControlKey::ZoomIn && !tiny {
+            if key == ControlKey::ZoomIn && !tiny && !single_row {
                 zoom = zoom.child(
                     div()
                         .w(px(44.))
@@ -3839,22 +3847,22 @@ impl Editor {
             layer = layer.child(history.absolute().left(px(inset)).bottom(px(if tiny {
                 72.
             } else {
-                16.
+                bottom
             })));
         }
-        let run_bottom = if self.canvas_size.0 < 680. { 74. } else { 16. };
+        let run_bottom = if width < 500. { 74. } else { 16. };
         layer
             .child(
                 div()
                     .absolute()
                     .bottom(px(run_bottom))
-                    .left_0()
-                    .right_0()
+                    .left(px(if single_row { 92. } else { 0. }))
+                    .right(px(if single_row { 198. } else { 0. }))
                     .flex()
                     .justify_center()
                     .children(self.run_bar(cx)),
             )
-            .child(zoom.absolute().right(px(inset)).bottom(px(16.)))
+            .child(zoom.absolute().right(px(inset)).bottom(px(bottom)))
     }
 
     // ---------------------------------------------------------------------
@@ -4094,6 +4102,7 @@ impl Editor {
         }
         let enabled = !self.compact_inspector_open;
         let draft = self.function_draft;
+        let short = draft && self.canvas_size.1 < 320.;
         let mut choices = div().flex().flex_wrap().justify_center().gap(px(6.));
         if draft {
             let library = flat_button("draft-library", Tone::Primary, enabled)
@@ -4130,7 +4139,9 @@ impl Editor {
                 .justify_center()
                 .px(px(12.))
                 .gap(px(12.))
-                .child(icon(UiIcon::Graph, 32., rgb(d::ACCENT)))
+                .when(!short, |s| {
+                    s.child(icon(UiIcon::Graph, 32., rgb(d::ACCENT)))
+                })
                 .child(
                     div()
                         .text_size(px(22.))
@@ -4142,17 +4153,19 @@ impl Editor {
                             "Start a canvas"
                         }),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(d::SECONDARY))
-                        .text_center()
-                        .child(if draft {
-                            "Add nodes, then connect their inputs and outputs."
-                        } else {
-                            "Add a node or use the pen to sketch an idea."
-                        }),
-                )
+                .when(!short, |s| {
+                    s.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(d::SECONDARY))
+                            .text_center()
+                            .child(if draft {
+                                "Add nodes, then connect their inputs and outputs."
+                            } else {
+                                "Add a node or use the pen to sketch an idea."
+                            }),
+                    )
+                })
                 .child(choices)
                 .into_any_element(),
         )

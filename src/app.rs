@@ -1034,14 +1034,14 @@ impl AeroApp {
             Ok(_) => {
                 self.model_attention = true;
                 self.error(
-                    "No Pi models were found. Click the model chip to choose a model and source.",
+                    "No Pi models were found. Open More to choose a model and source.",
                     cx,
                 );
             }
             Err(err) => {
                 self.model_attention = true;
                 self.error(
-                    format!("Couldn't discover Pi models: {err:#}. Click the model chip to choose a model."),
+                    format!("Couldn't discover Pi models: {err:#}. Open More to choose a model."),
                     cx,
                 );
             }
@@ -1498,7 +1498,7 @@ impl AeroApp {
             self.focus_active_panel_in(window, cx);
         }
         self.success(
-            "Applied the Dictate proposal to the graph as one undoable edit — autosaving. Build graph still requires separate authorization.",
+            "Applied the Dictate proposal to the graph as one undoable edit — autosaving. A build still requires separate authorization.",
             cx,
         );
     }
@@ -1770,7 +1770,7 @@ impl AeroApp {
         // preserved graph remains immediately usable.
         self.success(
             format!(
-                "Applied the captured proposal — {added_nodes} node{} and {added_wires} wire{} appended as one undoable edit and autosaving. Build graph still requires separate authorization.",
+                "Applied the captured proposal — {added_nodes} node{} and {added_wires} wire{} appended as one undoable edit and autosaving. A build still requires separate authorization.",
                 if added_nodes == 1 { "" } else { "s" },
                 if added_wires == 1 { "" } else { "s" }
             ),

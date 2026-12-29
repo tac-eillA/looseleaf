@@ -832,6 +832,12 @@ impl AeroApp {
         let draft = lib.functions.draft.as_ref().expect("function draft");
         let enabled = !lib.saving;
         let compact = max_w < px(690.);
+        // On a short display use the overlay's 12 px margin on both axes.
+        let max_h = if max_h < px(480.) {
+            max_h + px(24.)
+        } else {
+            max_h
+        };
         let back = with_focus(
             skin::icon_button("function-back", UiIcon::ArrowLeft, Tone::Quiet, enabled),
             &self.focus_modal_cancel,
