@@ -278,6 +278,23 @@ impl RawFileWriter {
     }
 }
 
+/// Preferred capture backend, without opening the device or asking for
+/// permission. The OS may still deny access when a recording starts.
+pub fn recorder_label() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        Some("CoreAudio".into())
+    }
+    #[cfg(windows)]
+    {
+        Some("WASAPI".into())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        available_recorders().into_iter().next().map(|r| r.label)
+    }
+}
+
 /// Start a microphone recording using the default configuration.
 ///
 /// Candidate recorders are tried in this order: `pw-record` (PipeWire),

@@ -84,6 +84,15 @@ impl SpeechSettings {
         }
     }
 
+    /// Check only the local file metadata (and executable for CLI speech).
+    /// Dictate performs the full checksum and device check before decoding.
+    pub fn model_present(self) -> Result<bool> {
+        match self.model.artifact() {
+            Some(asset) => asset.present(&models_dir()?.join(asset.filename)),
+            None => Ok(status().is_ok()),
+        }
+    }
+
     pub fn install(self, cancel: &AtomicBool) -> Result<()> {
         let Some(asset) = self.model.artifact() else {
             return provision(cancel);

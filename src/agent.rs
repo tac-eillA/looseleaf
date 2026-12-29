@@ -110,6 +110,18 @@ pub enum Source {
     ClaudeCode,
 }
 
+/// Locate the same executable as the adapter without launching it. Local
+/// endpoints use Pi as their harness. This does not test account access.
+pub fn cli_available(source: Source) -> bool {
+    let (variable, name) = match source {
+        Source::Pi | Source::Local => (host::PI_CLI_ENV, "pi"),
+        Source::OpenCode => (host::OPENCODE_CLI_ENV, "opencode"),
+        Source::Codex => (host::CODEX_CLI_ENV, "codex"),
+        Source::ClaudeCode => ("AERO_CLAUDE_CLI", "claude"),
+    };
+    host::resolve_cli(variable, name).is_ok()
+}
+
 impl Source {
     /// Compatibility with Aero clients that used the account provider name.
     #[allow(non_upper_case_globals)]
