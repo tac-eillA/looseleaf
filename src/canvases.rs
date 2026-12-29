@@ -21,6 +21,8 @@
 //! ids/names, live canvas references). Malformed or inconsistent metadata is
 //! reported without modifying any file on disk.
 
+pub mod projects;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
@@ -602,6 +604,12 @@ impl CanvasGraph {
                 state.expected = new_revision.clone();
                 state.generation = state.generation.wrapping_add(1);
                 self.record_revision(new_revision.clone());
+                if current != new_revision && self.record_recovery(bytes).is_err() {
+                    return Ok(GraphCommit::CommittedWithWarning {
+                        revision: new_revision,
+                        warning: "The graph was saved, but Aero could not update its recovery history. Check project settings and available space.".into(),
+                    });
+                }
                 Ok(GraphCommit::Committed {
                     revision: new_revision,
                 })
