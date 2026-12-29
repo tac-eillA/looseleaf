@@ -343,9 +343,6 @@ pub struct AeroApp {
     picker: Option<Entity<Picker>>,
     library_after_picker: Option<Box<library::Library>>,
     picker_sub: Option<Subscription>,
-    /// The model picker was opened by Dictate when no model was selected;
-    /// choosing a model proceeds to Dictate instead of staying on the tab.
-    dictate_after_picker: bool,
     dictate: Option<Entity<Dictate>>,
     dictate_sub: Option<Subscription>,
     /// Exact graph snapshot the open Dictate entity started from. An Apply is
@@ -547,7 +544,6 @@ impl AeroApp {
             picker: None,
             library_after_picker: None,
             picker_sub: None,
-            dictate_after_picker: false,
             dictate: None,
             dictate_sub: None,
             dictate_base: None,
@@ -1071,6 +1067,15 @@ impl AeroApp {
     }
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker_inner(false, window, cx);
+    }
+
+    fn open_picker_inner(
+        &mut self,
+        from_dictate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Recover from any stale picker entity/subscription before checking
         // whether a picker can open, so the model chip can never wedge.
         self.repair_picker_state();
@@ -1089,7 +1094,7 @@ impl AeroApp {
             self.rail_dialog_open(cx),
             self.modal.is_some(),
             self.is_running(),
-            self.is_dictating(),
+            self.is_dictating() && !from_dictate,
             self.is_action_busy(),
             selection_running,
             self.build_preview_pending,
@@ -1112,7 +1117,6 @@ impl AeroApp {
             }
             PickerGate::Open => {}
         }
-        self.dictate_after_picker = false;
         self.selection_after_picker = false;
         self.action_after_picker = None;
         self.workspace_menu_open = false;
@@ -1137,11 +1141,9 @@ impl AeroApp {
     fn on_picker_event(&mut self, event: &PickerEvent, cx: &mut Context<Self>) {
         match event {
             PickerEvent::Selected(model, local) => {
-                let open_dictate = self.dictate_after_picker;
                 let resume_selection = self.selection_after_picker;
                 let selection_entity = self.selection.clone();
                 let resume_action = self.action_after_picker.take();
-                self.dictate_after_picker = false;
                 self.selection_after_picker = false;
                 self.model = model.clone();
                 self.local = local.clone();
@@ -1161,8 +1163,11 @@ impl AeroApp {
                         }
                     });
                     self.refocus_active_panel(cx);
-                } else if open_dictate {
-                    self.open_dictate_deferred(cx);
+                } else if let Some(dictate) = self.dictate.clone() {
+                    dictate.update(cx, |panel, cx| {
+                        panel.set_model(model.clone(), local.clone(), cx)
+                    });
+                    self.refocus_active_panel(cx);
                 } else if let Some(action_id) = resume_action {
                     self.defer_to_window(cx, move |app, window, cx| {
                         app.begin_run_action(action_id, window, cx);
@@ -1172,7 +1177,6 @@ impl AeroApp {
                 }
             }
             PickerEvent::Close => {
-                self.dictate_after_picker = false;
                 let had_selection = self.selection.is_some();
                 let was_resuming_selection = self.selection_after_picker;
                 let had_pending_action = self.action_after_picker.take().is_some();
@@ -1247,7 +1251,6 @@ impl AeroApp {
         self.library_after_picker = None;
         self.picker_sub = None;
         self.picker = None;
-        self.dictate_after_picker = false;
         self.selection_after_picker = false;
         self.action_after_picker = None;
     }
@@ -1265,6 +1268,8 @@ impl AeroApp {
             PickerRepair::ResetPickerView => {
                 self.view = if self.selection.is_some() {
                     MainView::Selection
+                } else if self.dictate.is_some() {
+                    MainView::Dictate
                 } else {
                     MainView::Tab(self.return_tab)
                 };
@@ -1282,14 +1287,14 @@ impl AeroApp {
         if self.view == MainView::Picker {
             self.view = if self.selection.is_some() {
                 MainView::Selection
+            } else if self.dictate.is_some() {
+                MainView::Dictate
             } else {
-                self.dictate_after_picker = false;
                 MainView::Tab(self.return_tab)
             };
         }
         self.picker = None;
         self.picker_sub = None;
-        self.dictate_after_picker = false;
         self.selection_after_picker = false;
         self.action_after_picker = None;
         self.focus_active_panel(cx);
@@ -1299,20 +1304,6 @@ impl AeroApp {
 
     fn is_dictating(&self) -> bool {
         self.dictate.is_some() || self.view == MainView::Dictate
-    }
-
-    /// Run an app-side action that needs a `Window` after the entity event
-    /// callback that requested it has finished (picker entity callbacks
-    /// receive no `Window`).
-    fn open_dictate_deferred(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.window_handle {
-            let entity = cx.entity();
-            let _ = handle.update(cx, move |_root, window, cx| {
-                window.defer(cx, move |window, cx| {
-                    entity.update(cx, |app, cx| app.open_dictate(window, cx));
-                });
-            });
-        }
     }
 
     /// Open the dedicated central Dictate entity. No workspace is required:
@@ -1360,18 +1351,6 @@ impl AeroApp {
             );
             return;
         }
-        if self.model.id.trim().is_empty() {
-            self.model_attention = true;
-            self.open_picker(window, cx);
-            if self.view == MainView::Picker {
-                self.dictate_after_picker = true;
-                self.info(
-                    "Choose a model for Dictate. Cancel returns to the graph without changing it.",
-                    cx,
-                );
-            }
-            return;
-        }
         self.workspace_menu_open = false;
         if let MainView::Tab(tab) = self.view {
             self.return_tab = tab;
@@ -1380,7 +1359,8 @@ impl AeroApp {
         let model = self.model.clone();
         let local = self.local.clone();
         let source_graph = base_graph.clone();
-        let dictate = cx.new(|cx| Dictate::new(model, local, source_graph, window, cx));
+        let dictate =
+            cx.new(|cx| Dictate::new(model, local, source_graph, self.store.clone(), window, cx));
         let sub = cx.subscribe(&dictate, |this, _dictate, event: &DictateEvent, cx| {
             this.on_dictate_event(event, cx);
         });
@@ -1393,6 +1373,13 @@ impl AeroApp {
 
     fn on_dictate_event(&mut self, event: &DictateEvent, cx: &mut Context<Self>) {
         match event {
+            DictateEvent::ChooseModel => {
+                self.defer_to_window(cx, |app, window, cx| {
+                    if app.view == MainView::Dictate && app.dictate.is_some() {
+                        app.open_picker_inner(true, window, cx);
+                    }
+                });
+            }
             DictateEvent::Apply(graph) => {
                 if self.view != MainView::Dictate || self.dictate.is_none() {
                     if let Some(dictate) = &self.dictate {
@@ -1522,7 +1509,6 @@ impl AeroApp {
         let dictate = self.dictate.take();
         drop(dictate);
         self.dictate_base = None;
-        self.dictate_after_picker = false;
         if self.view == MainView::Dictate {
             self.view = MainView::Tab(self.return_tab);
             self.focus_active_panel(cx);
@@ -1930,7 +1916,9 @@ impl AeroApp {
                 input.update(cx, |input, cx| input.focus(window, cx));
             }
             MainView::Dictate if self.dictate.is_some() => {
-                // Dictate owns keyboard focus while it is open.
+                if let Some(dictate) = self.dictate.clone() {
+                    dictate.update(cx, |panel, cx| panel.focus_transcript(window, cx));
+                }
             }
             MainView::Selection if self.selection.is_some() => {
                 if let Some(selection) = self.selection.clone() {
@@ -2799,7 +2787,7 @@ impl AeroApp {
         // Dropping Dictate immediately cancels a live recording asynchronously
         // and synchronously signals its worker flags and proposal handle; any
         // proposal already received is not applied.
-        if self.is_dictating() || self.dictate_after_picker {
+        if self.is_dictating() {
             self.close_dictate_for_exit(cx);
         }
         // Dropping Selection cancels its crop renderer/model run and releases

@@ -30,6 +30,8 @@ use std::time::{Duration, Instant};
 
 use aero::proposal;
 use aero::recording::{Clip, Recording};
+use aero::speech::{SpeechModel, SpeechSettings};
+use aero::store::Store;
 use anyhow::anyhow;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle,
@@ -67,6 +69,8 @@ fn proposal_poll_budget_reached(processed_events: usize, processed_bytes: usize)
 
 /// Result of the Dictate panel.
 pub enum DictateEvent {
+    /// Pick a graph model without sending or discarding the local transcript.
+    ChooseModel,
     /// Apply this complete graph as one undoable edit, then close the panel.
     Apply(crate::graph::Graph),
     /// Close or Cancel was pressed; the graph is untouched.
@@ -177,7 +181,7 @@ pub struct Dictate {
 
     // Capture.
     recording: Option<Recording>,
-    mic_start_job: Option<JobSlot<anyhow::Result<Recording>>>,
+    mic_start_job: Option<JobSlot<anyhow::Result<jobs::StartedMic>>>,
     mic_stop_job: Option<JobSlot<anyhow::Result<Clip>>>,
     wav_job: Option<WavJob>,
     audio: Option<AudioSource>,
@@ -188,8 +192,12 @@ pub struct Dictate {
     last_elapsed: Duration,
 
     // Local speech backend.
+    store: Option<Store>,
+    settings: SpeechSettings,
+    live: Option<jobs::LiveJob>,
+    live_text: String,
     speech: SpeechState,
-    status_job: Option<JobSlot<Result<String, String>>>,
+    status_job: Option<JobSlot<jobs::SpeechCheck>>,
     status_started: Option<Instant>,
     provision_job: Option<JobSlot<Result<(), String>>>,
     provision_started: Option<Instant>,
@@ -230,6 +238,7 @@ impl Dictate {
         model: Model,
         local: LocalConfig,
         existing: Graph,
+        store: Option<Store>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -259,6 +268,13 @@ impl Dictate {
             level: 0.0,
             peak: 0.0,
             last_elapsed: Duration::ZERO,
+            store,
+            settings: SpeechSettings {
+                model: SpeechModel::Parakeet,
+                cpu_only: false,
+            },
+            live: None,
+            live_text: String::new(),
             speech: SpeechState::Checking,
             status_job: None,
             status_started: None,
@@ -291,7 +307,7 @@ impl Dictate {
         this._subscriptions.push(sub);
 
         transcript_input.update(cx, |input, cx| input.focus(window, cx));
-        this.start_status_check(window, cx);
+        this.check_speech(None, false, window, cx);
         cx.notify();
         this
     }
@@ -342,6 +358,9 @@ impl Dictate {
     }
 
     fn set_stage(&mut self, stage: Stage) {
+        if self.stage == Stage::Recording && stage != Stage::StoppingMic {
+            self.discard_live();
+        }
         self.stage = stage;
         self.stage_started = Instant::now();
     }
@@ -406,7 +425,15 @@ impl Dictate {
         self.shutdown_work_inner(false);
     }
 
+    fn discard_live(&mut self) {
+        if let Some(job) = self.live.take() {
+            job.cancel();
+        }
+        self.live_text.clear();
+    }
+
     fn shutdown_work_inner(&mut self, sync_recording: bool) {
+        self.discard_live();
         if let Some(recording) = self.recording.take() {
             if sync_recording {
                 recording.cancel();
@@ -458,12 +485,43 @@ impl Dictate {
     // Local speech backend
     // -----------------------------------------------------------------------
 
+    fn select_speech(
+        &mut self,
+        settings: SpeechSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_capture()
+            || self.status_job.is_some()
+            || self.provision_job.is_some()
+            || self.settings == settings
+        {
+            return;
+        }
+        self.speech_error = None;
+        self.notice = None;
+        self.settings = settings;
+        self.audio_failure = None;
+        self.auto_transcribe = self.audio.is_some();
+        self.check_speech(Some(settings), true, window, cx);
+    }
+
     fn start_status_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_speech(Some(self.settings), false, window, cx);
+    }
+
+    fn check_speech(
+        &mut self,
+        settings: Option<SpeechSettings>,
+        save: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.status_job.is_some() {
             return;
         }
         self.speech = SpeechState::Checking;
-        match jobs::spawn_speech_status() {
+        match jobs::spawn_speech_status(self.store.clone(), settings, save) {
             Ok(slot) => {
                 self.status_job = Some(slot);
                 self.status_started = Some(Instant::now());
@@ -494,7 +552,7 @@ impl Dictate {
         self.notice = None;
         self.escape_armed_at = None;
         self.provision_cancelling = false;
-        match jobs::spawn_speech_provision() {
+        match jobs::spawn_speech_provision(self.settings) {
             Ok(slot) => {
                 self.provision_job = Some(slot);
                 self.provision_started = Some(Instant::now());
@@ -550,12 +608,16 @@ impl Dictate {
     }
 
     fn start_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_capture() {
+        if !self.can_capture() || self.status_job.is_some() {
             return;
         }
         self.reset_for_new_audio();
         self.set_stage(Stage::Editing);
-        match jobs::spawn_mic_start() {
+        self.transcribe_base = self.transcript(cx).trim().to_string();
+        match jobs::spawn_mic_start(
+            self.settings.model == SpeechModel::Parakeet
+                && matches!(self.speech, SpeechState::Ready(_)),
+        ) {
             Ok(slot) => {
                 self.mic_start_job = Some(slot);
                 self.set_stage(Stage::StartingMic);
@@ -684,7 +746,8 @@ impl Dictate {
             }
             SpeechState::NotReady(detail) => {
                 self.auto_transcribe = true;
-                self.audio_failure = Some(logic::speech_not_ready_failure(detail));
+                self.audio_failure =
+                    Some(logic::speech_not_ready_failure(detail, self.settings.model));
                 cx.notify();
                 return;
             }
@@ -699,7 +762,12 @@ impl Dictate {
             Some(AudioSource::Clip { clip, .. }) => Some(Arc::clone(clip)),
             _ => None,
         };
-        match jobs::spawn_transcribe(path, owner) {
+        let live = self.live.take().and_then(|job| job.finish(owner.clone()?));
+        let spawned = match live {
+            Some(slot) => Ok(slot),
+            None => jobs::spawn_transcribe(self.settings, path, owner),
+        };
+        match spawned {
             Ok(slot) => {
                 self.transcribe_job = Some(slot);
                 self.set_stage(Stage::Transcribing);
@@ -729,6 +797,7 @@ impl Dictate {
     /// Cancel transcription immediately, discard the audio, and invalidate the
     /// worker's eventual result by dropping its channel.
     fn cancel_transcription(&mut self, cx: &mut Context<Self>) {
+        self.discard_live();
         if let Some(slot) = self.transcribe_job.take() {
             slot.cancel();
         }
@@ -745,6 +814,13 @@ impl Dictate {
     // Model proposal
     // -----------------------------------------------------------------------
 
+    pub fn set_model(&mut self, model: Model, local: LocalConfig, cx: &mut Context<Self>) {
+        self.model = model;
+        self.local = local;
+        self.set_notice("Review the transcript, then press Generate graph to send it.");
+        cx.notify();
+    }
+
     fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.applied || !matches!(self.stage, Stage::Editing | Stage::Reviewing) {
             return;
@@ -756,6 +832,10 @@ impl Dictate {
             );
             self.escape_armed_at = None;
             cx.notify();
+            return;
+        }
+        if self.model.id.trim().is_empty() {
+            cx.emit(DictateEvent::ChooseModel);
             return;
         }
         self.proposal = None;
@@ -820,7 +900,7 @@ impl Dictate {
         }
     }
 
-    fn focus_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transcript_input
             .update(cx, |input, cx| input.focus(window, cx));
         self.escape_armed_at = None;
@@ -903,6 +983,7 @@ impl Dictate {
     /// Cancel the active foreground operation without closing the panel.
     /// Returns `true` when something was cancelled.
     fn cancel_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.discard_live();
         match self.stage {
             Stage::StartingMic => {
                 if let Some(slot) = self.mic_start_job.take() {
@@ -1031,7 +1112,13 @@ impl Dictate {
     fn poll_speech_status(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let outcome = match &self.status_job {
             Some(slot) => match slot.rx.try_recv() {
-                Ok(result) => Some(result),
+                Ok(check) => {
+                    self.settings = check.settings;
+                    if let Some(warning) = check.warning {
+                        self.notice = Some(warning);
+                    }
+                    Some(check.status)
+                }
                 Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => Some(Err(
                     "The speech engine check stopped unexpectedly. Press Recheck to try again."
@@ -1076,8 +1163,8 @@ impl Dictate {
             Ok(()) => {
                 self.speech_error = None;
                 self.set_notice(format!(
-                    "Speech model installed ({}) — local transcription is ready.",
-                    logic::MODEL_DOWNLOAD_SIZE
+                    "Speech model installed ({}). Preparing local transcription…",
+                    self.settings.model.size()
                 ));
                 self.start_status_check(window, cx);
             }
@@ -1085,7 +1172,7 @@ impl Dictate {
                 // The worker has exited and cleaned up its temporary file.
                 self.set_notice(format!(
                     "Speech model download cancelled — no model was installed. You can retry the {} download when ready, or type the transcript below.",
-                    logic::MODEL_DOWNLOAD_SIZE
+                    self.settings.model.size()
                 ));
             }
             Err(err) => {
@@ -1124,14 +1211,17 @@ impl Dictate {
             return false;
         };
         if self.stage != Stage::StartingMic {
-            if let Ok(recording) = outcome {
-                jobs::cancel_recording_async(recording);
+            if let Ok(started) = outcome {
+                jobs::cancel_recording_async(started.recording);
             }
             return false;
         }
         match outcome {
-            Ok(recording) => {
-                self.recording = Some(recording);
+            Ok(started) => {
+                self.live = started
+                    .pcm
+                    .and_then(|pcm| jobs::LiveJob::start(self.settings, pcm).ok());
+                self.recording = Some(started.recording);
                 self.level = 0.0;
                 self.peak = 0.0;
                 self.last_elapsed = Duration::ZERO;
@@ -1153,6 +1243,9 @@ impl Dictate {
             self.set_stage(Stage::Editing);
             return true;
         };
+        if let Some(text) = self.live.as_ref().and_then(jobs::LiveJob::take_preview) {
+            self.live_text = text;
+        }
         let raw = recording.level().clamp(0.0, 1.0);
         // Fast attack, gentler decay keeps the meter readable without lag.
         let smoothed = if raw >= self.level {
@@ -1199,9 +1292,7 @@ impl Dictate {
                     clip: Arc::new(clip),
                     seconds,
                 });
-                // Snapshot the transcript at the moment the audio is first
-                // held, not when speech becomes ready later.
-                self.transcribe_base = self.transcript(cx).trim().to_string();
+
                 self.audio_failure = None;
                 self.auto_transcribe = false;
                 self.set_stage(Stage::Editing);
@@ -1209,6 +1300,7 @@ impl Dictate {
             }
             Err(err) => {
                 self.set_stage(Stage::Editing);
+                self.discard_live();
                 self.audio_failure = Some(logic::explain_recording_error(&format!("{err:#}")));
             }
         }
@@ -1275,6 +1367,7 @@ impl Dictate {
             None => return false,
         };
         self.transcribe_job = None;
+        self.live_text.clear();
         let Some(outcome) = outcome else {
             return false;
         };
@@ -1329,7 +1422,8 @@ impl Dictate {
                 // Only a genuinely missing model triggers the install/recheck
                 // path; a corrupt model or missing CLI must not loop a download.
                 let missing_model = logic::speech_issue(&err) == logic::SpeechIssue::ModelMissing;
-                self.audio_failure = Some(logic::explain_transcribe_error(&err));
+                self.audio_failure =
+                    Some(logic::explain_transcribe_error(&err, self.settings.model));
                 if missing_model {
                     // Re-check the engine so the panel offers the download,
                     // then transcribe the held audio automatically once ready.

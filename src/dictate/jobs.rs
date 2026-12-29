@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use aero::agent::CancellationHandle;
 use aero::proposal;
 use aero::recording::{self, Clip, Recording};
-use aero::speech;
+use aero::speech::{SpeechModel, SpeechSettings};
+use aero::store::Store;
 
 use crate::agent::{self, LocalConfig, Model};
 use crate::graph::Graph;
@@ -225,8 +226,13 @@ pub fn cancel_recording_async(recording: Recording) {
     let _ = spawn_tracked("aero-dictate-cancel", None, move || recording.cancel());
 }
 
-pub fn spawn_mic_start() -> std::io::Result<JobSlot<anyhow::Result<Recording>>> {
-    spawn_job("aero-dictate-mic-start", |cancel| {
+pub struct StartedMic {
+    pub recording: Recording,
+    pub pcm: Option<std::fs::File>,
+}
+
+pub fn spawn_mic_start(stream: bool) -> std::io::Result<JobSlot<anyhow::Result<StartedMic>>> {
+    spawn_job("aero-dictate-mic-start", move |cancel| {
         if cancel.load(Ordering::SeqCst) {
             anyhow::bail!("cancelled");
         }
@@ -235,7 +241,8 @@ pub fn spawn_mic_start() -> std::io::Result<JobSlot<anyhow::Result<Recording>>> 
             recording.cancel();
             anyhow::bail!("cancelled");
         }
-        Ok(recording)
+        let pcm = stream.then(|| recording.live_pcm().ok()).flatten();
+        Ok(StartedMic { recording, pcm })
     })
 }
 
@@ -259,7 +266,7 @@ pub fn spawn_mic_stop(recording: Recording) -> std::io::Result<JobSlot<anyhow::R
 /// 16 kHz mono 16-bit PCM, truncation rejected) and return its duration.
 pub fn spawn_wav_inspect(path: PathBuf) -> std::io::Result<JobSlot<Result<WavInfo, String>>> {
     spawn_job("aero-dictate-wav", move |_cancel| {
-        speech::wav_duration(&path)
+        aero::speech::wav_duration(&path)
             .map(|duration| WavInfo {
                 duration_secs: duration.as_secs_f64(),
             })
@@ -267,32 +274,102 @@ pub fn spawn_wav_inspect(path: PathBuf) -> std::io::Result<JobSlot<Result<WavInf
     })
 }
 
-pub fn spawn_speech_status() -> std::io::Result<JobSlot<Result<String, String>>> {
-    spawn_job("aero-dictate-speech-status", |_cancel| {
-        speech::status().map_err(|err| format!("{err:#}"))
+pub struct SpeechCheck {
+    pub settings: SpeechSettings,
+    pub status: Result<String, String>,
+    pub warning: Option<String>,
+}
+
+pub fn spawn_speech_status(
+    store: Option<Store>,
+    selected: Option<SpeechSettings>,
+    save: bool,
+) -> io::Result<JobSlot<SpeechCheck>> {
+    spawn_job("aero-dictate-speech-status", move |cancel| {
+        let mut warning = None;
+        let settings = selected.unwrap_or_else(|| {
+            let loaded = store.as_ref().map(Store::load_speech_settings).transpose();
+            match loaded {
+                Ok(value) => value.flatten().unwrap_or_else(SpeechSettings::initial),
+                Err(err) => {
+                    warning = Some(format!("Could not read speech preferences: {err:#}"));
+                    SpeechSettings::initial()
+                }
+            }
+        });
+        if save {
+            warning = match store {
+                Some(store) => store
+                    .save_speech_settings(settings)
+                    .err()
+                    .map(|e| format!("Could not save speech preferences: {e:#}")),
+                None => Some("Speech settings apply to this panel only.".into()),
+            };
+        }
+        let status = settings.prepare(&cancel).map_err(|e| format!("{e:#}"));
+        SpeechCheck {
+            settings,
+            status,
+            warning,
+        }
     })
 }
 
-pub fn spawn_speech_provision() -> std::io::Result<JobSlot<Result<(), String>>> {
-    spawn_job("aero-dictate-speech-install", |cancel| {
-        speech::provision(cancel.as_ref()).map_err(|err| format!("{err:#}"))
+pub fn spawn_speech_provision(settings: SpeechSettings) -> io::Result<JobSlot<Result<(), String>>> {
+    spawn_job("aero-dictate-speech-install", move |cancel| {
+        settings.install(&cancel).map_err(|err| format!("{err:#}"))
     })
 }
 
-/// Transcribe `path` on a worker thread. `owner` keeps a recorded temporary
-/// [`Clip`] alive until `speech::transcribe` has returned — i.e. until the
-/// speech process is fully reaped — so cancellation or panel close never
-/// deletes the WAV out from under a running engine (important on Windows,
-/// where an open file cannot be removed).
+pub struct LiveJob {
+    finish: mpsc::SyncSender<Arc<Clip>>,
+    preview: Arc<Mutex<Option<String>>>,
+    job: JobSlot<Result<String, String>>,
+}
+
+impl LiveJob {
+    pub fn start(settings: SpeechSettings, pcm: std::fs::File) -> io::Result<Self> {
+        debug_assert_eq!(settings.model, SpeechModel::Parakeet);
+        let (finish, rx) = mpsc::sync_channel(1);
+        let preview = Arc::new(Mutex::new(None));
+        let latest = Arc::clone(&preview);
+        let job = spawn_job("aero-dictate-stream", move |cancel| {
+            settings
+                .live(pcm, rx, &cancel, |text| {
+                    // One overwriteable snapshot, never a backlog of partial text.
+                    *latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+                })
+                .map_err(|e| format!("{e:#}"))
+        })?;
+        Ok(Self {
+            finish,
+            preview,
+            job,
+        })
+    }
+
+    pub fn take_preview(&self) -> Option<String> {
+        self.preview.try_lock().ok()?.take()
+    }
+
+    pub fn cancel(self) {
+        self.job.cancel();
+    }
+
+    pub fn finish(self, clip: Arc<Clip>) -> Option<JobSlot<Result<String, String>>> {
+        self.finish.try_send(clip).ok().map(|()| self.job)
+    }
+}
+
 pub fn spawn_transcribe(
+    settings: SpeechSettings,
     path: PathBuf,
     owner: Option<Arc<Clip>>,
-) -> std::io::Result<JobSlot<Result<String, String>>> {
+) -> io::Result<JobSlot<Result<String, String>>> {
     spawn_job("aero-dictate-transcribe", move |cancel| {
-        let _owner = owner;
-        let result = speech::transcribe(&path, cancel.as_ref());
-        // `_owner` drops here, after the engine has exited and been reaped.
-        drop(_owner);
+        let result = settings.transcribe(&path, &cancel);
+        // Keep the validated, temporary recording alive until the decoder returns.
+        drop(owner);
         result.map_err(|err| format!("{err:#}"))
     })
 }

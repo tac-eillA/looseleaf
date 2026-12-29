@@ -22,6 +22,7 @@ use gpui_component::{
 
 use aero::design::{self as d, rgb};
 use aero::recording::MAX_SECONDS;
+use aero::speech::{SpeechModel, SpeechSettings};
 
 use crate::graph::NodeKind;
 use crate::icons::{UiIcon, icon};
@@ -502,7 +503,11 @@ fn pane_header(title: &'static str, right: AnyElement) -> Div {
 impl Dictate {
     fn render_header(&self, cx: &mut Context<Self>, compact: bool) -> Div {
         let gutter = gutter(compact);
-        let model = logic::model_label(&self.model);
+        let model = if self.model.id.trim().is_empty() {
+            "Local only".to_string()
+        } else {
+            logic::model_label(&self.model)
+        };
         let model_dot = if self.model.id.trim().is_empty() {
             d::TERTIARY
         } else {
@@ -695,13 +700,14 @@ impl Dictate {
                         "Generation failed. Review the error in Preview and try again.".to_string(),
                     )
                 } else if self.audio_failure.is_some() {
-                    if matches!(self.speech, SpeechState::NotReady(_)) {
+                    if matches!(&self.speech, SpeechState::NotReady(detail) if logic::speech_requires_download(detail))
+                    {
                         (
                             d::WARNING,
                             d::WARNING,
                             format!(
                                 "Local speech needs a one-time {} model download — or type the transcript below. Audio stays on this device.",
-                                logic::MODEL_DOWNLOAD_SIZE
+                                self.settings.model.size()
                             ),
                         )
                     } else {
@@ -711,6 +717,8 @@ impl Dictate {
                             "Couldn't finish that audio step — see the message beside the transcript, or type below.".to_string(),
                         )
                     }
+                } else if self.model.id.trim().is_empty() {
+                    (d::TERTIARY, d::SECONDARY, "Dictate locally. Choose a graph model only when you want to generate a workflow.".into())
                 } else if self.transcript(cx).trim().is_empty() {
                     (
                         d::TERTIARY,
@@ -728,10 +736,13 @@ impl Dictate {
         }
     }
 
-    fn render_footer(&self, cx: &mut Context<Self>, compact: bool) -> Div {
+    fn render_footer(&self, cx: &mut Context<Self>, compact: bool, stacked: bool) -> Div {
         let mono = mono(cx);
         let gutter = gutter(compact);
-        let (dot, note_color, note) = self.footer_status(cx);
+        let (dot, note_color, mut note) = self.footer_status(cx);
+        if stacked && self.stage == Stage::Recording && !self.live_text.is_empty() {
+            note = format!("Live · {}", self.preview_tail(62));
+        }
         let cancel = action_button("dictate-cancel", "Cancel", Tone::Secondary, !self.applied)
             .debug_selector(|| "dictate-cancel".into())
             .px(px(14.))
@@ -914,7 +925,11 @@ impl Dictate {
 
         let (primary_label, primary_tone, primary_enabled) = match self.stage {
             Stage::Editing | Stage::Reviewing => {
-                ("Start mic".to_string(), Tone::Primary, self.can_capture())
+                if self.status_job.is_some() {
+                    ("Preparing…".to_string(), Tone::Primary, false)
+                } else {
+                    ("Start mic".to_string(), Tone::Primary, self.can_capture())
+                }
             }
             Stage::StartingMic => ("Starting…".to_string(), Tone::Primary, false),
             Stage::Recording => ("Stop & transcribe".to_string(), Tone::Destructive, true),
@@ -1083,7 +1098,10 @@ impl Dictate {
         let model = logic::short_label(&logic::model_label(&self.model), 28);
         let body: AnyElement = match &self.speech {
             SpeechState::Checking => {
-                let elapsed = self.status_started.map(|at| at.elapsed()).unwrap_or_default();
+                let elapsed = self
+                    .status_started
+                    .map(|at| at.elapsed())
+                    .unwrap_or_default();
                 v_flex()
                     .w_full()
                     .min_w(px(0.))
@@ -1108,10 +1126,7 @@ impl Dictate {
                             .line_height(px(17.))
                             .text_color(solid(d::SECONDARY))
                             .whitespace_normal()
-                            .child(format!(
-                                "Looking for the on-device transcription engine ({})… Audio never leaves this machine.",
-                                logic::MODEL_DISPLAY_NAME
-                            )),
+                            .child("Preparing local speech. Audio stays on this device."),
                     )
                     .into_any_element()
             }
@@ -1139,9 +1154,11 @@ impl Dictate {
                         .line_height(px(17.))
                         .text_color(solid(d::SECONDARY))
                         .whitespace_normal()
-                        .child(format!(
-                            "Local transcription on this device. Recordings stay local; only the reviewed transcript goes to {model} after you press Generate."
-                        )),
+                        .child(if self.model.id.trim().is_empty() {
+                            "Audio stays on this device. Only Generate graph sends the reviewed text.".to_string()
+                        } else {
+                            format!("Only the reviewed text goes to {model} when you generate a graph.")
+                        }),
                 )
                 .child(
                     h_flex()
@@ -1163,14 +1180,18 @@ impl Dictate {
                     ),
                     logic::SpeechIssue::ModelCorrupt if routine => (
                         "Speech model needs repair",
-                        "The model file on disk is damaged or the wrong size. Delete it, then press Recheck to download a fresh copy — or set AERO_WHISPER_MODEL.".to_string(),
+                        "The model file on disk is damaged or the wrong size. Move the damaged file aside and press Recheck, or choose another model.".to_string(),
+                    ),
+                    logic::SpeechIssue::Other if routine => (
+                        "Speech engine unavailable",
+                        "Try CPU only, choose another model or press Recheck.".to_string(),
                     ),
                     _ => (
                         "Download the speech model",
                         format!(
                             "{} · {} one-time download. Transcribes locally — recordings stay on this device.",
-                            logic::MODEL_DISPLAY_NAME,
-                            logic::MODEL_DOWNLOAD_SIZE
+                            self.settings.model.name(),
+                            self.settings.model.size()
                         ),
                     ),
                 };
@@ -1212,7 +1233,7 @@ impl Dictate {
                 let can_download = !provision_blocked
                     && (matches!(
                         issue,
-                        logic::SpeechIssue::ModelMissing | logic::SpeechIssue::Other
+                        logic::SpeechIssue::ModelMissing
                     ) || self.speech_error.is_some());
 
                 // Primary actions come before diagnostics so the setup button
@@ -1229,36 +1250,34 @@ impl Dictate {
                     } else {
                         "DOWNLOADING"
                     };
-                    body = body
-                        .child(indeterminate_bar(elapsed, accent))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .justify_between()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .font_family(mono.clone())
-                                        .text_size(px(11.))
-                                        .line_height(px(15.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(solid(if cancelling {
-                                            d::WARNING
-                                        } else {
-                                            d::SUCCESS
-                                        }))
-                                        .child(format!("{label} · {}", logic::fmt_elapsed(elapsed))),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono.clone())
-                                        .text_size(px(11.))
-                                        .line_height(px(15.))
-                                        .text_color(solid(d::TERTIARY))
-                                        .child(logic::MODEL_DOWNLOAD_SIZE),
-                                ),
-                        );
+                    body = body.child(indeterminate_bar(elapsed, accent)).child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(px(11.))
+                                    .line_height(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(solid(if cancelling {
+                                        d::WARNING
+                                    } else {
+                                        d::SUCCESS
+                                    }))
+                                    .child(format!("{label} · {}", logic::fmt_elapsed(elapsed))),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(px(11.))
+                                    .line_height(px(15.))
+                                    .text_color(solid(d::TERTIARY))
+                                    .child(self.settings.model.size()),
+                            ),
+                    );
                     // The job stays owned until its worker exits; the button
                     // is inert while cancelling so no second install can start.
                     let cancel_button = action_button(
@@ -1274,11 +1293,9 @@ impl Dictate {
                     .debug_selector(|| "dictate-provision-cancel".into())
                     .px(px(10.))
                     .when(!cancelling, |button| {
-                        button.on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| {
-                                this.cancel_provision(cx);
-                            },
-                        ))
+                        button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.cancel_provision(cx);
+                        }))
                     });
                     body = body.child(cancel_button);
                 } else if self.status_job.is_some() {
@@ -1294,7 +1311,7 @@ impl Dictate {
                         body = body.child(
                             action_button(
                                 "dictate-provision",
-                                format!("Download model · {}", logic::MODEL_DOWNLOAD_SIZE),
+                                format!("Download model · {}", self.settings.model.size()),
                                 Tone::Primary,
                                 true,
                             )
@@ -1302,9 +1319,11 @@ impl Dictate {
                             .w_full()
                             .h(px(if compact { 28. } else { d::BUTTON_HEIGHT }))
                             .px(px(8.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.provision_speech(window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.provision_speech(window, cx);
+                                },
+                            )),
                         );
                     }
                     body = body.child(
@@ -1318,9 +1337,11 @@ impl Dictate {
                             .debug_selector(|| "dictate-speech-recheck".into())
                             .h(px(if compact { 28. } else { d::BUTTON_HEIGHT }))
                             .px(px(10.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.recheck_speech(window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.recheck_speech(window, cx);
+                                },
+                            )),
                         ),
                     );
                 }
@@ -1340,7 +1361,136 @@ impl Dictate {
             }
         };
 
-        v_flex().w_full().min_w(px(0.)).flex_shrink_0().child(body)
+        let can_change =
+            self.can_capture() && self.status_job.is_none() && self.provision_job.is_none();
+        let mut controls = v_flex().w_full().gap(px(4.)).flex_shrink_0();
+        for (id, model, label) in [
+            (
+                "speech-parakeet",
+                SpeechModel::Parakeet,
+                "Parakeet · Live English",
+            ),
+            (
+                "speech-whisper",
+                SpeechModel::Whisper,
+                "Whisper · Multilingual",
+            ),
+            ("speech-cli", SpeechModel::WhisperCli, "Whisper CLI · CPU"),
+        ] {
+            let selected = self.settings.model == model;
+            let settings = SpeechSettings {
+                model,
+                ..self.settings
+            };
+            controls = controls.child(
+                action_button(
+                    id,
+                    label,
+                    if selected {
+                        Tone::Selected
+                    } else {
+                        Tone::Quiet
+                    },
+                    can_change || selected,
+                )
+                .justify_start()
+                .w_full()
+                .px(px(8.))
+                .h(px(27.))
+                .text_size(px(11.5))
+                .when(can_change && !selected, |b| {
+                    b.on_click(
+                        cx.listener(move |this, _, w, cx| this.select_speech(settings, w, cx)),
+                    )
+                }),
+            );
+        }
+        if self.settings.model != SpeechModel::WhisperCli {
+            let mut devices = h_flex().w_full().gap(px(4.)).mt(px(3.));
+            for (id, cpu_only, label) in [
+                ("speech-auto", false, "Auto"),
+                ("speech-cpu", true, "CPU only"),
+            ] {
+                let selected = self.settings.cpu_only == cpu_only;
+                let settings = SpeechSettings {
+                    cpu_only,
+                    ..self.settings
+                };
+                devices = devices.child(
+                    action_button(
+                        id,
+                        label,
+                        if selected {
+                            Tone::Selected
+                        } else {
+                            Tone::Secondary
+                        },
+                        can_change || selected,
+                    )
+                    .flex_1()
+                    .px(px(4.))
+                    .h(px(26.))
+                    .text_size(px(11.5))
+                    .when(can_change && !selected, |b| {
+                        b.on_click(
+                            cx.listener(move |this, _, w, cx| this.select_speech(settings, w, cx)),
+                        )
+                    }),
+                );
+            }
+            controls = controls.child(devices);
+        }
+        v_flex()
+            .w_full()
+            .min_w(px(0.))
+            .flex_shrink_0()
+            .gap(px(10.))
+            .child(controls)
+            .child(body)
+    }
+
+    fn preview_tail(&self, limit: usize) -> String {
+        let tail = self
+            .live_text
+            .char_indices()
+            .rev()
+            .nth(limit - 1)
+            .map_or(0, |(i, _)| i);
+        format!(
+            "{}{}",
+            if tail > 0 { "…" } else { "" },
+            &self.live_text[tail..]
+        )
+    }
+
+    fn live_preview(&self) -> Div {
+        v_flex()
+            .w_full()
+            .min_w(px(0.))
+            .flex_shrink_0()
+            .gap(px(4.))
+            .p(px(10.))
+            .rounded(px(d::RADIUS_CONTROL))
+            .bg(solid(d::SUNKEN))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(solid(d::ACCENT_TEXT))
+                    .child("Live preview"),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .whitespace_normal()
+                    .text_color(solid(d::TEXT))
+                    .child(if self.live_text.is_empty() {
+                        "Listening…".to_string()
+                    } else {
+                        self.preview_tail(200)
+                    }),
+            )
     }
 
     fn render_left(&self, cx: &mut Context<Self>, compact: bool) -> Div {
@@ -1581,6 +1731,10 @@ impl Dictate {
                 .min_w(px(0.))
                 .w_full()
                 .p(px(inset))
+                .gap(px(8.))
+                .when(self.live.is_some() || !self.live_text.is_empty(), |d| {
+                    d.child(self.live_preview())
+                })
                 .child(field),
         );
         if let Some(card) = self.render_audio_failure(cx) {
@@ -1668,7 +1822,7 @@ impl Dictate {
             actions = actions.child(
                 action_button(
                     "dictate-failure-install",
-                    format!("Download model · {}", logic::MODEL_DOWNLOAD_SIZE),
+                    format!("Download model · {}", self.settings.model.size()),
                     Tone::Secondary,
                     true,
                 )
@@ -1698,6 +1852,9 @@ impl Dictate {
                 Stage::Generating => ("Stop generating", Tone::Destructive, true),
                 Stage::Transcribing => ("Cancel transcription", Tone::Destructive, true),
                 Stage::Reviewing => ("Regenerate graph", Tone::Primary, has_text),
+                Stage::Editing if self.model.id.trim().is_empty() => {
+                    ("Choose graph model", Tone::Primary, has_text)
+                }
                 Stage::Editing => ("Generate graph", Tone::Primary, has_text),
                 _ => ("Generate graph", Tone::Primary, false),
             }
@@ -2510,7 +2667,10 @@ impl Dictate {
                 .px(px(gutter(compact)))
                 .py(px(gap)),
             )
-            .child(self.render_footer(cx, compact).w(viewport.width))
+            .child(
+                self.render_footer(cx, compact, stack.is_some())
+                    .w(viewport.width),
+            )
     }
 }
 

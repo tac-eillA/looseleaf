@@ -8,10 +8,7 @@ use std::time::Duration;
 use crate::agent::{Model, Source};
 use crate::graph::{Graph, NodeKind};
 
-/// One-time download size of the local speech model, shown on the setup button.
-pub const MODEL_DOWNLOAD_SIZE: &str = "574 MB";
-/// Human name of the bundled local speech model.
-pub const MODEL_DISPLAY_NAME: &str = "Whisper large-v3-turbo";
+use aero::speech::SpeechModel;
 /// The WAV format aero records and imports.
 pub const CANONICAL_FORMAT_LABEL: &str = "16 kHz · mono · 16-bit PCM";
 /// Hard cap on streamed model reply bytes. Matches `proposal`'s own response
@@ -164,10 +161,7 @@ pub fn speech_issue(detail: &str) -> SpeechIssue {
 
 /// Whether the setup button should offer the model download for this status.
 pub fn speech_requires_download(detail: &str) -> bool {
-    matches!(
-        speech_issue(detail),
-        SpeechIssue::ModelMissing | SpeechIssue::Other
-    )
+    matches!(speech_issue(detail), SpeechIssue::ModelMissing)
 }
 
 /// Whether a speech error looks like the model simply is not installed yet.
@@ -278,20 +272,27 @@ fn engine_missing_failure(detail: &str) -> Failure {
 fn model_corrupt_failure(detail: &str) -> Failure {
     Failure::new(
         "Speech model needs repair",
-        "The speech model on this device is damaged or the wrong size, so aero won't overwrite it. Delete the file and press Recheck to download a fresh copy, or point AERO_WHISPER_MODEL at a compatible model. You can also type the transcript below.",
+        "The speech model on this device is damaged or the wrong size, so aero won't overwrite it. Delete the file and press Recheck to download a fresh copy, or select another speech model. You can also type the transcript below.",
         Some(detail.to_string()),
     )
 }
 
 /// Shown when local transcription is requested before the model is installed.
-pub fn speech_not_ready_failure(detail: &str) -> Failure {
+pub fn speech_not_ready_failure(detail: &str, model: SpeechModel) -> Failure {
     match speech_issue(detail) {
         SpeechIssue::EngineMissing => engine_missing_failure(detail),
         SpeechIssue::ModelCorrupt => model_corrupt_failure(detail),
-        SpeechIssue::ModelMissing | SpeechIssue::Other => Failure::new(
+        SpeechIssue::Other => Failure::new(
+            "Speech engine unavailable",
+            "Try CPU only, choose another model or press Recheck.",
+            Some(detail.into()),
+        ),
+        SpeechIssue::ModelMissing => Failure::new(
             "Download the local speech model",
             format!(
-                "Local transcription needs a one-time {MODEL_DOWNLOAD_SIZE} {MODEL_DISPLAY_NAME} download. Recordings stay on this device — once the model is installed, this audio is transcribed automatically."
+                "Local transcription needs a one-time {} {} download. Recordings stay on this device — once the model is installed, this audio is transcribed automatically.",
+                model.size(),
+                model.name()
             ),
             Some(detail.to_string()),
         ),
@@ -299,7 +300,7 @@ pub fn speech_not_ready_failure(detail: &str) -> Failure {
 }
 
 /// Explain a failed local transcription attempt.
-pub fn explain_transcribe_error(error: &str) -> Failure {
+pub fn explain_transcribe_error(error: &str, model: SpeechModel) -> Failure {
     match speech_issue(error) {
         SpeechIssue::EngineMissing => return engine_missing_failure(error),
         SpeechIssue::ModelCorrupt => return model_corrupt_failure(error),
@@ -307,7 +308,8 @@ pub fn explain_transcribe_error(error: &str) -> Failure {
             return Failure::new(
                 "Download the local speech model",
                 format!(
-                    "The speech model isn't ready on this device. Download it once ({MODEL_DOWNLOAD_SIZE}); transcription then runs locally and your audio stays on this device."
+                    "The speech model isn't ready on this device. Download it once ({}). Transcription then runs locally and your audio stays on this device.",
+                    model.size()
                 ),
                 Some(error.to_string()),
             );
@@ -849,18 +851,27 @@ mod tests {
         let short = explain_recording_error("recording too short");
         assert!(short.title.contains("too short"));
 
-        let format = explain_transcribe_error("WAV must be 16 kHz mono 16-bit PCM");
+        let format = explain_transcribe_error(
+            "WAV must be 16 kHz mono 16-bit PCM",
+            SpeechModel::WhisperCli,
+        );
         assert!(format.title.contains("can't be transcribed"));
-        let missing = explain_transcribe_error("model file not found; run provision");
+        let missing = explain_transcribe_error(
+            "model file not found; run provision",
+            SpeechModel::WhisperCli,
+        );
         assert!(missing.title.contains("speech model"));
-        assert!(missing.message.contains(MODEL_DOWNLOAD_SIZE));
-        let other = explain_transcribe_error("backend crashed");
+        assert!(missing.message.contains(SpeechModel::WhisperCli.size()));
+        let other = explain_transcribe_error("backend crashed", SpeechModel::WhisperCli);
         assert!(other.title.contains("transcription failed"));
-        let timeout = explain_transcribe_error("speech recognition timed out after 600 seconds");
+        let timeout = explain_transcribe_error(
+            "speech recognition timed out after 600 seconds",
+            SpeechModel::WhisperCli,
+        );
         assert!(timeout.title.contains("timed out"));
 
-        let not_ready = speech_not_ready_failure("not installed");
-        assert!(not_ready.message.contains(MODEL_DOWNLOAD_SIZE));
+        let not_ready = speech_not_ready_failure("not installed", SpeechModel::WhisperCli);
+        assert!(not_ready.message.contains(SpeechModel::WhisperCli.size()));
         assert!(not_ready.message.contains("stay on this device"));
 
         let excerpt = reply_excerpt("  first line\n\nsecond   line  ");
@@ -874,7 +885,13 @@ mod tests {
         let cli_only = "Speech-to-text is not ready: whisper-cli was not found. Place whisper-cli next to the aero executable";
         assert_eq!(speech_issue(cli_only), SpeechIssue::EngineMissing);
         assert!(!speech_requires_download(cli_only));
-        let engine = speech_not_ready_failure(cli_only);
+        assert!(!speech_requires_download(
+            "Warm up the speech model: backend failed"
+        ));
+        assert!(speech_requires_download(
+            "Speech model is not installed at /tmp/example.gguf"
+        ));
+        let engine = speech_not_ready_failure(cli_only, SpeechModel::WhisperCli);
         assert!(engine.title.contains("engine not found"));
         assert!(engine.message.contains("Recheck"));
 
@@ -883,23 +900,27 @@ mod tests {
         let bad_override = "Speech-to-text is not ready: AERO_WHISPER_CLI is set to /missing/whisper-cli but that is not an executable file";
         assert_eq!(speech_issue(bad_override), SpeechIssue::EngineMissing);
         assert!(!speech_requires_download(bad_override));
-        let bad_override_engine = speech_not_ready_failure(bad_override);
+        let bad_override_engine = speech_not_ready_failure(bad_override, SpeechModel::WhisperCli);
         assert!(bad_override_engine.title.contains("engine not found"));
         assert!(bad_override_engine.message.contains("Recheck"));
 
         let missing = "Speech-to-text is not ready: speech model is not installed at /data/models/ggml-large-v3-turbo-q5_0.bin (Whisper large-v3-turbo Q5_0, 574041195 bytes) or next to the application executable. Install it with provision()";
         assert_eq!(speech_issue(missing), SpeechIssue::ModelMissing);
         assert!(speech_requires_download(missing));
-        let missing_failure = speech_not_ready_failure(missing);
+        let missing_failure = speech_not_ready_failure(missing, SpeechModel::WhisperCli);
         assert!(missing_failure.title.contains("Download"));
-        assert!(missing_failure.message.contains(MODEL_DOWNLOAD_SIZE));
+        assert!(
+            missing_failure
+                .message
+                .contains(SpeechModel::WhisperCli.size())
+        );
 
         // Wrong-sized existing model: aero refuses to overwrite it, so a
         // download retry cannot succeed and must not be offered.
         let wrong_size = "Speech-to-text is not ready: speech model at /home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin has 100 bytes, expected 574041195 bytes for Whisper large-v3-turbo Q5_0; refusing to overwrite it. Remove the file manually or set AERO_WHISPER_MODEL";
         assert_eq!(speech_issue(wrong_size), SpeechIssue::ModelCorrupt);
         assert!(!speech_requires_download(wrong_size));
-        let repair = speech_not_ready_failure(wrong_size);
+        let repair = speech_not_ready_failure(wrong_size, SpeechModel::WhisperCli);
         assert!(repair.title.contains("repair"));
         assert!(repair.message.contains("won't overwrite"));
         assert!(repair.message.contains("Remove") || repair.message.contains("Delete"));
@@ -908,9 +929,13 @@ mod tests {
         let bad_hash = "speech model at /home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin is corrupt or failed integrity verification (/home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin failed SHA-256 verification (expected 3942..., got 0000...)); refusing to overwrite it. Remove the corrupt file manually and reinstall the model with provision(), or set AERO_WHISPER_MODEL to a valid local model";
         assert_eq!(speech_issue(bad_hash), SpeechIssue::ModelCorrupt);
         assert!(!looks_like_missing_model(bad_hash));
-        let bad_hash_failure = explain_transcribe_error(bad_hash);
+        let bad_hash_failure = explain_transcribe_error(bad_hash, SpeechModel::WhisperCli);
         assert!(bad_hash_failure.title.contains("repair"));
-        assert!(!bad_hash_failure.message.contains(MODEL_DOWNLOAD_SIZE));
+        assert!(
+            !bad_hash_failure
+                .message
+                .contains(SpeechModel::WhisperCli.size())
+        );
 
         // A WAV that is not a regular file is not a corrupt speech model.
         let wav_not_file = "speech audio /tmp/notes.wav is not a regular file";
