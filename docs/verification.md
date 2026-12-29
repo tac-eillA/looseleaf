@@ -29,12 +29,22 @@ AERO_NATIVE_UI_SMOKE=1 python3 tests/native_ui/run_smoke.py --binary target/rele
 
 The runner creates a private Xvfb display, workspace and data directory.
 It resizes the actual window to 520 × 420, 1000 × 720 and 1320 × 860. It
-checks fresh setup, Home on restart, command search and tour replay before
-opening an existing profile. It then checks appearance, focus, the tool
-wheel, drawing and capture, canvas
+checks Shift and box selection, group movement, duplicate, paste and delete
+with named wires, undo, folding, snapping, guides, alignment, distribution,
+automatic layout, minimap navigation and saved views after restart. Pass
+`--editor-only` for this portion. It also checks fresh setup, Home on restart,
+command search and tour replay before opening an existing profile. It then
+checks appearance, focus, the tool wheel, drawing and capture, canvas
 persistence, reading-plan wiring, isolated function authoring, placement
 and undo. A fake Pi supplies proposals. Real LuaJIT workers add 4 and 6,
 then pass 10 to both inputs of a second node to produce 20.
+
+For manual editor checks, start the editor tutorial in Help and follow the
+prompts. Try a frame header drag and a bulk title prefix at wide and narrow
+sizes. Undo each change. In **Edit shortcuts**, try assigning the Build key,
+confirm the conflict and assign an unused key to Align left. Restart, test
+the new binding, then restore defaults. Check that a text field still owns
+typing and clipboard shortcuts. A folded card should be absent from captures.
 
 Also check these paths manually with disposable data.
 

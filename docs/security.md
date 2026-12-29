@@ -89,7 +89,13 @@ functions and Save As copies may contain private text, source and images.
 - For local inference, Aero saves the endpoint and the **name** of the
   environment variable holding a key. Diagnostic redaction is best effort.
   User messages and assistant replies can contain secrets verbatim.
-- Captures render graph content only. A double tap inside a selection sends
+- The node clipboard stays in Aero memory across workspace changes until
+  you copy other nodes or quit. Pasting can transfer source, literal inputs
+  and attached images to the destination graph. Text fields continue to use
+  the operating system clipboard.
+- A collapsed frame hides cards on screen. The graph, exports, runs and
+  builds still include those nodes. Region captures omit folded cards and
+  incident wires. Captures render graph content only. A double tap inside a selection sends
   the crop to the chosen vision model. Dictation transcribes audio locally.
   Live hypotheses stay separate from the editable transcript. Only
   **Generate graph** sends the reviewed text to the selected graph model.

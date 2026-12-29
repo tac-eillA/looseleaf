@@ -14,15 +14,19 @@ and explicit approval for agent actions. Test changes against the
 - Searchable commands, shortcuts, Help, session Activity and local diagnostics.
   Checks report installed tools and files. They cannot verify account access.
 
-## 2. Editor maturity
+## 2. Editor maturity — implemented
 
-- Shift-click and box selection, moving groups of nodes, copy, paste,
-  duplicate and delete. Preserve internal wires, pin mappings and undo.
-- Grouping and collapsible frames, alignment, distribution, optional grid
-  snapping and guides. Add automatic layout that can be undone.
-- Minimap, bookmarks and navigation for large canvases.
-- Integrate commands with Help, keyboard remapping and interactive tutorials.
-  Keep text editing, panning, the tool wheel, focus mode and drawing usable.
+- [Multi-node editing](user-guide.md#organize-a-canvas) with Shift-click,
+  box selection, group movement, bulk title prefixes, duplication, deletion
+  and an in-app clipboard. Copies preserve internal wires and named pins.
+- Flat collapsible frames, alignment, distribution, optional grid snapping
+  and guides, and undoable dependency-based layout.
+- Clickable minimap and up to 32 saved views per graph. Frames and bookmarks
+  use optional graph fields. Older graphs remain readable.
+- Commands and Help share 27 remappable canvas actions. The interactive
+  tutorial walks through selection, movement and minimap navigation.
+  Text editing, drawing, panning, the tool wheel and focus mode remain
+  available with their own input handling.
 
 ## 3. Workflow development
 

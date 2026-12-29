@@ -1,6 +1,6 @@
 # Using Aero
 
-[Canvas](#canvas-controls) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
+[Canvas](#canvas-controls) · [Arrange](#organize-a-canvas) · [Local runs](#run-a-canvas) · [Functions](#reusable-functions) · [Coding agents](#defaults-model-routes-and-provider-boundaries) · [Builds](#review-a-build) · [Capture](#sketch-and-capture) · [Dictation](#dictate-a-workflow)
 
 ## First launch and Home
 
@@ -50,13 +50,73 @@ shortened value for more detail. Select the card to inspect or copy the output.
 | Select, draw, erase, capture | `V`, `B`, `E`, `R` |
 | Fit the canvas | `0` |
 | Zoom in or out | `+` or `=`, `-` |
-| Nudge a selected node | Arrow keys, with `Shift` for finer steps |
-| Delete a selected node or wire | `Delete` or `Backspace` |
+| Nudge the selection | Arrow keys, with `Shift` for finer steps |
+| Delete selected nodes or a wire | `Delete` or `Backspace` |
 | Undo or redo | `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` |
 | Review a build | `Ctrl/Cmd+B` |
 | Cancel an interaction | `Esc` |
 
 Click the canvas before using a letter shortcut if you were editing text.
+For a hands-on introduction, press `F1` and choose **Start tutorial**.
+The four steps use your open graph. Movement is a real edit you can undo.
+Press `Esc` to end the lesson.
+
+## Organize a canvas
+
+Hold `Shift` and click cards to add or remove them. To add several at once,
+hold `Shift` and drag from empty canvas. The box selects cards it touches,
+in either direction. A plain drag on empty canvas still pans. Click empty
+canvas to clear the selection.
+
+Drag any selected card to move the set. Press `Esc` during a drag to put
+everything back. Click the selection count to open **Edit selection**.
+Use it to align edges or centers, distribute three or more items with equal
+gaps, or apply a title prefix to all selected cards. Double-click a selected
+card to edit just that one.
+
+![Two selected cards in a frame with the minimap open](editor-frames.png)
+
+| Action | Default shortcut |
+| --- | --- |
+| Select all cards | `Ctrl/Cmd+A` |
+| Copy, paste or duplicate nodes | `Ctrl/Cmd+C`, `Ctrl/Cmd+V`, `Ctrl/Cmd+D` |
+| Group into a frame or ungroup | `Ctrl/Cmd+G`, `Ctrl/Cmd+Shift+G` |
+| Collapse or expand the primary selection’s frame | `H` |
+| Toggle grid snapping or alignment guides | `G`, `Shift+G` |
+| Auto-layout | `L` |
+| Show or hide the minimap | `M` |
+| Save the current view | `P` |
+| Next or previous bookmark | `J`, `Shift+J` |
+
+**Copy and paste** works across canvases during the current Aero session.
+The private clipboard keeps node definitions, saved inputs, images, frame
+membership and wires between copied nodes, including named pins. Paste and
+Duplicate assign fresh IDs. They leave out connections to unselected nodes,
+ink and build instructions. One undo reverses a paste, duplicate or deletion.
+
+**Frames** are flat. Drag a frame header to move all its cards. Click its
+chevron to fold or reopen it. A folded frame still runs and still contributes
+to builds. Region captures omit folded cards and their attached wires.
+Expand a frame to edit its individual cards or ports.
+
+**Layout** uses the selected nodes when two or more are selected. Otherwise
+auto-layout arranges the canvas. Wires determine the order of the columns.
+A fully selected frame moves as one item. Undo restores the prior positions.
+Grid snapping follows a 26-unit grid. Guides take priority on an axis when
+matching edges or centers come within five screen pixels. Both start off.
+
+**Navigation** works at any zoom. Click the minimap to center the canvas.
+Each graph can save up to 32 bookmarks with a center and zoom. Visit a view
+and use **Remove bookmark** in Commands to delete it. Bookmarks and frames
+are optional fields in saved graphs. Older graphs open directly. Use this
+version of Aero or newer to reopen graphs containing those fields.
+
+**Change shortcuts** in **Settings → Edit shortcuts** or from Help.
+Click a binding or **Set key**, then press a letter or number, optionally
+with Shift or Ctrl/Cmd. Conflicts and reserved shortcuts are rejected.
+`Esc` cancels recording. **Restore defaults** clears all overrides on this
+device. Commands and Help show the current bindings. Drawing tools, undo,
+zoom steps and app-level shortcuts have fixed keys.
 
 ## Run a canvas
 
@@ -142,6 +202,8 @@ tab for individual LuaJIT templates and examples.
 - **From selection** appears when a node is selected. Select the last step
   of a process to include that step and everything feeding it. For example,
   select the daily reading planner to include both of its feed nodes.
+  If you select multiple cards, the draft contains exactly those cards and
+  their internal wires.
 - **From canvas** copies all nodes and wires. Delete any extra nodes in
   the draft. Drawing strokes and canvas build instructions stay on the
   original canvas.

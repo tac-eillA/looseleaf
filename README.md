@@ -19,6 +19,9 @@ Press `Ctrl/Cmd+K` to find commands or nodes and `F1` for shortcuts.
 - **Plan an hour of reading.** Add **Daily reading plan** from the library.
   **Fetch & run** reads Hacker News and arXiv, then ranks papers locally.
   Edit the planner’s minutes to change the schedule.
+- **[Organize a canvas](docs/user-guide.md#organize-a-canvas).** Shift-drag
+  around cards, press `Ctrl/Cmd+G` to group them and `H` to fold the frame.
+  Press `M` to navigate with the minimap.
 - **Reuse a workflow.** Select its last node and choose **+ → Library →
   Functions → From selection**. Edit the group in its own draft. Save it
   for other projects or export a portable JSON file.
