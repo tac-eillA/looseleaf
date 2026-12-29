@@ -1368,12 +1368,205 @@ class SmokeRunner:
             self.stop_app()
             self.app_env["XDG_DATA_HOME"] = previous
 
+    def assert_editor_copy(self, original, edited):
+        """Only the news → plan link is internal. The papers link stays outside."""
+        self.validate_graph(edited, "copied reader")
+        news, _, plan = original["nodes"]
+        self.check(len(edited["nodes"]) == 5 and len(edited["edges"]) == 3,
+                   "copy should add two nodes and one internal wire")
+        self.check(dict(edited, nodes=edited["nodes"][:3], edges=edited["edges"][:2]) == original,
+                   "copy changed the source graph")
+        first, second = edited["nodes"][3:]
+        for old, new in ((news, first), (plan, second)):
+            self.check(dict(new, id=old["id"], x=old["x"], y=old["y"]) == old,
+                       "copy changed a node definition or its saved inputs")
+        wire = edited["edges"][-1]
+        self.check((wire["from"], wire["output"], wire["to"], wire["input"])
+                   == (first["id"], "news", second["id"], "news"),
+                   "copy lost a named pin or wired back to an original node")
+
+    def check_editor(self):
+        """Use a separate draft. The public-feed example is placed and never run."""
+        self.set_stage("editor-selection")
+        root = self.sandbox / "editor-data"
+        (root / "aero").mkdir(parents=True)
+        previous = self.app_env["XDG_DATA_HOME"]
+        self.app_env["XDG_DATA_HOME"] = str(root)
+        self.graph_path = root / "aero" / "draft-graph.json"
+        # A draft without any changes opens the starter graph on startup.
+        self.graph_path.write_text(json.dumps({
+            "version": 1, "nodes": [], "edges": [], "images": [],
+            "build_instruction": "Offline editor test",
+        }) + "\n")
+
+        def command(text):
+            self.key("ctrl+k")
+            self.type_text(text)
+            self.key("Return")
+
+        def undo(expected):
+            self.key("ctrl+z")
+            self.wait_graph("exact graph after undo", lambda g: g == expected)
+
+        try:
+            self.launch_app("editor")
+            command("daily reading plan")
+            initial = self.wait_graph("reader fixture", lambda g: len(g["nodes"]) == 3)
+            self.validate_graph(initial, "editor fixture")
+            news, papers, plan = initial["nodes"]
+            command("editor tutorial")
+            # The fitted 108% view has the sources in the left column and the
+            # planner on the right. Select across columns, skipping one source.
+            self.xdo("keydown", "Shift_L")
+            try:
+                self.click(450, 303)
+                self.click(852, 373)
+            finally:
+                self.xdo("keyup", "Shift_L")
+            self.drag([(450, 303), (477, 316), (504, 330)])
+            moved = self.wait_graph("multi-card drag", lambda g: g["nodes"][0]["x"] != news["x"])
+            new_news, new_papers, new_plan = moved["nodes"]
+            self.check(new_papers == papers and moved["edges"] == initial["edges"],
+                       "drag moved an unselected card or changed wires")
+            for old, new in ((news, new_news), (plan, new_plan)):
+                self.check(abs(new["x"] - old["x"] - 50) < 0.1
+                           and abs(new["y"] - old["y"] - 25) < 0.1,
+                           "Shift-selected cards did not move together")
+            undo(initial)
+
+            self.set_stage("editor-clipboard")
+            self.key("ctrl+c")
+            self.key("ctrl+d")
+            duplicate = self.wait_graph("duplicate", lambda g: len(g["nodes"]) > 3)
+            self.assert_editor_copy(initial, duplicate)
+            self.key("Delete")
+            self.wait_graph("delete duplicates", lambda g: g == initial)
+            undo(duplicate)
+            undo(initial)
+            self.click(180, 260)  # Paste must also work with no active selection.
+            self.key("ctrl+v")
+            pasted = self.wait_graph("paste", lambda g: len(g["nodes"]) > 3)
+            self.assert_editor_copy(initial, pasted)
+            self.check({n["id"] for n in duplicate["nodes"][3:]}.isdisjoint(
+                n["id"] for n in pasted["nodes"][3:]), "paste reused the duplicate IDs")
+            self.save_snapshot("editor-pasted.json", pasted)
+            undo(initial)
+
+            self.set_stage("editor-frames")
+            self.click(180, 260)
+            self.xdo("keydown", "Shift_L")
+            try:
+                self.drag([(250, 205), (370, 405), (600, 640)])
+            finally:
+                self.xdo("keyup", "Shift_L")
+            self.key("ctrl+g")
+            frame = {"nodes": [news["id"], papers["id"]], "collapsed": False}
+            grouped = dict(initial, frames=[frame])
+            self.wait_graph("frame around the two boxed sources", lambda g: g == grouped)
+            self.key("h")
+            folded = dict(initial, frames=[dict(frame, collapsed=True)])
+            self.wait_graph("collapsed frame", lambda g: g == folded)
+            self.key("h")
+            self.wait_graph("expanded frame", lambda g: g == grouped)
+            self.key("ctrl+shift+g")
+            self.wait_graph("ungrouped graph", lambda g: g == initial)
+
+            self.set_stage("editor-snapping")
+            self.click(180, 260)
+            self.key("g")
+            self.drag([(450, 303), (477, 316), (504, 330)])
+            snapped = self.wait_graph("grid snap", lambda g: g != initial)
+            # The same drag as above would land at (-264, -147) without
+            # snapping. The nearest grid intersection is (-260, -156).
+            self.check(snapped == dict(initial, nodes=[dict(news, x=-260, y=-156), papers, plan]),
+                       "drag missed the 26-unit grid or moved a second card")
+            undo(initial)
+            self.key("g")
+            self.key("shift+g")
+            # Three pixels off the other source's x axis is inside the guide
+            # radius. The vertical movement should still be unconstrained.
+            self.drag([(450, 303), (452, 316), (453, 330)])
+            guided = self.wait_graph("alignment guide", lambda g: g != initial)
+            moved_news = guided["nodes"][0]
+            self.check(abs(moved_news["x"] - papers["x"]) < 0.01
+                       and abs(moved_news["y"] - news["y"] - 25) < 0.1,
+                       "guide did not align the source cards on just one axis")
+            undo(initial)
+            self.key("shift+g")
+
+            self.set_stage("editor-layout")
+            self.key("ctrl+a")
+            command("align left")
+            aligned = self.wait_graph("align left", lambda g: g != initial)
+            self.check(all(n["x"] == news["x"] for n in aligned["nodes"]),
+                       "left edges do not match")
+            undo(initial)
+            command("distribute vertically")
+            spread = self.wait_graph("vertical distribution", lambda g: g != initial)
+            top, bottom, middle = spread["nodes"]
+            # Sources have one pin row (148 units) and the planner has three (208).
+            gap = middle["y"] - top["y"] - 148
+            self.check(gap >= 0 and abs(bottom["y"] - middle["y"] - 208 - gap) < 0.01,
+                       "distribution did not produce equal gaps")
+            undo(initial)
+            self.key("l")
+            layout = self.wait_graph("auto-layout", lambda g: g["nodes"] != initial["nodes"])
+            for before, after in zip(initial["nodes"], layout["nodes"]):
+                self.check(dict(after, x=before["x"], y=before["y"]) == before,
+                           "auto-layout changed a node definition")
+            self.check(layout["edges"] == initial["edges"], "auto-layout changed wiring")
+            undo(initial)
+
+            self.set_stage("editor-navigation")
+            self.key("p")
+            self.key("m")
+            self.click(1170, 707)  # Left of the minimap center.
+            self.key("p")
+            saved = self.wait_graph("two bookmarks", lambda g: len(g.get("bookmarks", [])) == 2)
+            first, second = saved["bookmarks"]
+            self.check(second["x"] < first["x"] - 10 and second["zoom"] == first["zoom"],
+                       "minimap click did not pan the view")
+            self.save_snapshot("editor-bookmarks.json", saved)
+            self.send_wm_delete(self.win)
+            self.wait_app_exit()
+            self.launch_app("editor-reopen")
+            # On restart there is no current bookmark. Previous wraps to the
+            # last saved view. Save that view again to check center and zoom.
+            self.key("shift+j")
+            self.key("p")
+            restored = self.wait_graph("revisited bookmark",
+                                       lambda g: len(g.get("bookmarks", [])) == 3)
+            for key in ("x", "y", "zoom"):
+                self.check(abs(restored["bookmarks"][-1][key] - second[key]) < 0.01,
+                           "reopened bookmark did not restore " + key)
+            undo(saved)
+            self.send_wm_delete(self.win)
+            self.wait_app_exit()
+            self.check(all(call.get("kind") in ("version", "list_models")
+                           for call in self.read_pi_log()), "editing sent a prompt")
+            self.assert_no_unexpected_provider_invocations()
+            self.evidence["editor"] = {"copied_wires": 1, "bookmarks_reopened": 2}
+            self.log("[editor] selection, named wires, frames, layout and navigation passed")
+            self.graph_path = None
+        finally:
+            self.stop_app()
+            self.app_env["XDG_DATA_HOME"] = previous
+
     # -- the regression flow -------------------------------------------------
 
-    def run(self):
+    def run(self, editor_only=False):
         self.set_stage("setup")
         self.build_fixture_env()
         self.start_xvfb()
+        self.check_editor()
+        if editor_only:
+            self.write_run_info(
+                finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                result="pass",
+                evidence=self.evidence,
+            )
+            self.success = True
+            return
         self.check_first_launch()
         self.launch_app("initial", settle=False)
         self.wait_workspace_ready()
@@ -2023,6 +2216,11 @@ def build_parser():
         action="store_true",
         help="keep the temporary sandbox/profile/workspace on success",
     )
+    parser.add_argument(
+        "--editor-only",
+        action="store_true",
+        help="run only the isolated selection, layout and navigation checks",
+    )
     return parser
 
 
@@ -2049,7 +2247,7 @@ def main():
             % (binary, info_sha[:16]),
             flush=True,
         )
-        runner.run()
+        runner.run(editor_only=args.editor_only)
     except SmokeFailure as failure:
         if runner is None:
             fail_with(failure.message)
@@ -2071,7 +2269,8 @@ def main():
         if runner is not None:
             runner.cleanup()
             if runner.success:
-                print("PASS: combined native UI smoke regression")
+                label = "editor regression" if args.editor_only else "combined native UI smoke regression"
+                print("PASS: " + label)
                 if runner.artifacts_kept:
                     print("artifacts: %s" % runner.artifacts)
                 else:

@@ -201,6 +201,28 @@ class SmokeAssertionTests(unittest.TestCase):
             upper = key.upper()
             self.assertFalse(any(marker in upper for marker in markers), key)
 
+    def test_editor_copy_rejects_cross_wiring_and_changed_inputs(self):
+        def node(key):
+            return dict(id=key, kind="function", title="Test", body="Offline",
+                        input_values={"minutes": "60"}, x=0, y=0)
+
+        def wire(key, source, target, pin):
+            return {"id": key, "from": source, "to": target, "input": pin, "output": pin}
+
+        original = dict(version=1, images=[], nodes=[node(n) for n in "abc"],
+                        edges=[wire("1", "a", "c", "news"), wire("2", "b", "c", "research")])
+        copied = dict(original, nodes=original["nodes"] + [node("d"), node("e")],
+                      edges=original["edges"] + [wire("3", "d", "e", "news")])
+        self.runner.assert_editor_copy(original, copied)
+        for field, value in (("from", "a"), ("to", "c"), ("input", "research"), ("output", "other")):
+            invalid = copy.deepcopy(copied)
+            invalid["edges"][-1][field] = value
+            with self.subTest(field=field), self.assertRaises(run_smoke.SmokeFailure):
+                self.runner.assert_editor_copy(original, invalid)
+        copied["nodes"][-1]["input_values"]["minutes"] = "30"
+        with self.assertRaises(run_smoke.SmokeFailure):
+            self.runner.assert_editor_copy(original, copied)
+
     def test_valid_record_passes(self):
         self.runner.assert_capture_payload(self.records())
 

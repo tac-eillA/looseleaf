@@ -14,7 +14,16 @@ X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is s
 
 ## What it covers
 
-First, an empty profile selects Home, skips setup in a narrow window and
+The editor regression starts with a separate local draft and places the daily
+reading example without fetching feeds. It starts the editor tutorial, then
+uses Shift-click and Shift-drag to select cards, moves a pair together,
+duplicates, deletes and pastes cards, and compares saved snapshots after
+undo. It checks that only the internal named wire is copied. It groups two
+sources, collapses, expands and ungroups their frame, then checks grid and
+guide snapping, alignment, equal spacing and undoable auto-layout. Finally
+it clicks the minimap and restores the bookmarked view after a restart.
+
+Next, an empty profile selects Home, skips setup in a narrow window and
 restarts. Command search adds Clamp to the starter graph. The test verifies
 that replaying setup preserves preferences, nodes and wires and that no
 prompt was sent. The remaining checks use a separate existing profile.
@@ -129,6 +138,7 @@ Options:
   `AERO_NATIVE_UI_BIN` also works.
 - `--artifacts DIR` writes and retains logs, graph snapshots, the fake-Pi log
   and the received PNG in `DIR` on success too.
+- `--editor-only` runs just the editor regression on a disposable draft.
 - `--keep` keeps the temporary sandbox, profile and workspace on success.
 - `-h`, `--help` prints usage without opting in.
 
