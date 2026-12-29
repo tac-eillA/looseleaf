@@ -2161,8 +2161,12 @@ impl PipeCollector {
     }
 }
 
-fn read_bounded_file(path: &Path, limit: usize) -> io::Result<(Vec<u8>, bool)> {
-    let file = File::open(path)?;
+fn read_transcript_file(path: &Path, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    // Some helpers remove their output and only print to stdout. Preserve
+    // that fallback without opening a substituted device, link or FIFO.
+    let Some(file) = crate::disk::open_private_file_if_exists(path)? else {
+        return Ok((Vec::new(), false));
+    };
     let mut bytes = Vec::new();
     let mut limited = file.take(limit as u64 + 1);
     limited.read_to_end(&mut bytes)?;
@@ -2174,8 +2178,8 @@ fn read_bounded_file(path: &Path, limit: usize) -> io::Result<(Vec<u8>, bool)> {
 }
 
 fn transcript_exceeds_limit(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|meta| meta.len() > MAX_TRANSCRIPT_BYTES as u64)
+    fs::symlink_metadata(path)
+        .map(|meta| meta.is_file() && meta.len() > MAX_TRANSCRIPT_BYTES as u64)
         .unwrap_or(false)
 }
 
@@ -2188,20 +2192,11 @@ fn apply_child_file_size_limit(command: &mut Command) {
     // whisper-cli cannot grow the private transcript file between polls.
     unsafe {
         command.pre_exec(move || {
-            #[repr(C)]
-            struct Rlimit {
-                current: u64,
-                maximum: u64,
-            }
-            unsafe extern "C" {
-                fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
-            }
-            let rlimit = Rlimit {
-                current: limit,
-                maximum: limit,
+            let rlimit = libc::rlimit {
+                rlim_cur: limit,
+                rlim_max: limit,
             };
-            // RLIMIT_FSIZE is 1 on Linux, macOS, and the BSDs.
-            if setrlimit(1, &rlimit) == 0 {
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &rlimit) == 0 {
                 Ok(())
             } else {
                 Err(io::Error::last_os_error())
@@ -2395,8 +2390,8 @@ fn run_whisper_cli(
         bail!("whisper-cli failed with {status}: {detail}");
     }
 
-    let (file_bytes, file_overflow) =
-        read_bounded_file(&txt_path, MAX_TRANSCRIPT_BYTES).unwrap_or_else(|_| (Vec::new(), false));
+    let (file_bytes, file_overflow) = read_transcript_file(&txt_path, MAX_TRANSCRIPT_BYTES)
+        .context("read private Whisper transcript")?;
     if file_overflow {
         bail!(
             "speech recognition transcript exceeded the {} byte limit",
@@ -3515,6 +3510,32 @@ mod tests {
             0,
             "temporary transcript directory must be removed"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transcript_read_rejects_replaced_links_and_pipes_and_allows_stdout_fallback() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("transcript.txt");
+        let other = dir.path().join("other");
+        fs::write(&other, "private").unwrap();
+        assert_eq!(read_transcript_file(&output, 20).unwrap(), (vec![], false));
+        symlink(&other, &output).unwrap();
+        assert!(read_transcript_file(&output, 20).is_err());
+        fs::remove_file(&output).unwrap();
+        fs::hard_link(&other, &output).unwrap();
+        assert!(read_transcript_file(&output, 20).is_err());
+        fs::remove_file(&output).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&output)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(read_transcript_file(&output, 20).is_err());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "private");
     }
 
     #[cfg(unix)]
