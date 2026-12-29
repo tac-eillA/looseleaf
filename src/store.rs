@@ -104,6 +104,19 @@ pub(crate) struct FileLockGuard {
     file: fs::File,
 }
 
+/// A chat mutation keeps its original directory and its lock together. The
+/// user-selected workspace can be a symlink that changes during a save.
+struct LockedConversations {
+    dir: PathBuf,
+    _lock: FileLockGuard,
+}
+
+impl LockedConversations {
+    fn path(&self, id: ConversationId) -> PathBuf {
+        self.dir.join(format!("{id}.json"))
+    }
+}
+
 impl Drop for FileLockGuard {
     fn drop(&mut self) {
         let _ = self.file.unlock();
@@ -614,12 +627,15 @@ impl Store {
     /// Load workspace-scoped plain-text memory. Missing memory is an empty string;
     /// unreadable or non-UTF-8 files are errors.
     pub fn load_memory(&self, workspace: &Path) -> Result<String> {
-        let path = self.memory_path(workspace)?;
+        Self::read_memory(&self.memory_path(workspace)?)
+    }
+
+    fn read_memory(path: &Path) -> Result<String> {
         if let Some(parent) = path.parent() {
             let _ = disk::reap_stale_atomic_temps(parent);
         }
         let Some(bytes) = read_private_bytes(
-            &path,
+            path,
             MAX_MEMORY_BYTES,
             "workspace memory",
             "Shorten the memory file before retrying.",
@@ -783,8 +799,18 @@ impl Store {
         if entries.is_empty() {
             bail!("cannot persist an empty turn");
         }
-        let _lock = lock_file_exclusive(&self.workspace_lock_path(workspace)?)?;
-        let path = self.conversation_path(workspace, id)?;
+        let locked = self.lock_conversations(workspace)?;
+        self.append_locked(&locked, id, entries, continuation_name)
+    }
+
+    fn append_locked(
+        &self,
+        locked: &LockedConversations,
+        id: ConversationId,
+        entries: &[TranscriptEntry],
+        continuation_name: Option<&str>,
+    ) -> Result<AppendTurnOutcome> {
+        let path = locked.path(id);
         let conversation = self.read_conversation(&path, id)?;
         let updated_at = now_ms().max(conversation.updated_at_ms);
 
@@ -839,7 +865,7 @@ impl Store {
             }
         }
 
-        let new_path = self.conversation_path(workspace, candidate.id)?;
+        let new_path = locked.path(candidate.id);
         let warning = write_conversation(&new_path, &candidate, self.limits)?;
         Ok(AppendTurnOutcome {
             conversation: candidate,
@@ -867,7 +893,11 @@ impl Store {
             .with_context(|| format!("create recovered turn directory {}", dir.display()))?;
         disk::ensure_private_dir(&dir)
             .with_context(|| format!("prepare recovered turn directory {}", dir.display()))?;
-        let path = dir.join(format!("{conversation_id}-{}.txt", now_ms()));
+        let path = dir.join(format!(
+            "{conversation_id}-{}-{}.txt",
+            now_ms(),
+            Uuid::new_v4()
+        ));
         let mut text = String::from(
             "aero recovered an exceptional unsaved chat turn.\nThis copy preserves the exact text; nothing was truncated.\n\n",
         );
@@ -901,8 +931,8 @@ impl Store {
         workspace: &Path,
         id: ConversationId,
     ) -> Result<Option<String>> {
-        let _lock = lock_file_exclusive(&self.workspace_lock_path(workspace)?)?;
-        let path = self.conversation_path(workspace, id)?;
+        let locked = self.lock_conversations(workspace)?;
+        let path = locked.path(id);
         match disk::open_private_file_if_exists(&path) {
             Ok(Some(_file)) => {}
             Ok(None) => return Err(anyhow!("conversation {id} not found")),
@@ -945,10 +975,13 @@ impl Store {
         limits: &ContextLimits,
     ) -> Result<AgentContext> {
         let settings = self.load_settings()?;
-        let path = self.conversation_path(workspace, conversation_id)?;
+        let root = self.workspace_dir(workspace)?;
+        let path = self
+            .conversations_in(&root)?
+            .join(format!("{conversation_id}.json"));
         let retain = tail_retention(limits);
         let tail = read_conversation_tail(&path, conversation_id, retain, self.limits)?;
-        let memory = self.load_memory(workspace)?;
+        let memory = Self::read_memory(&root.join(MEMORY_FILE))?;
         let entries: Vec<TranscriptEntry> = tail.entries.into_iter().collect();
         let mut context = AgentContext::build(
             settings.guidance.as_deref().unwrap_or(""),
@@ -962,15 +995,13 @@ impl Store {
     }
 
     fn workspace_dir(&self, workspace: &Path) -> Result<PathBuf> {
-        let canonical = disk::canonicalize(workspace)
-            .with_context(|| format!("resolve workspace {}", workspace.display()))?;
-        if !canonical.is_dir() {
-            bail!("workspace is not a directory: {}", canonical.display());
-        }
         // Hash the historical canonical spelling so existing Windows workspace
         // identities (which used the verbatim `\\?\` form) keep resolving.
         let identity = disk::workspace_identity_path(workspace)
             .with_context(|| format!("resolve workspace {}", workspace.display()))?;
+        if !identity.is_dir() {
+            bail!("workspace is not a directory: {}", identity.display());
+        }
         let dir = self
             .root
             .join(WORKSPACES_DIR)
@@ -980,7 +1011,11 @@ impl Store {
     }
 
     fn conversations_dir(&self, workspace: &Path) -> Result<PathBuf> {
-        let dir = self.workspace_dir(workspace)?.join(CONVERSATIONS_DIR);
+        self.conversations_in(&self.workspace_dir(workspace)?)
+    }
+
+    fn conversations_in(&self, root: &Path) -> Result<PathBuf> {
+        let dir = root.join(CONVERSATIONS_DIR);
         self.ensure_managed_dir(&dir)?;
         Ok(dir)
     }
@@ -1012,8 +1047,11 @@ impl Store {
         Ok(())
     }
 
-    fn workspace_lock_path(&self, workspace: &Path) -> Result<PathBuf> {
-        Ok(self.workspace_dir(workspace)?.join(WORKSPACE_LOCK_FILE))
+    fn lock_conversations(&self, workspace: &Path) -> Result<LockedConversations> {
+        let root = self.workspace_dir(workspace)?;
+        let lock = lock_file_exclusive(&root.join(WORKSPACE_LOCK_FILE))?;
+        let dir = self.conversations_in(&root)?;
+        Ok(LockedConversations { dir, _lock: lock })
     }
 
     fn conversation_path(&self, workspace: &Path, id: ConversationId) -> Result<PathBuf> {
@@ -2766,6 +2804,36 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), unknown_field);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn retargeting_workspace_after_lock_cannot_redirect_an_append_or_continuation() {
+        use std::os::unix::fs::symlink;
+        let (_data, original, mut store) = setup();
+        store.limits.max_entries = 1;
+        let other = tempdir().unwrap();
+        let parent = tempdir().unwrap();
+        let alias = parent.path().join("current");
+        symlink(original.path(), &alias).unwrap();
+        let chat = store.create_conversation(&alias, "First").unwrap();
+        let locked = store.lock_conversations(&alias).unwrap();
+        fs::remove_file(&alias).unwrap();
+        symlink(other.path(), &alias).unwrap();
+        for text in ["first", "continuation"] {
+            store
+                .append_locked(&locked, chat.id, &[TranscriptEntry::user(text)], None)
+                .unwrap();
+        }
+        drop(locked);
+        let chats = store.list_conversations(original.path()).unwrap();
+        assert_eq!(chats.len(), 2);
+        assert!(store.list_conversations(&alias).unwrap().is_empty());
+        let first = store.open_conversation(original.path(), chat.id).unwrap();
+        assert_eq!(first.entries[0].text, "first");
+        let next = chats.iter().find(|c| c.id != chat.id).unwrap();
+        let continued = store.open_conversation(original.path(), next.id).unwrap();
+        assert_eq!(continued.entries[0].text, "continuation");
+    }
+
     #[test]
     fn workspaces_are_isolated_and_aliases_share_storage() {
         let data = tempdir().unwrap();
@@ -4105,6 +4173,19 @@ mod tests {
         assert!(recovered.contains(&huge));
         assert!(recovered.contains("nothing was truncated"));
         assert!(recovery.starts_with(store.root()));
+        let (another, _) = store
+            .save_exceptional_tail_copy(
+                conversation.id,
+                &[TranscriptEntry::user("another recovery")],
+            )
+            .unwrap();
+        assert_ne!(recovery, another);
+        assert_eq!(fs::read_to_string(&recovery).unwrap(), recovered);
+        assert!(
+            fs::read_to_string(another)
+                .unwrap()
+                .contains("another recovery")
+        );
         // Recovery never writes into the user's workspace folder.
         assert!(fs::read_dir(ws).unwrap().next().is_none());
     }
