@@ -77,11 +77,6 @@ pub(crate) const INSPECTOR_WIDTH: f32 = 288.;
 pub(crate) const COMPACT_INSPECTOR_WIDTH: f32 = 296.;
 const SHEET_SCRIM: u32 = 0x101014;
 
-/// True below the shared 1120px compact breakpoint.
-pub(super) fn is_compact_window(window: &Window) -> bool {
-    f32::from(window.viewport_size().width) < d::COMPACT_WIDTH
-}
-
 /// `hex` at `alpha` (state-bearing borders/overlays only).
 pub(super) fn alpha(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).alpha(alpha)
@@ -129,6 +124,7 @@ pub(super) enum ControlKey {
     MarqueeCancel,
     WireCancel,
     CutWire,
+    EmptyLibrary,
     EmptyAddFunction,
     EmptyAddSystem,
     EmptyAddNote,
@@ -670,6 +666,7 @@ type CanvasBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// The visual graph editor entity.
 pub struct Editor {
+    function_draft: bool,
     graph: Graph,
     viewport: Viewport,
     /// Fit the graph when the canvas first learns its size.
@@ -751,6 +748,35 @@ impl Editor {
     /// as soon as the canvas is laid out, so a starter graph is fully visible
     /// on first launch.
     pub fn new(graph: Graph, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_session(graph, false, window, cx)
+    }
+
+    /// An isolated editor with its own inputs, undo history and focus scope.
+    pub(crate) fn function_draft(
+        graph: Graph,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_session(graph, true, window, cx)
+    }
+
+    pub(crate) fn draft_focus(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    pub(crate) fn selected_node(&self) -> Option<NodeId> {
+        match self.selection {
+            Selection::Node(id) if self.graph.node(id).is_some() => Some(id),
+            _ => None,
+        }
+    }
+
+    fn with_session(
+        graph: Graph,
+        function_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
         let body_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -797,6 +823,7 @@ impl Editor {
         Self {
             graph,
             viewport: Viewport::default(),
+            function_draft,
             needs_fit: true,
             auto_fit: true,
             canvas_bounds: Rc::new(Cell::new(None)),
@@ -955,11 +982,15 @@ impl Editor {
                 let next = i.map_or(0, |i| (i + 1) % ink::SWATCHES.len());
                 self.set_pen_color(ink::SWATCHES[next].0, window, cx);
             }
-            ControlKey::ShowPlan => cx.emit(EditorEvent::ShowPlan),
+            ControlKey::ShowPlan => {
+                if !self.function_draft {
+                    cx.emit(EditorEvent::ShowPlan);
+                }
+            }
             ControlKey::Run | ControlKey::InspectorRun => self.toggle_run(window, cx),
             ControlKey::ToggleInspector => self.toggle_inspector(window, cx),
             ControlKey::SheetClose => self.close_inspector(window, cx),
-            ControlKey::Library | ControlKey::ConfigureNode => {
+            ControlKey::Library | ControlKey::EmptyLibrary | ControlKey::ConfigureNode => {
                 self.exit_draw(window, cx);
                 self.cancel_wiring(cx);
                 self.commit_active_node_drag(cx);
@@ -1082,11 +1113,21 @@ impl Editor {
         pending || precise
     }
 
+    // A draft may occupy only part of a wide window inside the library.
+    fn compact_inspector(&self, window: &Window) -> bool {
+        let width = if self.function_draft && self.canvas_size.0 > 1. {
+            self.canvas_size.0
+        } else {
+            f32::from(window.viewport_size().width)
+        };
+        width < d::COMPACT_WIDTH
+    }
+
     fn show_inspector(&mut self, window: &Window) {
         if self.focus_mode {
             return;
         }
-        self.compact_inspector_open = is_compact_window(window);
+        self.compact_inspector_open = self.compact_inspector(window);
         self.floating_inspector_open = !self.compact_inspector_open;
     }
 
@@ -1591,6 +1632,9 @@ impl Editor {
     }
 
     fn set_draw_tool(&mut self, draw_tool: DrawTool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.function_draft {
+            return;
+        }
         if self.tool != Tool::Draw {
             self.enter_draw(draw_tool, window, cx);
             return;
@@ -2111,6 +2155,32 @@ impl Editor {
                 cx.notify();
             }
         }
+    }
+
+    /// Validate and remap the complete saved workflow before changing history.
+    pub(crate) fn place_function(
+        &mut self,
+        function: &Graph,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let next = self.graph.insert_function(function)?;
+        self.commit_placement(next, window, cx);
+        Ok(())
+    }
+
+    /// A multi-node placement is one edit, including the automatic re-fit
+    /// when undoing or redoing it. Never run the newly placed nodes.
+    fn commit_placement(&mut self, next: Graph, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.record_with_fit(self.graph.clone(), None, true);
+        self.replace_graph(next);
+        self.selection = Selection::None;
+        self.after_graph_replaced(window, cx);
+        self.fit_view(cx);
+        self.close_inspector(window, cx);
+        window.focus(&self.focus_handle);
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
     }
 
     /// Commit the whole definition in one undo step. An invalid pin change
@@ -3488,13 +3558,16 @@ impl Editor {
             self.handle_add_key(event, window, cx);
             return;
         }
-        if self.handle_wheel_key(event, window, cx) {
+        if !self.function_draft && self.handle_wheel_key(event, window, cx) {
             return;
         }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let secondary = modifiers.secondary();
 
+        if self.function_draft && matches!(key, "b" | "e" | "r" | "B" | "E" | "R") {
+            return;
+        }
         if secondary && key.eq_ignore_ascii_case("z") {
             cx.stop_propagation();
             if modifiers.shift {
@@ -3626,6 +3699,9 @@ impl Editor {
                 Some(DrawTool::Capture),
             ),
         ] {
+            if self.function_draft && mode.is_some() {
+                continue;
+            }
             let active = mode == (self.tool == Tool::Draw).then_some(self.draw_tool);
             let button = div()
                 .id(id)
@@ -4017,7 +4093,17 @@ impl Editor {
             return None;
         }
         let enabled = !self.compact_inspector_open;
+        let draft = self.function_draft;
         let mut choices = div().flex().flex_wrap().justify_center().gap(px(6.));
+        if draft {
+            let library = flat_button("draft-library", Tone::Primary, enabled)
+                .gap(px(6.))
+                .px(px(10.))
+                .child(inherited_icon(UiIcon::Graph, 16.))
+                .child("Open library");
+            choices =
+                choices.child(self.bind_control(library, ControlKey::EmptyLibrary, enabled, cx));
+        }
         for (key, glyph, kind) in [
             (
                 ControlKey::EmptyAddFunction,
@@ -4050,14 +4136,22 @@ impl Editor {
                         .text_size(px(22.))
                         .line_height(px(28.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Start a canvas"),
+                        .child(if draft {
+                            "Build a function"
+                        } else {
+                            "Start a canvas"
+                        }),
                 )
                 .child(
                     div()
                         .text_size(px(13.))
                         .text_color(rgb(d::SECONDARY))
                         .text_center()
-                        .child("Add a node or use the pen to sketch an idea."),
+                        .child(if draft {
+                            "Add nodes, then connect their inputs and outputs."
+                        } else {
+                            "Add a node or use the pen to sketch an idea."
+                        }),
                 )
                 .child(choices)
                 .into_any_element(),
@@ -4464,7 +4558,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = is_compact_window(window);
+        let compact = self.compact_inspector(window);
         let was_sheet = self.compact_inspector_open;
         if !compact && self.compact_inspector_open {
             self.compact_inspector_open = false;
@@ -4503,7 +4597,11 @@ impl Render for Editor {
             })
             .children(self.render_tool_wheel(cx));
         let mut root = div()
-            .id("aero-editor-root")
+            .id(if self.function_draft {
+                "aero-function-editor-root"
+            } else {
+                "aero-editor-root"
+            })
             .key_context("AeroEditor")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_escape_action))
@@ -4719,6 +4817,14 @@ fn register_mouse_tracking(window: &mut Window, entity: &Entity<Editor>, surface
             return;
         }
         down_entity.update(cx, |this, cx| {
+            // A modal can contain another Editor. Its stage and fields must
+            // not trigger a covered canvas's window-level scrim handlers.
+            if this.compact_inspector_open
+                && !surface.is_hovered(window)
+                && !this.focus_handle.contains_focused(window, cx)
+            {
+                return;
+            }
             this.wheel.cancel_pending();
             if this.wheel.is_open() {
                 if !this

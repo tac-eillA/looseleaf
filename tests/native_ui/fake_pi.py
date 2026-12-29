@@ -82,6 +82,7 @@ def main():
                 "AERO_PI_CLI",
                 "AERO_OPENCODE_CLI",
                 "AERO_CODEX_CLI",
+                "AERO_CLAUDE_CLI",
                 "XDG_CONFIG_HOME",
                 "XDG_DATA_HOME",
                 "XDG_CACHE_HOME",

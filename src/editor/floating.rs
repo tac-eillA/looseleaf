@@ -139,7 +139,9 @@ impl Editor {
             .absolute()
             .bottom(px(16.))
             .right(px(16.))
-            .child(self.bind_control(wheel, ControlKey::OpenWheel, true, cx))
+            .when(!self.function_draft, |bar| {
+                bar.child(self.bind_control(wheel, ControlKey::OpenWheel, true, cx))
+            })
             .child(self.focus_button(cx))
     }
 

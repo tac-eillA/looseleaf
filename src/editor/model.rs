@@ -451,7 +451,9 @@ fn card_caption(body: &str) -> String {
     ) {
         let spans = first.split('`').skip(1).collect::<Vec<_>>();
         let code = spans
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .take(3)
             .map(|s| s[0])
             .collect::<Vec<_>>();

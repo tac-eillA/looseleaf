@@ -552,7 +552,7 @@ fn sanitize_title(title: &str) -> &str {
     if trimmed.is_empty() { "Graph" } else { trimmed }
 }
 
-fn suggested_file_name(title: &str) -> String {
+pub(super) fn suggested_file_name(title: &str) -> String {
     let mut stem: String = sanitize_title(title)
         .chars()
         .map(|ch| {

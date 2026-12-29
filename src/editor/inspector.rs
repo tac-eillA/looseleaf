@@ -508,7 +508,8 @@ impl Editor {
     }
 
     fn inspector_node_footer(&mut self, content_w: f32, cx: &mut Context<Self>) -> AnyElement {
-        if let Selection::Node(id) = self.selection
+        if !self.function_draft
+            && let Selection::Node(id) = self.selection
             && self.graph.node(id).is_some_and(|n| n.blueprint.is_some())
         {
             let button = self.run_button(true, cx).flex_1();
@@ -767,6 +768,27 @@ impl Editor {
             .child(metric(wires, "Wires", true))
             .child(metric_rule())
             .child(metric(images, "Images", true));
+
+        if self.function_draft {
+            return inspector_body(content_w, 12.)
+                .child(stats)
+                .child(field_label("Editing a function"))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(rgb(d::SECONDARY))
+                        .child("Select a node to edit its inputs, code and pins. Drag an output to an input to connect two nodes."),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(rgb(d::SECONDARY))
+                        .child(CONTROLS_FOOTER),
+                )
+                .into_any_element();
+        }
 
         let (instr_dot, instr_title, instr_detail) = match instruction {
             Some(text) => (d::SUCCESS, "Build instruction attached".to_string(), text),

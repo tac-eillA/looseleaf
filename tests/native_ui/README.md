@@ -2,21 +2,22 @@
 
 A focused end-to-end smoke test that drives an **unmodified, real `aero` binary**
 through its installed Linux GPUI UI on a private Xvfb display. It checks saved
-graphs, rail/canvas persistence and the captured PNG payload, not screenshots.
+graphs, canvas persistence and the captured PNG payload.
 The test resizes the window to 520 × 420 and 1000 × 720, then restores
-1320 × 860 for pointer input. Coordinates use the 56px header, 222px sidebar,
-floating tools, 288px docked inspector and bottom-right selection actions.
+1320 × 860 for pointer input. The canvas opens at full width. Later stages
+open the 222 px sidebar and use the floating inspector beside each node.
+The test also cycles through Dark, Light and System using keyboard navigation
+in the More menu and checks the saved preference after each change.
 
 It is intentionally opt-in and lives outside `cargo test`. It needs a graphical
 X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is set.
 
 ## What it covers
 
-1. **Draw.** Clicks the pen in the floating toolbar, draws one ink stroke with pointer
-   events inside the scene stage and waits for autosave. Asserts exactly one
-   stroke, no stray toolbar/rail ink, and that the saved stroke's shape,
-   direction and bounds match the intended in-canvas drag enclosed by the
-   later capture region.
+1. **Draw.** Clicks the pen in the floating toolbar, moves the brush shelf to
+   the right, chooses Broad and draws in focus mode. Waits for autosave and
+   checks for exactly one 8 px stroke, no stray toolbar ink and the correct shape,
+   direction and bounds inside the later capture region.
 2. **Capture marquee.** Clicks Capture in the floating toolbar and
    drags a precise region. Asserts no ink was added and no model was called.
 3. **Single tap vs double tap.** One tap inside the marquee sends nothing and
@@ -47,10 +48,19 @@ X server and synthetic input, so it only runs when `AERO_NATIVE_UI_SMOKE=1` is s
    reopens the same private profile, verifies the persisted active canvas and
    saved graphs and that no stale selection re-fires, then switches back and
    closes cleanly again.
-7. **Node library.** Generates an addition function with the fake Pi CLI, checks
-   the saved source and pins, places two independent copies and wires one output
-   to both inputs using click and drag.
-8. **Run canvas.** Starts with missing values, enters 4 and 6, runs the real
+7. **Tool wheel.** Opens the wheel in focus mode, adds a note, checks the
+   saved document and undoes the edit to restore the blank canvas.
+8. **Daily reading plan.** Places all three cards without requesting public
+   feeds. Checks the saved source markers, time budget and named wires.
+   Undo, redo and undo again must restore the exact saved graphs.
+9. **Function library.** Creates a three-node function inside the library,
+   verifies the active canvas was untouched, places a copy with fresh node
+   and wire IDs and restores the canvas with one undo.
+10. **Node library.** Opens the library from the **+** menu, generates an
+   addition function with the fake Pi CLI and checks its saved source and pins.
+   Places two independent copies and wires one output to both inputs using
+   click and drag.
+11. **Run canvas.** Starts with missing values, enters 4 and 6, runs the real
    LuaJIT workers and copies the second node’s output. Checks that the value
    is 20, the run leaves saved data unchanged, no additional generation
    request was made and the other canvas is unchanged.
@@ -72,15 +82,15 @@ pen input, real microphones or a real provider.
 The test creates a fresh private sandbox with empty `HOME`, `XDG_*` and `TMPDIR`,
 an empty temporary workspace, seed-only settings selecting the fake Pi model, a
 private Xvfb with its own display number and Xauthority, and absolute private
-overrides for all three provider CLIs: `AERO_PI_CLI` points to the scripted
-`fake_pi.py` launcher, while `AERO_OPENCODE_CLI` and `AERO_CODEX_CLI` point to
-distinct fail-closed dummy launchers that write a private invocation marker and
-exit nonzero. The smoke test asserts that marker stays empty (no OpenCode or
-Codex invocation, including status/model discovery), because the app resolves
-an unset override via fallback directories outside `PATH`. The app's entire
-inherited `PATH` is the private fixture `bin` directory; every launcher embeds
-an absolute Python shebang, so no ambient tool or profile directory is added.
-It never uses the network, your real profiles, real Pi/OpenCode/Codex CLIs,
+overrides for all four provider CLIs. `AERO_PI_CLI` points to the scripted
+`fake_pi.py` launcher. OpenCode, Codex and Claude Code use separate fail-closed
+dummy launchers that write a private invocation marker and exit nonzero.
+The smoke test asserts that the marker stays empty, including during status
+and model discovery. The app can resolve unset overrides outside `PATH`.
+Its inherited `PATH` is the private fixture `bin` directory. Every launcher
+embeds an absolute Python shebang, so no ambient tool or profile directory
+is added.
+It never uses the network, your real profiles, real provider CLIs,
 microphone, devices or credentials.
 
 `test_smoke_assertions.py` runs the smoke assertions against synthetic capture
@@ -125,9 +135,10 @@ sandbox and artifacts, writes `failure.txt`, snapshots the current
 failed stage, last observations, fake-Pi invocation kinds, artifact paths and
 app stderr. On success the temporary sandbox is removed unless `--keep` is
 set. Artifacts are retained only when `--artifacts DIR` or `--keep` is used.
-`run-info.json` records the driven binary's SHA-256 and byte count; for QA,
-freeze a copy of the built binary before driving it and pass that path to
-`--binary`.
+`run-info.json` records the driven binary's SHA-256 and byte count. If builds
+are running concurrently, pass a stable copy to `--binary`. Replacing the
+executable while the test is running can prevent the LuaJIT worker from
+starting because it launches a new process from the current executable.
 
 The fixture is `fake_pi.py`, a scripted Pi JSONL stand-in with no network.
 Inspect `fake-pi.jsonl` and `graph-after-*.json` in the artifacts directory for

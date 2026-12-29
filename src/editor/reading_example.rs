@@ -96,15 +96,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let next = daily_reader_graph(&self.graph, self.canvas_size)?;
-        self.history.record_with_fit(self.graph.clone(), None, true);
-        self.replace_graph(next);
-        self.selection = Selection::None;
-        self.after_graph_replaced(window, cx);
-        self.close_inspector(window, cx);
-        self.fit_view(cx);
-        window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
+        self.commit_placement(next, window, cx);
         Ok(())
     }
 }

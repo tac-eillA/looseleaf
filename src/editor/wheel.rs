@@ -86,7 +86,8 @@ impl Editor {
     }
 
     fn wheel_available(&self) -> bool {
-        !self.compact_inspector_open
+        !self.function_draft
+            && !self.compact_inspector_open
             && self.wiring.is_none()
             && self.region_state.marquee().is_none()
             && self.region_state.precise_drag().is_none()

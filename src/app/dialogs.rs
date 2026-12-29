@@ -210,6 +210,9 @@ impl AeroApp {
     }
 
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_function(window, cx) {
+            return;
+        }
         self.preserve_recovered_memory_draft(cx);
         self.modal = None;
         self.modal_sub = None;

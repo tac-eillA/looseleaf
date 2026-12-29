@@ -1,5 +1,8 @@
 //! The node library is global. A placed node is a standalone, editable copy.
 //! Agent calls are explicit and their replies are always reviewed in the form.
+mod functions;
+use functions::{Functions, Page};
+
 use std::collections::BTreeMap;
 use std::sync::{
     Arc,
@@ -21,6 +24,18 @@ use crate::graph::{Blueprint, NodeId};
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use crate::store::NodeTemplate;
+
+fn template_from_node(n: &crate::graph::Node) -> NodeTemplate {
+    NodeTemplate {
+        title: n.title.clone(),
+        description: n.body.clone(),
+        blueprint: n.blueprint.clone().unwrap_or_else(|| Blueprint {
+            inputs: vec!["value".into()],
+            outputs: vec!["result".into()],
+            code: String::new(),
+        }),
+    }
+}
 
 fn example() -> NodeTemplate {
     let code = r#"return function(input)
@@ -130,6 +145,7 @@ impl Form {
 }
 
 pub(super) struct Library {
+    functions: Functions,
     saved: Vec<NodeTemplate>,
     row_focus: Vec<FocusHandle>,
     daily_reader: FocusHandle,
@@ -163,6 +179,9 @@ impl Library {
         self.scroll = ScrollHandle::new();
     }
     pub(super) fn focus(&self, app: &AeroApp, cx: &App) -> Vec<FocusHandle> {
+        if self.form.is_none() && self.functions.page != Page::Nodes {
+            return self.function_focus(app, cx);
+        }
         let mut handles = vec![app.focus_modal_close.clone()];
         if let Some(form) = &self.form {
             if !self.saving {
@@ -184,6 +203,10 @@ impl Library {
                 }
             }
         } else {
+            handles.push(self.functions.nodes_tab.clone());
+            if !self.functions.editing() {
+                handles.push(self.functions.functions_tab.clone());
+            }
             handles.push(app.focus_modal_primary.clone());
             handles.push(self.daily_reader.clone());
             handles.extend(self.row_focus.iter().cloned());
@@ -201,6 +224,8 @@ impl Library {
             } else if focus == &app.focus_modal_aux || focus == &self.model {
                 self.scroll.scroll_to_item(4);
             }
+        } else if self.functions.page == Page::Functions {
+            self.reveal_function(focus);
         } else if focus == &self.daily_reader {
             self.scroll.scroll_to_item(1);
         } else if let Some(row) = self.row_focus.iter().position(|f| f == focus) {
@@ -214,6 +239,9 @@ impl Library {
     }
 
     pub(super) fn initial(&self, app: &AeroApp, cx: &App) -> FocusHandle {
+        if self.functions.page == Page::Draft && self.form.is_none() {
+            return self.draft_initial(cx);
+        }
         self.form.as_ref().map_or_else(
             || app.focus_modal_primary.clone(),
             |f| f.fields[0].focus_handle(cx),
@@ -235,18 +263,11 @@ impl AeroApp {
             };
             let form = target
                 .and_then(|id| app.editor.read(cx).graph().node(id))
-                .map(|n| NodeTemplate {
-                    title: n.title.clone(),
-                    description: n.body.clone(),
-                    blueprint: n.blueprint.clone().unwrap_or_else(|| Blueprint {
-                        inputs: vec!["value".into()],
-                        outputs: vec!["result".into()],
-                        code: String::new(),
-                    }),
-                })
+                .map(template_from_node)
                 .map(|node| Form::new(Some(node), false, target, window, cx));
             let id = uuid::Uuid::new_v4();
             let library = Library {
+                functions: Functions::new(cx),
                 saved: vec![],
                 row_focus: vec![],
                 daily_reader: cx.focus_handle().tab_stop(true),
@@ -281,7 +302,9 @@ impl AeroApp {
                         Ok(nodes) => lib.set_nodes(nodes, cx),
                         Err(e) => {
                             lib.set_nodes(vec![], cx);
-                            lib.message = Some(format!("Couldn’t load saved nodes. {e}"));
+                            if lib.functions.page == Page::Nodes {
+                                lib.message = Some(format!("Couldn’t load saved nodes. {e}"));
+                            }
                         }
                     }
                     cx.notify();
@@ -410,15 +433,36 @@ impl AeroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let editor = self.library_editor();
         let result = node.check_source().and_then(|_| {
-            self.editor.update(cx, |editor, cx| {
+            editor.update(cx, |editor, cx| {
                 editor.place_template(&node, target, example_inputs(&node, target), window, cx)
             })
         });
-        self.finish_library_placement(result, cx);
+        self.finish_library_placement(result, window, cx);
     }
 
-    fn finish_library_placement(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+    fn library_editor(&self) -> Entity<crate::editor::Editor> {
+        if let Some(Modal::Library(lib)) = &self.modal
+            && let Some(editor) = lib.functions.editor()
+        {
+            return editor;
+        }
+        self.editor.clone()
+    }
+
+    fn finish_library_placement(
+        &mut self,
+        result: anyhow::Result<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if result.is_ok()
+            && matches!(&self.modal, Some(Modal::Library(lib)) if lib.functions.editing())
+        {
+            self.return_to_draft(window, cx);
+            return;
+        }
         match result {
             Ok(()) => {
                 self.modal = None;
@@ -494,6 +538,9 @@ impl AeroApp {
         max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if lib.functions.page == Page::Draft && lib.form.is_none() {
+            return self.render_function_draft(lib, max_w, max_h, cx);
+        }
         let close = with_focus(
             skin::icon_button("library-close", UiIcon::Close, Tone::Quiet, true),
             &self.focus_modal_close,
@@ -687,7 +734,11 @@ impl AeroApp {
                             if form.target.is_some() {
                                 "Apply to node"
                             } else {
-                                "Add to canvas"
+                                if lib.functions.editing() {
+                                    "Add to function"
+                                } else {
+                                    "Add to canvas"
+                                }
                             },
                             None,
                             Tone::Primary,
@@ -708,6 +759,13 @@ impl AeroApp {
                         }))
                     }),
                 );
+        } else if lib.functions.page == Page::Functions {
+            title = "Functions";
+            height = 454.;
+            body = self.function_browser(lib, body, cx);
+            footer = footer.child(chrome::modal_note(
+                "Open a function to edit or export it. Adding it creates an independent copy.",
+            ));
         } else {
             title = "Node library";
             height = 454.;
@@ -775,14 +833,18 @@ impl AeroApp {
                         .rounded(px(7.))
                         .px(px(10.))
                         .py(px(7.))
-                        .child("Add to canvas"),
+                        .child(if lib.functions.editing() {
+                            "Add to function"
+                        } else {
+                            "Add to canvas"
+                        }),
                 );
             body = body.child(with_focus(daily, &lib.daily_reader).on_click(cx.listener(
                 |app, _, window, cx| {
                     let result = app
-                        .editor
+                        .library_editor()
                         .update(cx, |editor, cx| editor.place_daily_reader(window, cx));
-                    app.finish_library_placement(result, cx);
+                    app.finish_library_placement(result, window, cx);
                 },
             )));
             if lib.loading {
@@ -848,7 +910,11 @@ impl AeroApp {
         }
         let frame = modal_frame(644., max_w, max_h)
             .h(px(height).min(max_h))
-            .child(modal_header(d::ACCENT, title, None, Some(close), cx))
+            .child(if lib.form.is_none() {
+                lib.browser_header(close, cx)
+            } else {
+                modal_header(d::ACCENT, title, None, Some(close), cx)
+            })
             .child(
                 div()
                     .relative()

@@ -892,7 +892,7 @@ pub struct SaveCopyGuard {
 }
 
 impl SaveCopyGuard {
-    fn is_managed_path(&self, path: &Path) -> bool {
+    pub(super) fn is_managed_path(&self, path: &Path) -> bool {
         let gate = self
             .state
             .lock()

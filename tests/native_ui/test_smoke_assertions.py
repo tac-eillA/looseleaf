@@ -100,6 +100,7 @@ class SmokeAssertionTests(unittest.TestCase):
             "AERO_PI_CLI": str(self.runner.fake_pi),
             "AERO_OPENCODE_CLI": str(self.runner.dummy_opencode),
             "AERO_CODEX_CLI": str(self.runner.dummy_codex),
+            "AERO_CLAUDE_CLI": str(self.runner.dummy_claude),
             "XDG_CONFIG_HOME": str(self.runner.xdg_config),
             "XDG_DATA_HOME": str(self.runner.xdg_data),
             "XDG_CACHE_HOME": str(self.runner.xdg_cache),
@@ -176,8 +177,9 @@ class SmokeAssertionTests(unittest.TestCase):
             env["AERO_PI_CLI"],
             env["AERO_OPENCODE_CLI"],
             env["AERO_CODEX_CLI"],
+            env["AERO_CLAUDE_CLI"],
         ]
-        self.assertEqual(len(set(overrides)), 3)
+        self.assertEqual(len(set(overrides)), 4)
         for value in overrides:
             self.assertTrue(os.path.isabs(value))
             self.assertTrue(run_smoke.path_within(value, self.runner.sandbox))
@@ -190,6 +192,8 @@ class SmokeAssertionTests(unittest.TestCase):
         self.assertEqual(env["AERO_CODEX_CLI"], str(self.runner.dummy_codex))
         self.assertEqual(self.runner.dummy_opencode.name, "opencode")
         self.assertEqual(self.runner.dummy_codex.name, "codex")
+        self.assertEqual(self.runner.dummy_claude.name, "claude")
+        self.assertEqual(env["AERO_CLAUDE_CLI"], str(self.runner.dummy_claude))
         self.assertTrue(run_smoke.path_within(self.runner.unexpected_provider_log, self.runner.sandbox))
         self.assertEqual(self.runner.unexpected_provider_log.stat().st_size, 0)
         markers = ("API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -242,13 +246,14 @@ class SmokeAssertionTests(unittest.TestCase):
             "AERO_PI_CLI": "/usr/bin/pi",
             "AERO_OPENCODE_CLI": "/usr/bin/opencode",
             "AERO_CODEX_CLI": "/usr/bin/codex",
+            "AERO_CLAUDE_CLI": "/usr/bin/claude",
         }
         for key, value in mutations.items():
             with self.subTest(key=key):
                 records = self.records()
                 records[0]["env"][key] = value
                 self.assert_rejected(records, key)
-        for key in ("AERO_PI_CLI", "AERO_OPENCODE_CLI", "AERO_CODEX_CLI"):
+        for key in self.runner.provider_overrides:
             with self.subTest(missing=key):
                 records = self.records()
                 records[0]["env"].pop(key, None)
@@ -259,6 +264,8 @@ class SmokeAssertionTests(unittest.TestCase):
             ("AERO_OPENCODE_CLI", "AERO_PI_CLI"),
             ("AERO_CODEX_CLI", "AERO_PI_CLI"),
             ("AERO_OPENCODE_CLI", "AERO_CODEX_CLI"),
+            ("AERO_CLAUDE_CLI", "AERO_PI_CLI"),
+            ("AERO_CLAUDE_CLI", "AERO_CODEX_CLI"),
         ):
             with self.subTest(cross_wired=key, to=other):
                 records = self.records()
@@ -279,7 +286,7 @@ class SmokeAssertionTests(unittest.TestCase):
                 records = self.records()
                 records[0]["env_keys"].append(key)
                 self.assert_rejected(records, "credential-like")
-        for key in ("CODEX_HOME", "PI_CODING_AGENT_DIR", "SSH_AUTH_SOCK"):
+        for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "SSH_AUTH_SOCK"):
             with self.subTest(key=key):
                 records = self.records()
                 records[0]["env_keys"].append(key)

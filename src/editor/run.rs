@@ -215,6 +215,9 @@ impl Editor {
     }
 
     pub(super) fn toggle_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.function_draft {
+            return;
+        }
         let was_running = self.run.busy();
         self.run.clear();
         cx.notify();
@@ -336,7 +339,8 @@ impl Editor {
     }
 
     pub(super) fn run_bar(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.tool == Tool::Draw
+        if self.function_draft
+            || self.tool == Tool::Draw
             || !self
                 .graph
                 .nodes()

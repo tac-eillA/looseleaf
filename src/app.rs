@@ -710,6 +710,7 @@ impl AeroApp {
             };
             let (modal_open, menu_open, rail_open) = {
                 let app = entity.read(cx);
+                if is_escape && matches!(&app.modal, Some(Modal::Library(lib)) if lib.draft_focused(window, cx)) { return; }
                 (
                     app.modal.is_some(),
                     app.workspace_menu_open || app.canvas_menu_open,
@@ -1882,6 +1883,9 @@ impl AeroApp {
             }) {
                 self.focus_store_retry.focus(window);
             }
+            return;
+        }
+        if matches!(&self.modal, Some(Modal::Library(lib)) if lib.draft_focused(window, cx)) {
             return;
         }
         let modal_open = self.modal.is_some();

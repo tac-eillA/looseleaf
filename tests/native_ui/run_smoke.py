@@ -33,19 +33,41 @@ WINDOW_SIZE = (1320, 860)
 SETTLE_SECONDS = 2.0
 FAKE_MODEL = "aero-fake/fake-vision"
 
-# Window-relative coordinates. Opening the pen docks settings on the right,
-# moving the centered palette 144px left. The history buttons stay anchored.
+# Window-relative positions for the full-width canvas. Opening the sidebar
+# for the canvas and library tests shifts centered controls 111 px to the right.
 COORD = {
-    "draw_tool": (564, 96),
-    "undo": (258, 824),
-    "redo": (288, 824),
-    "capture_tool": (496, 96),
-    "rail_add_canvas": (193, 86),
-    "rail_canvas_first": (100, 124),
-    "rail_canvas_second": (100, 162),
+    "more": (1284, 36),
+    "draw_tool": (615, 40),
+    "shelf_swap": (39, 467),
+    "right_shelf_broad": (1281, 425),
+    "undo": (36, 824),
+    "redo": (66, 824),
+    "capture_tool": (692, 40),
+    "sidebar": (36, 39),
+    "rail_add_canvas": (193, 30),
+    "rail_canvas_first": (100, 68),
+    "rail_canvas_second": (100, 106),
     "append_proposal": (1218, 836),
+    "undo_with_sidebar": (258, 824),
+    "redo_with_sidebar": (288, 824),
+    "daily_reader": (630, 353),
+    "functions_tab": (528, 227),
+    "new_function": (419, 287),
+    "draft_library": (514, 502),
+    "save_function": (1210, 807),
+    "place_function": (904, 382),
+    "add_with_sidebar": (853, 40),
+    "library_with_sidebar": (771, 218),
+    "first_saved_node": (574, 537),
+    "source_total": (739, 478),
+    "target_a": (803, 478),
+    "target_b": (803, 510),
+    "run_canvas": (765, 821),
+    "source_a": (835, 500),
+    "source_b": (835, 558),
+    "target_output_copy": (743, 657),
 }
-CANVAS_BOUNDS = (222, 56, 810, 804)
+CANVAS_BOUNDS = (0, 0, *WINDOW_SIZE)
 INK_STROKE = [(300, 680), (340, 680), (380, 680), (410, 700)]
 CAPTURE_RECT = (260, 630, 240, 110)  # x, y, width, height (encloses INK_STROKE)
 SINGLE_TAP = (320, 665)
@@ -370,13 +392,18 @@ class SmokeRunner:
         self.dummy_codex = install_dummy_provider_launcher(
             self.bin_dir, "codex", self.unexpected_provider_log
         )
-        for label, path in (
-            ("AERO_PI_CLI", self.fake_pi),
-            ("AERO_OPENCODE_CLI", self.dummy_opencode),
-            ("AERO_CODEX_CLI", self.dummy_codex),
-        ):
+        self.dummy_claude = install_dummy_provider_launcher(
+            self.bin_dir, "claude", self.unexpected_provider_log
+        )
+        self.provider_overrides = {
+            "AERO_PI_CLI": str(self.fake_pi),
+            "AERO_OPENCODE_CLI": str(self.dummy_opencode),
+            "AERO_CODEX_CLI": str(self.dummy_codex),
+            "AERO_CLAUDE_CLI": str(self.dummy_claude),
+        }
+        for label, path in self.provider_overrides.items():
             require_private_executable(path, self.sandbox, label)
-        if len({self.fake_pi, self.dummy_opencode, self.dummy_codex}) != 3:
+        if len(set(self.provider_overrides.values())) != 4:
             fail_with("provider CLI overrides are not distinct private executables")
 
         settings = {
@@ -412,13 +439,11 @@ class SmokeRunner:
             "WINIT_UNIX_BACKEND": "x11",
             "RUST_BACKTRACE": "1",
             "LIBGL_ALWAYS_SOFTWARE": "1",
-            "AERO_PI_CLI": str(self.fake_pi),
-            "AERO_OPENCODE_CLI": str(self.dummy_opencode),
-            "AERO_CODEX_CLI": str(self.dummy_codex),
+            **self.provider_overrides,
             "AERO_FAKE_PI_LOG": str(self.fake_log),
             "AERO_FAKE_PI_IMAGES": str(self.fake_images),
         }
-        for key in ("AERO_PI_CLI", "AERO_OPENCODE_CLI", "AERO_CODEX_CLI"):
+        for key in self.provider_overrides:
             if not app_env.get(key):
                 fail_with("provider override missing from app env: %s" % key)
             require_private_executable(app_env[key], self.sandbox, key)
@@ -793,6 +818,10 @@ class SmokeRunner:
         self.xdo("click", "1")
         self.log("[input] click (%d,%d)" % (rx, ry))
         time.sleep(settle)
+
+    def open_library(self):
+        self.click(*COORD["add_with_sidebar"])
+        self.click(*COORD["library_with_sidebar"])
 
     def tap(self, rx, ry):
         self.move(rx, ry)
@@ -1178,9 +1207,7 @@ class SmokeRunner:
             "TMPDIR": str(self.tmp),
             "DISPLAY": self.display,
             "XAUTHORITY": str(self.xauth),
-            "AERO_PI_CLI": str(self.fake_pi),
-            "AERO_OPENCODE_CLI": str(self.dummy_opencode),
-            "AERO_CODEX_CLI": str(self.dummy_codex),
+            **self.provider_overrides,
             "XDG_CONFIG_HOME": str(self.xdg_config),
             "XDG_DATA_HOME": str(self.xdg_data),
             "XDG_CACHE_HOME": str(self.xdg_cache),
@@ -1211,6 +1238,7 @@ class SmokeRunner:
                 self.fail("fake Pi saw credential-like environment variable %s" % key)
         forbidden_keys = {
             "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
             "PI_CODING_AGENT_DIR",
             "AERO_WHISPER_MODEL",
             "AERO_WHISPER_CLI",
@@ -1311,9 +1339,26 @@ class SmokeRunner:
             if (geometry["width"], geometry["height"]) != (width, height):
                 self.fail("window did not resize to %dx%d" % (width, height))
 
+        # The menu starts at New graph. Wrap backwards through the appearance
+        # choices to exercise keyboard navigation and persisted preferences.
+        self.set_stage("appearance")
+        appearance = self.xdg_data / "aero" / "appearance.json"
+        for steps, mode in enumerate(("dark", "light", "system"), start=1):
+            self.click(*COORD["more"])
+            for _ in range(steps):
+                self.key("shift+Tab")
+            self.key("Return")
+            self.check(
+                appearance.is_file() and self.read_json(appearance) == mode,
+                "More menu did not save %s appearance" % mode,
+            )
+
         # Stage 1: draw one stroke and wait for autosave.
         self.set_stage("draw")
         self.click(*COORD["draw_tool"], settle=0.6)
+        self.click(*COORD["shelf_swap"])
+        self.click(*COORD["right_shelf_broad"])
+        self.key("f")
         self.drag(INK_STROKE, hover=0.3, hold=0.25, step=0.06, release_wait=0.3)
         self.move(760, 740)
         baseline = self.wait_graph(
@@ -1331,6 +1376,8 @@ class SmokeRunner:
         baseline_edge_ids = {edge["id"] for edge in baseline["edges"]}
         baseline_stroke = baseline["strokes"][0]
         self.check(baseline_stroke["points"], "drawn stroke has no points")
+        self.check(baseline_stroke["width"] == 8, "right-hand shelf did not select Broad")
+        self.key("f")
         self.log(
             "[draw] autosaved graph: %d nodes, %d edges, %d stroke (%d points), stroke confined to intended canvas/region"
             % (baseline_nodes, baseline_edges, len(baseline["strokes"]), len(baseline_stroke["points"]))
@@ -1459,6 +1506,7 @@ class SmokeRunner:
 
         # Stage 4: create a second named canvas, switch between canvases, and close.
         self.set_stage("canvases")
+        self.click(*COORD["sidebar"])
         book = self.read_canvases()
         first_id = book["active"]
         first_name = book["canvases"][0]["name"]
@@ -1568,6 +1616,7 @@ class SmokeRunner:
             reopened_book.get("active") == second_id,
             "reopening did not restore the persisted active second canvas",
         )
+        self.click(*COORD["sidebar"])
         self.click(*COORD["rail_canvas_first"], settle=0.3)
         reopened_book = self.wait_canvases(
             "switch to first canvas after reopen",
@@ -1585,11 +1634,119 @@ class SmokeRunner:
         )
         self.log("[reopen] restored active second canvas and persisted first graph")
 
+        # A wheel action while in focus mode must reveal the new note for
+        # editing. Undo returns the new canvas to its exact saved state.
+        self.set_stage("tool-wheel")
+        self.click(*COORD["rail_canvas_second"], settle=0.6)
+        self.click(370, 340)
+        self.key("f")
+        self.key("space")
+        self.key("n")
+        self.wait_for(
+            "a note created by the tool wheel",
+            lambda: (
+                [n["kind"] for n in self.read_json(second_graph_path)["nodes"]] == ["note"],
+                "expected one note",
+            ),
+            timeout=6.0,
+        )
+        self.key("Escape")
+        self.click(370, 340)
+        self.click(*COORD["undo_with_sidebar"])
+        self.wait_for(
+            "undo of wheel note",
+            lambda: (self.read_json(second_graph_path) == second_graph, "canvas still changed"),
+            timeout=6.0,
+        )
+        self.check(self.proposal_count() == 1, "the tool wheel triggered a proposal")
+
+        # Place the real three-node sample without running its public feeds.
+        # One history step must restore all IDs, routes and saved literals.
+        self.set_stage("reading-plan")
+        self.open_library()
+        self.click(*COORD["daily_reader"])
+        self.wait_for(
+            "the complete daily reading plan",
+            lambda: (len(self.read_json(second_graph_path)["nodes"]) == 3, "expected three nodes"),
+            timeout=6.0,
+        )
+        reader = self.read_json(second_graph_path)
+        news, papers, plan = reader["nodes"]
+        self.check(news.get("input_values") == {"feed": "@today/hacker-news"}
+                   and papers.get("input_values") == {"feed": "@today/arxiv-cs"}
+                   and plan.get("input_values") == {"minutes": "60"},
+                   "saved reading inputs changed")
+        wires = {(e["from"], e["output"], e["to"], e["input"]) for e in reader["edges"]}
+        self.check(len(reader["edges"]) == 2 and wires == {
+            (news["id"], "news", plan["id"], "news"),
+            (papers["id"], "research", plan["id"], "research"),
+        }, "reader pins did not connect to the planner")
+        self.save_snapshot("reading-plan.json", reader)
+        for button, expected_graph in [
+            ("undo_with_sidebar", second_graph),
+            ("redo_with_sidebar", reader),
+            ("undo_with_sidebar", second_graph),
+        ]:
+            self.click(*COORD[button])
+            self.wait_for(
+                "exact reader snapshot after " + button,
+                lambda: (self.read_json(second_graph_path) == expected_graph, "incorrect graph"),
+                timeout=6.0,
+            )
+        self.check(self.proposal_count() == 1, "placing the reading example triggered a proposal")
+
+        # A function draft has its own editor and undo history. Its library
+        # events must never be routed to the active document or autosave.
+        self.set_stage("function-library")
+        self.open_library()
+        self.click(*COORD["functions_tab"])
+        self.click(*COORD["new_function"])
+        self.type_text("Research digest")
+        self.click(*COORD["draft_library"])
+        self.click(*COORD["daily_reader"], settle=0.6)
+        self.click(*COORD["save_function"], settle=0.5)
+        functions = self.xdg_data / "aero" / "functions.json"
+        self.wait_for(
+            "a saved multi-node function",
+            lambda: (functions.is_file(), "missing function library"),
+            timeout=6.0,
+        )
+        item, = self.read_json(functions)
+        fragment = item["graph"]
+        self.check(item["version"] == 1 and item["name"] == "Research digest"
+                   and len(fragment["nodes"]) == 3 and len(fragment["edges"]) == 2,
+                   "function draft was not saved intact")
+        self.check(self.read_json(second_graph_path) == second_graph,
+                   "authoring a function changed the canvas")
+        self.click(*COORD["place_function"])
+        self.wait_for(
+            "an independent instance of the function",
+            lambda: (len(self.read_json(second_graph_path)["nodes"]) == 3, "expected three nodes"),
+            timeout=6.0,
+        )
+        placed = self.read_json(second_graph_path)
+        ids = {a["id"]: b["id"] for a, b in zip(fragment["nodes"], placed["nodes"])}
+        self.check(len(ids) == 3 and set(ids).isdisjoint(ids.values())
+                   and [dict(node, id=ids[node["id"]]) for node in fragment["nodes"]] == placed["nodes"],
+                   "placed nodes lost data or reused a saved identity")
+        self.check(len(placed["edges"]) == 2 and all(
+            old["id"] != new["id"] and dict(old, id=new["id"], **{
+                "from": ids[old["from"]], "to": ids[old["to"]]
+            }) == new for old, new in zip(fragment["edges"], placed["edges"])
+        ), "function wires were not remapped")
+        self.click(*COORD["undo_with_sidebar"])
+        self.wait_for(
+            "one-step undo of the whole function",
+            lambda: (self.read_json(second_graph_path) == second_graph, "function still present"),
+            timeout=6.0,
+        )
+        self.check(self.read_json(functions) == [item], "undo modified the saved function")
+        self.log("[functions] authored and placed three nodes with fresh IDs and undid the entire group")
+
         # Create a reusable function in the empty canvas. Only Generate may
         # contact the fake model. Save, re-open and place independent copies.
         self.set_stage("node-library")
-        self.click(*COORD["rail_canvas_second"], settle=0.6)
-        self.click(990, 96)
+        self.open_library()
         self.click(907, 289)
         for x, y, value in [
             (460, 204, "Add numbers"),
@@ -1616,18 +1773,18 @@ class SmokeRunner:
         self.check("input.a + input.b" in definition["code"], "generated LuaJIT code missing")
         for n in range(2):
             if n:
-                self.click(990, 96)
-            self.click(574, 350)
+                self.open_library()
+            self.click(*COORD["first_saved_node"])
             self.click(914, 734, settle=0.95)
         copies = self.read_json(second_graph_path)["nodes"]
         self.check(len(copies) == 2 and copies[0]["id"] != copies[1]["id"]
                    and all(c["blueprint"] == definition for c in copies), "library copy mismatch")
-        self.click(739, 506)
-        self.click(803, 538, settle=1.0)
+        self.click(*COORD["source_total"])
+        self.click(*COORD["target_b"], settle=1.0)
         wired = self.read_json(second_graph_path)
         self.check(len(wired["edges"]) == 1 and wired["edges"][0]["output"] == "total"
                    and wired["edges"][0]["input"] == "b", "named pin connection failed")
-        self.drag([(739, 506), (758, 506), (784, 506), (803, 506)], release_wait=1.0)
+        self.drag([COORD["source_total"], (758, 478), (784, 478), COORD["target_a"]], release_wait=1.0)
         wired = self.read_json(second_graph_path)
         self.check(len(wired["edges"]) == 2 and {e["input"] for e in wired["edges"]} == {"a", "b"},
                    "drag to the other named pin failed")
@@ -1637,23 +1794,26 @@ class SmokeRunner:
         # Exercise the actual worker and the card-to-inspector data path.
         # Run with missing values first. The first error opens its inspector.
         self.set_stage("run-canvas")
-        self.click(710, 821, settle=0.65)
-        self.click(1100, 278)
+        self.click(*COORD["run_canvas"], settle=0.65)
+        self.click(*COORD["source_a"])
         self.type_text("4")
-        self.click(1100, 336)
+        self.click(*COORD["source_b"])
         self.type_text("6", settle=0.85)
         expected = {"a": "4", "b": "6"}
         before_run = self.read_json(second_graph_path)
         self.check(before_run["nodes"][0].get("input_values") == expected,
                    "missing-input run did not open the first node for editing")
-        self.click(1160, 832, settle=1.0)
-        self.click(775, 420, settle=0.45)
+        self.click(*COORD["run_canvas"], settle=1.0)
+        # Dismiss the floating inspector before selecting the adjacent node.
+        self.click(360, 310)
+        self.click(914, 412, settle=0.45)
         self.check(self.read_json(second_graph_path) == before_run, "run persisted transient data")
         # Copy the second node's full output and paste it into the first
         # node's editable input to observe the clipboard without an X client.
-        self.click(1288, 435)
-        self.click(465, 416)
-        self.click(1100, 278)
+        self.click(*COORD["target_output_copy"])
+        self.click(360, 310)
+        self.click(610, 412)
+        self.click(*COORD["source_a"])
         self.key("ctrl+a")
         self.key("ctrl+v", settle=0.95)
         pasted = self.read_json(second_graph_path)["nodes"][0].get("input_values")
