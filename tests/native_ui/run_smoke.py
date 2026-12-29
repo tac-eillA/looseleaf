@@ -1319,12 +1319,62 @@ class SmokeRunner:
             % (width, height, len(data), digest[:16], len(prompt))
         )
 
+    def check_first_launch(self):
+        """Exercise setup against an empty store, separate from the upgrade fixture."""
+        self.set_stage("first-launch")
+        root = self.sandbox / "first-run-data"
+        root.mkdir(mode=0o700)
+        previous = self.app_env["XDG_DATA_HOME"]
+        self.app_env["XDG_DATA_HOME"] = str(root)
+        prefs = root / "aero" / "setup.json"
+        draft = root / "aero" / "draft-graph.json"
+        try:
+            self.launch_app("welcome", settle=False)
+            self.wait_for("new profile to start setup",
+                          lambda: (self.read_json(prefs)["complete"] is False, str(prefs)), 5)
+            time.sleep(0.6)
+            self.click(930, 592)  # Home on launch
+            self.xdo("windowsize", self.win, "520", "420")
+            time.sleep(0.5)
+            self.key("Escape")
+            settings = self.read_json(prefs)
+            self.check(settings.get("complete") and settings.get("start_home"),
+                       "skipping setup did not preserve Home preference")
+            self.send_wm_delete(self.win)
+            self.wait_app_exit()
+            self.launch_app("home", settle=False)
+            time.sleep(0.7)
+            self.key("ctrl+k")
+            self.type_text("clamp")
+            self.key("Return")
+            self.wait_for("command palette to place one offline example",
+                          lambda: (sum(n["title"] == "Clamp value" for n in
+                                       self.read_json(draft)["nodes"]) == 1, str(draft)), 6)
+            graph = self.read_json(draft)
+            self.check(len(graph["nodes"]) == 5 and len(graph["edges"]) == 3,
+                       "first-run example replaced starter content")
+            self.key("ctrl+k")
+            self.type_text("replay setup")
+            self.key("Return")
+            self.key("Escape")
+            self.check(self.read_json(prefs) == settings, "setup replay reset user preferences")
+            self.send_wm_delete(self.win)
+            self.wait_app_exit()
+            self.check(self.read_json(draft) == graph, "setup replay changed the draft")
+            self.check(all(call.get("kind") in ("version", "list_models")
+                           for call in self.read_pi_log()), "a setup action sent a prompt")
+            self.assert_no_unexpected_provider_invocations()
+        finally:
+            self.stop_app()
+            self.app_env["XDG_DATA_HOME"] = previous
+
     # -- the regression flow -------------------------------------------------
 
     def run(self):
         self.set_stage("setup")
         self.build_fixture_env()
         self.start_xvfb()
+        self.check_first_launch()
         self.launch_app("initial", settle=False)
         self.wait_workspace_ready()
         time.sleep(0.8)
