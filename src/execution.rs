@@ -273,8 +273,12 @@ fn advance(
         }
         first = false;
         report.queue.pop_front();
-        let node = nodes[&id];
-        let definition = node.blueprint.as_ref().expect("scheduled executable");
+        let Some(node) = nodes.get(&id).copied() else {
+            anyhow::bail!("The paused node was removed. Start a new run.");
+        };
+        let Some(definition) = node.blueprint.as_ref() else {
+            anyhow::bail!("The paused node is no longer executable. Start a new run.");
+        };
         let node_start = Instant::now();
         let prior = request.previous.as_ref().unwrap_or(&report);
         let inputs = resolve_inputs(
