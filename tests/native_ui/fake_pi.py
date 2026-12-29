@@ -167,7 +167,11 @@ def main():
         return 0
 
     text = (
-        "return function(input) return { total = input.a + input.b } end"
+        json.dumps({
+            "inputs": ["a", "b"],
+            "outputs": ["total"],
+            "code": "return function(input) return { total = input.a + input.b } end",
+        })
         if is_node else json.dumps(PROPOSAL)
     )
     emit({"type": "message_start", "message": {"role": "assistant", "content": []}})

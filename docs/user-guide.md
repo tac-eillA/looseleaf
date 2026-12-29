@@ -205,7 +205,11 @@ fixtures, variables and saved inputs.
 
 ### Make a reusable node
 
-Choose **Library → New node**, or select an ordinary Function and choose
+A **Plan** card describes a Function for a build. System and Note cards
+also describe plans. The inspector identifies these as **Planning**.
+Only **Executable · LuaJIT** cards supply values in a local run.
+
+Choose **Library → New node**, or select a planning Function and choose
 **Create reusable node**. Describe a Celsius converter, give it one input
 named `celsius` and two outputs named `fahrenheit, freezing`. Enter this source
 or choose **Generate code** to ask your selected model for a draft.
@@ -223,9 +227,23 @@ Each side accepts up to six distinct pin names of up to 24 ASCII letters,
 digits or underscores. Start names with a letter or underscore. Source must
 return a function that accepts an input table and returns named outputs.
 
-Choose **Save to library**, then **Add to canvas**. Test the converter with
-`celsius = 0`. It should return `32` and `true`. **Edit code and pins** changes
-the placed copy. Disconnect any affected wires before changing pins.
+**Generate code** sends the name, description and pin names to the selected
+model. It leaves existing source, saved inputs and test values out of that
+request. **Review Lua and pins** shows the proposed code, previous code
+when it differs and any pin changes. For handwritten code, open **Review & test**.
+
+1. Enter disposable JSON such as `{"celsius":0}` in **Test inputs**.
+   Choose **Test locally** to run just this draft in the isolated LuaJIT worker.
+   Check for `fahrenheit` of `32` and `freezing` of `true`. The worker uses
+   those samples only and never requests a live feed. Test data stays in the review.
+2. Choose **Discard** to keep your original draft or **Use proposal** to put
+   the proposed Lua and pins in the form. For handwritten drafts, choose
+   **Back**. Generating, reviewing and accepting never run the draft automatically.
+3. Choose **Save to library** to keep a template. Reopen it and choose
+   **Add to canvas** to place an editable copy. **Edit code and pins** and
+   **Apply to node** update a placed copy in one undo step. Disconnect
+   affected wires first. Removing an input drops its saved value on apply.
+
 Editing or deleting a library definition leaves previously placed copies intact.
 
 ## Reusable functions

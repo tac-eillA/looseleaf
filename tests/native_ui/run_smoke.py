@@ -1995,7 +1995,7 @@ class SmokeRunner:
             (460, 204, "Add numbers"),
             (460, 275, "Add a and b."),
             (460, 381, "a, b"),
-            (730, 381, "total"),
+            (730, 381, "sum"),
         ]:
             self.click(x, y, settle=0.1)
             self.type_text(value, settle=0.1)
@@ -2006,8 +2006,16 @@ class SmokeRunner:
         self.check(not call["attachments"] and not call["cwd_entries"], "node generation leaked context")
         self.check("--no-tools" in call["argv"], "node generation allowed tools")
         self.check("Add a and b." in call["prompt"], "missing plain-language specification")
-        self.click(788, 734, settle=0.5)
+        self.check('"outputs":["sum"]' in call["prompt"], "missing original pin")
         library = self.xdg_data / "aero" / "nodes.json"
+        self.check(not library.exists(), "generation saved an unreviewed proposal")
+        self.click(807, 734, settle=0.6)  # Test locally, in the detached review.
+        self.check(not library.exists() and self.read_json(second_graph_path) == second_graph,
+                   "testing the proposed Lua changed the library or canvas")
+        self.click(913, 734)  # Use proposal puts new Lua and pins in the form.
+        self.check(not library.exists() and self.read_json(second_graph_path) == second_graph,
+                   "accepting a proposal unexpectedly saved or placed it")
+        self.click(788, 734, settle=0.5)
         self.check(library.is_file(), "Save to library did not persist a template")
         saved = self.read_json(library)[0]
         definition = saved["blueprint"]

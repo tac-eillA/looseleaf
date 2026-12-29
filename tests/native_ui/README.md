@@ -71,7 +71,9 @@ prompt was sent. The remaining checks use a separate existing profile.
    verifies the active canvas was untouched, places a copy with fresh node
    and wire IDs and restores the canvas with one undo.
 10. **Node library.** Opens the library from the **+** menu, generates an
-   addition function with the fake Pi CLI and checks its saved source and pins.
+   addition function with the fake Pi CLI, tests the proposed code and pin
+   change locally and checks the library and canvas stay unchanged until
+   explicit save. Verifies the saved source and updated pin names.
    Places two independent copies and wires one output to both inputs using
    click and drag.
 11. **Run canvas.** Starts with missing values, enters 4 and 6, runs the real
