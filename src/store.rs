@@ -569,6 +569,21 @@ impl Store {
         self
     }
 
+    pub fn load_speech_settings(&self) -> Result<Option<crate::speech::SpeechSettings>> {
+        read_optional_json(&self.root.join("speech.json"), 4096)
+    }
+
+    pub fn save_speech_settings(&self, settings: crate::speech::SpeechSettings) -> Result<()> {
+        write_state_json(
+            &self.root.join("speech.json"),
+            &settings,
+            4096,
+            "speech settings",
+            "Choose a speech model.",
+        )
+        .map(|_| ())
+    }
+
     pub fn load_appearance(&self) -> Result<Appearance> {
         Ok(
             read_optional_json(&self.root.join(APPEARANCE_FILE), MAX_APPEARANCE_BYTES)?
@@ -2390,6 +2405,25 @@ mod tests {
         let workspace = tempdir().unwrap();
         let store = Store::open_at(data.path()).unwrap();
         (data, workspace, store)
+    }
+
+    #[test]
+    fn speech_preferences_round_trip_independently_and_reject_unknown_models() {
+        use crate::speech::{SpeechModel, SpeechSettings};
+        let (data, _, store) = setup();
+        assert_eq!(store.load_speech_settings().unwrap(), None);
+        let settings = SpeechSettings {
+            model: SpeechModel::Whisper,
+            cpu_only: true,
+        };
+        store.save_speech_settings(settings).unwrap();
+        let reopened = Store::open_at(data.path()).unwrap();
+        assert_eq!(reopened.load_speech_settings().unwrap(), Some(settings));
+        let path = data.path().join("speech.json");
+        let invalid = r#"{"model":"unknown","cpu_only":false}"#;
+        fs::write(&path, invalid).unwrap();
+        assert!(store.load_speech_settings().is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), invalid);
     }
 
     fn write_file_with_age(path: &Path, bytes: &[u8], age: std::time::Duration) {

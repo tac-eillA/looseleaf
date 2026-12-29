@@ -331,6 +331,18 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// Independent, read-only cursor over the recorder's canonical PCM.
+    /// Opening it before stop keeps the file accessible through finalization.
+    pub fn live_pcm(&self) -> io::Result<File> {
+        let path = &self
+            .workspace
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Microphone closed"))?
+            .raw_path;
+        crate::disk::open_private_file_if_exists(path)?
+            .ok_or_else(|| io::Error::other("Capture has not started"))
+    }
+
     /// Current input level in `0.0..=1.0`, derived from the RMS and peak of
     /// the most recent 100 ms of samples. Silence is `0.0`.
     pub fn level(&self) -> f32 {

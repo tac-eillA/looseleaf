@@ -37,6 +37,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tiny-skia",
+ "transcribe-cpp",
  "ttf-parser 0.25.1",
  "ureq",
  "url",
@@ -6732,6 +6733,31 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "transcribe-cpp"
+version = "0.6.0"
+source = "git+https://github.com/anomalyco/transcribe.cpp?rev=e5570b1e4584eacfb075d245366dc22a940e0f6e#e5570b1e4584eacfb075d245366dc22a940e0f6e"
+dependencies = [
+ "log",
+ "thiserror 2.0.21",
+ "transcribe-cpp-sys",
+ "transcribe-cpp-types",
+]
+
+[[package]]
+name = "transcribe-cpp-sys"
+version = "0.6.0"
+source = "git+https://github.com/anomalyco/transcribe.cpp?rev=e5570b1e4584eacfb075d245366dc22a940e0f6e#e5570b1e4584eacfb075d245366dc22a940e0f6e"
+dependencies = [
+ "cmake",
+ "serde_json",
+]
+
+[[package]]
+name = "transcribe-cpp-types"
+version = "0.6.0"
+source = "git+https://github.com/anomalyco/transcribe.cpp?rev=e5570b1e4584eacfb075d245366dc22a940e0f6e#e5570b1e4584eacfb075d245366dc22a940e0f6e"
 
 [[package]]
 name = "tree-sitter"

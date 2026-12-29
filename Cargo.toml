@@ -33,6 +33,10 @@ url = "2"
 rubato = { version = "5.1.0", default-features = false }
 mlua = { version = "0.11", default-features = false, features = ["luajit", "vendored"] }
 
+# Local ASR. Use the same pinned GGUF runtime on all platforms. Metal is
+# enabled by the wrapper on Apple targets. Linux adds Vulkan with CPU fallback.
+transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e" }
+
 # Native Wayland tablet-v2 pressure on Linux. GPUI 0.2.2 ignores tablet-v2,
 # so the adapter attaches a guest backend to GPUI's existing wl_display.
 # All four crates are already transitive dependencies of gpui; these entries
@@ -41,6 +45,7 @@ mlua = { version = "0.11", default-features = false, features = ["luajit", "vend
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e", features = ["vulkan"] }
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31", features = ["system", "dlopen"] }
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }

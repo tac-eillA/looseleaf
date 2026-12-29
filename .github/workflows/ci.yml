@@ -88,13 +88,14 @@ jobs:
       #   libxkbcommon-dev, -x11-dev, xcb     -> xkbcommon crate's #[link] deps
       #     (libxcb1-dev + libxcb-xkb-dev cover libxkbcommon-x11's libxcb deps)
       #   build-essential, cmake, clang, perl -> aws-lc-sys (ureq -> rustls)
-      # libwayland-client, fontconfig, Vulkan, X11 and the portal are runtime
+      # libwayland-client, fontconfig, X11 and the portal are runtime
       # dependencies (loaded via dlopen or at run time), not build packages.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            libvulkan-dev glslc \
             build-essential \
             pkg-config \
             cmake \

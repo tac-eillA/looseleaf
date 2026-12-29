@@ -97,6 +97,7 @@ assert_notice_contents() {
   assert_contains "$file" "chrono 0.4.46"
   assert_contains "$file" "roxmltree 0.21.3"
   assert_contains "$file" "url 2.5.9"
+  assert_contains "$file" "transcribe.cpp 0.6.0 (linked native speech runtime)"
   assert_contains "$file" "whisper.cpp (whisper-cli and shared libraries)"
 }
 

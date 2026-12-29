@@ -25,7 +25,7 @@ pkgs.mkShell {
 
     # Local speech-to-text (CPU) used by src/speech.rs.
     whisper-cpp
-  ] ++ speechTestTools;
+  ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-headers vulkan-loader shaderc ] ++ speechTestTools;
 
   # Captured at compile time by src/speech.rs so the GUI app can still find
   # whisper-cli when launched outside nix-shell (where PATH is minimal).

@@ -1,6 +1,8 @@
-//! Local, offline speech-to-text backed by whisper.cpp.
+//! Local speech recognition. The native runtime handles GGUF models and live
+//! Parakeet streams. The original whisper.cpp CLI remains available for GGML
+//! models and the public status/provision/transcribe compatibility API.
 //!
-//! This module runs the `whisper-cli` binary (CPU only) against a pinned
+//! The compatibility API runs the `whisper-cli` binary (CPU only) against a pinned
 //! Whisper large-v3-turbo Q5_0 GGML model. Nothing is sent over the network
 //! during transcription; the only network operation is the explicit
 //! [`provision`] call that downloads the pinned model over HTTPS into
@@ -42,6 +44,9 @@
 //! WAV files (the format produced by [`crate::recording`]). Unsupported WAVs
 //! are rejected with a clear message; converting audio is left to the caller
 //! (for example with `ffmpeg -i in -ar 16000 -ac 1 -c:a pcm_s16le out.wav`).
+
+mod native;
+pub use native::{SpeechModel, SpeechSettings};
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -1630,7 +1635,14 @@ fn download_model(
         .with_context(|| format!("sync temporary speech model in {}", dir.display()))?;
 
     check_cancel(cancel, "speech model download")?;
-    persist_downloaded_model(temp, final_path, cancel, remember_pinned)
+    persist_downloaded_model(
+        temp,
+        final_path,
+        cancel,
+        remember_pinned,
+        expected_bytes,
+        expected_sha256,
+    )
 }
 
 fn persist_downloaded_model(
@@ -1638,6 +1650,8 @@ fn persist_downloaded_model(
     final_path: &Path,
     cancel: &AtomicBool,
     remember_pinned: bool,
+    expected_bytes: u64,
+    expected_sha256: &str,
 ) -> Result<()> {
     let PartialDownload { temp, _owner } = temp;
     let outcome = match temp.persist_noclobber(final_path) {
@@ -1655,7 +1669,14 @@ fn persist_downloaded_model(
             if kind == io::ErrorKind::AlreadyExists {
                 // Another process installed the model while we were downloading.
                 // Reuse it only if it verifies; never clobber an existing file.
-                verify_existing_pinned_model(final_path, cancel)?;
+                if remember_pinned {
+                    verify_existing_pinned_model(final_path, cancel)?;
+                } else {
+                    if !fs::symlink_metadata(final_path)?.is_file() {
+                        bail!("Speech model path is not a regular file");
+                    }
+                    verify_file(final_path, expected_bytes, expected_sha256, cancel)?;
+                }
                 Ok(())
             } else {
                 bail!(
@@ -1678,6 +1699,7 @@ struct WavInfo {
     sample_rate: u32,
     channels: u16,
     bits_per_sample: u16,
+    data_offset: u64,
     data_bytes: u64,
 }
 
@@ -1957,7 +1979,7 @@ fn validate_wav(path: &Path) -> Result<WavInfo> {
             path.display()
         )
     })?;
-    let (_, data_size) = data.ok_or_else(|| {
+    let (data_offset, data_size) = data.ok_or_else(|| {
         anyhow!(
             "WAV file {} has no data chunk; expected 16 kHz mono 16-bit PCM WAV",
             path.display()
@@ -2016,6 +2038,7 @@ fn validate_wav(path: &Path) -> Result<WavInfo> {
         sample_rate: fmt.sample_rate,
         channels: fmt.channels,
         bits_per_sample: fmt.bits_per_sample,
+        data_offset,
         data_bytes: data_size,
     })
 }
