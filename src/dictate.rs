@@ -197,7 +197,7 @@ pub struct Dictate {
     live: Option<jobs::LiveJob>,
     live_text: String,
     speech: SpeechState,
-    status_job: Option<JobSlot<jobs::SpeechCheck>>,
+    status_job: Option<jobs::SpeechStatusJob>,
     status_started: Option<Instant>,
     provision_job: Option<JobSlot<Result<(), String>>>,
     provision_started: Option<Instant>,
@@ -454,7 +454,7 @@ impl Dictate {
             slot.cancel();
         }
         if let Some(slot) = self.status_job.take() {
-            slot.cancel();
+            slot.result.cancel();
         }
         if let Some(slot) = self.provision_job.take() {
             slot.cancel();
@@ -1110,28 +1110,31 @@ impl Dictate {
     }
 
     fn poll_speech_status(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let outcome = match &self.status_job {
-            Some(slot) => match slot.rx.try_recv() {
-                Ok(check) => {
-                    self.settings = check.settings;
-                    if let Some(warning) = check.warning {
-                        self.notice = Some(warning);
-                    }
-                    Some(check.status)
+        let Some(job) = &self.status_job else {
+            return false;
+        };
+        // Selection is sent before completion. Poll in reverse order so a
+        // fast check cannot return before we observe the saved selection.
+        let result = job.result.rx.try_recv();
+        let selected = job.selection.try_recv().ok();
+        if let Some(settings) = selected {
+            self.settings = settings;
+        }
+        let outcome = match result {
+            Ok(check) => {
+                if let Some(warning) = check.warning {
+                    self.notice = Some(warning);
                 }
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Disconnected) => Some(Err(
-                    "The speech engine check stopped unexpectedly. Press Recheck to try again."
-                        .to_string(),
-                )),
-            },
-            None => return false,
+                check.status
+            }
+            Err(TryRecvError::Empty) => return selected.is_some(),
+            Err(TryRecvError::Disconnected) => Err(
+                "The speech engine check stopped unexpectedly. Press Recheck to try again."
+                    .to_string(),
+            ),
         };
         self.status_job = None;
         self.status_started = None;
-        let Some(outcome) = outcome else {
-            return false;
-        };
         self.speech = match outcome {
             Ok(name) if !name.trim().is_empty() => SpeechState::Ready(name.trim().to_string()),
             Ok(_) => SpeechState::Ready("Local speech engine".to_string()),

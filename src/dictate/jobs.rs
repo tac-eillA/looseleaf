@@ -274,8 +274,12 @@ pub fn spawn_wav_inspect(path: PathBuf) -> std::io::Result<JobSlot<Result<WavInf
     })
 }
 
+pub struct SpeechStatusJob {
+    pub selection: Receiver<SpeechSettings>,
+    pub result: JobSlot<SpeechCheck>,
+}
+
 pub struct SpeechCheck {
-    pub settings: SpeechSettings,
     pub status: Result<String, String>,
     pub warning: Option<String>,
 }
@@ -284,8 +288,9 @@ pub fn spawn_speech_status(
     store: Option<Store>,
     selected: Option<SpeechSettings>,
     save: bool,
-) -> io::Result<JobSlot<SpeechCheck>> {
-    spawn_job("aero-dictate-speech-status", move |cancel| {
+) -> io::Result<SpeechStatusJob> {
+    let (tx, selection) = mpsc::channel();
+    let result = spawn_job("aero-dictate-speech-status", move |cancel| {
         let mut warning = None;
         let settings = selected.unwrap_or_else(|| {
             let loaded = store.as_ref().map(Store::load_speech_settings).transpose();
@@ -297,6 +302,8 @@ pub fn spawn_speech_status(
                 }
             }
         });
+        // Show the saved choice while its checksum and device are checked.
+        let _ = tx.send(settings);
         if save {
             warning = match store {
                 Some(store) => store
@@ -307,12 +314,9 @@ pub fn spawn_speech_status(
             };
         }
         let status = settings.prepare(&cancel).map_err(|e| format!("{e:#}"));
-        SpeechCheck {
-            settings,
-            status,
-            warning,
-        }
-    })
+        SpeechCheck { status, warning }
+    })?;
+    Ok(SpeechStatusJob { selection, result })
 }
 
 pub fn spawn_speech_provision(settings: SpeechSettings) -> io::Result<JobSlot<Result<(), String>>> {

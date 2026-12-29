@@ -155,51 +155,13 @@ impl SpeechSettings {
             *cache = None;
             asset.verify(&path, cancel)?;
             check_cancel(cancel, "speech model loading")?;
-            let backend = if self.cpu_only {
-                Backend::Cpu
-            } else {
-                Backend::Auto
-            };
-            let load = |backend| -> Result<Session> {
-                let model = Model::load_with(
-                    &path,
-                    &ModelOptions {
-                        backend,
-                        no_mmap: true,
-                        ..Default::default()
-                    },
-                )?;
-                Ok(model.session_with(&SessionOptions {
-                    n_threads: whisper_threads() as i32,
-                    ..Default::default()
-                })?)
-            };
-            let session = load(backend).or_else(|error| {
-                if self.cpu_only {
-                    return Err(error);
-                }
-                load(Backend::Cpu).with_context(|| {
-                    format!("Automatic speech device failed ({error}) and CPU fallback failed")
-                })
-            })?;
-            ensure!(
-                model_stamp(&path)? == stamp,
-                "Speech model changed during loading"
-            );
-            *cache = Some(Engine {
-                stamp,
-                session,
-                settings: self,
-                warm: false,
-            });
         }
-        let engine = cache.as_mut().context("Speech engine unavailable")?;
         let token = CancelToken::new();
-        engine.session.set_cancel_token(&token);
         // Bridge the existing job cancellation flag to the native decoder's
         // cooperative abort callback, including while a long run is in progress.
         thread::scope(|scope| {
             let (tx, rx) = mpsc::channel::<()>();
+            let interrupt = token.clone();
             scope.spawn(move || {
                 let start = Instant::now();
                 while matches!(
@@ -207,19 +169,41 @@ impl SpeechSettings {
                     Err(RecvTimeoutError::Timeout)
                 ) {
                     if cancel.load(Ordering::SeqCst) || start.elapsed() >= TRANSCRIBE_TIMEOUT {
-                        token.cancel();
+                        interrupt.cancel();
                         break;
                     }
                 }
             });
             check_cancel(cancel, "speech recognition")?;
-            if !engine.warm {
-                engine
-                    .session
-                    .run(&[0.; 24000], &RunOptions::default())
-                    .context("Warm up the speech model")?;
-                engine.warm = true;
+            if fresh {
+                let load = |backend| Engine::load(self, &path, backend, &token);
+                let session = if self.cpu_only {
+                    load(Backend::Cpu)?
+                } else {
+                    load(Backend::Auto).or_else(|error| {
+                        if token.is_cancelled() || cancel.load(Ordering::SeqCst) {
+                            return Err(error);
+                        }
+                        load(Backend::Cpu).with_context(|| {
+                            format!(
+                                "Automatic speech device failed ({error}) and CPU fallback failed"
+                            )
+                        })
+                    })?
+                };
+                ensure!(
+                    model_stamp(&path)? == stamp,
+                    "Speech model changed during loading"
+                );
+                *cache = Some(Engine {
+                    stamp,
+                    session,
+                    settings: self,
+                });
             }
+            let engine = cache.as_mut().context("Speech engine unavailable")?;
+            engine.session.set_cancel_token(&token);
+            check_cancel(cancel, "speech recognition")?;
             let result = work(engine);
             drop(tx);
             check_cancel(cancel, "speech recognition")?;
@@ -256,7 +240,6 @@ struct Engine {
     settings: SpeechSettings,
     stamp: VerifiedStamp,
     session: Session,
-    warm: bool,
 }
 
 fn lock_cache(cancel: &AtomicBool) -> Result<MutexGuard<'static, Option<Engine>>> {
@@ -294,6 +277,35 @@ fn completed(text: &str) -> Result<String> {
 }
 
 impl Engine {
+    fn load(
+        settings: SpeechSettings,
+        path: &Path,
+        backend: Backend,
+        token: &CancelToken,
+    ) -> Result<Session> {
+        let model = Model::load_with(
+            path,
+            &ModelOptions {
+                backend,
+                no_mmap: true,
+                ..Default::default()
+            },
+        )?;
+        let mut session = model.session_with(&SessionOptions {
+            n_threads: whisper_threads() as i32,
+            ..Default::default()
+        })?;
+        // Whisper CPU decodes a full 30-second window even for silence.
+        // Keep its weights resident and reserve that work for actual speech.
+        if settings.model == SpeechModel::Parakeet || !model.backend().starts_with("CPU") {
+            session.set_cancel_token(token);
+            session
+                .run(&[0.; 24000], &RunOptions::default())
+                .context("Warm up the speech model")?;
+        }
+        Ok(session)
+    }
+
     fn batch(&mut self, path: &Path, info: WavInfo, cancel: &AtomicBool) -> Result<String> {
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(info.data_offset))?;
@@ -305,6 +317,11 @@ impl Engine {
             check_cancel(cancel, "speech recognition")?;
             let n = left.min(bytes.len() as u64) as usize;
             file.read_exact(&mut bytes[..n])?;
+            left -= n as u64;
+            // A muted input or a silent tail has no words to decode.
+            if bytes[..n].iter().all(|&byte| byte == 0) {
+                continue;
+            }
             let mut pcm = samples(&bytes[..n]);
             pcm.resize(pcm.len().max(24000), 0.);
             let result = self.session.run(&pcm, &RunOptions::default())?;
@@ -320,7 +337,6 @@ impl Engine {
                 text.len() <= MAX_TRANSCRIPT_BYTES,
                 "Speech recognition transcript exceeded the byte limit"
             );
-            left -= n as u64;
         }
         completed(&text)
     }
