@@ -41,6 +41,9 @@ jobs:
 
   native:
     name: ${{ matrix.name }}
+    # Scheduled runs only refresh the advisory audit above; push, pull_request
+    # and workflow_dispatch still run all four native builds and smoke gates.
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -88,14 +91,13 @@ jobs:
       #   libxkbcommon-dev, -x11-dev, xcb     -> xkbcommon crate's #[link] deps
       #     (libxcb1-dev + libxcb-xkb-dev cover libxkbcommon-x11's libxcb deps)
       #   build-essential, cmake, clang, perl -> aws-lc-sys (ureq -> rustls)
-      # libwayland-client, fontconfig, X11 and the portal are runtime
+      # libwayland-client, fontconfig, Vulkan, X11 and the portal are runtime
       # dependencies (loaded via dlopen or at run time), not build packages.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libvulkan-dev glslc \
             build-essential \
             pkg-config \
             cmake \
@@ -179,8 +181,10 @@ jobs:
           rustc -vV
           cargo --version
 
-      # Cache downloaded Cargo sources only. Keep cache writes disabled
-      # for pull requests if that trigger is enabled again.
+      # Cache only downloaded Cargo registry/git sources (not target build
+      # artifacts). Pull-request runs restore from caches but never save, so
+      # untrusted PR jobs cannot write cache entries; pushes and manual runs
+      # save on a miss for the exact Cargo.lock hash.
       - name: Restore Cargo download cache
         id: cargo-cache
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
