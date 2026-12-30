@@ -28,7 +28,9 @@ mod session;
 mod setup;
 mod state;
 mod supervision;
+mod transition;
 mod ui;
+mod workspace;
 pub(crate) use ui::elide_text;
 mod updates;
 
@@ -339,8 +341,6 @@ pub struct LooseleafApp {
     focus_rail_toggle: FocusHandle,
     /// Scroll position for the workspace menu's bounded recent list.
     workspace_menu_scroll: ScrollHandle,
-    /// Monotonic id of the newest async workspace load; stale loads are ignored.
-    workspace_load_seq: u64,
     /// Monotonic token for guarded background conversation appends.
     chat_write_seq: u64,
     /// The single in-flight background conversation append, if any.
@@ -396,14 +396,7 @@ pub struct LooseleafApp {
     canvas_op_seq: u64,
     /// The single in-flight guarded canvas operation, if any.
     canvas_op: Option<canvas_ops::PendingCanvasOp>,
-    /// Monotonic id of the newest interactive workspace/graph transition.
-    transition_seq: u64,
-    /// An interactive workspace switch waiting on its background save or
-    /// draft-carry read, if any.
-    workspace_transition: Option<chat::PendingWorkspaceSwitch>,
-    /// An interactive New/Open graph replacement waiting on the background
-    /// save of the current graph, if any.
-    graph_replace_transition: Option<graph_tab::PendingGraphReplace>,
+    transitions: transition::Coordinator,
     /// Monotonic id of the newest background build-preview compile.
     build_preview_seq: u64,
     /// A background build-preview compile is in flight for graph/workspace.
@@ -559,7 +552,6 @@ impl LooseleafApp {
             narrow_rail_open: false,
             focus_rail_toggle: cx.focus_handle().tab_stop(true),
             workspace_menu_scroll: ScrollHandle::new(),
-            workspace_load_seq: 0,
             chat_write_seq: 0,
             chat_write: None,
             chat_nav_seq: 0,
@@ -591,9 +583,7 @@ impl LooseleafApp {
             document: DocumentSession::new(),
             canvas_op_seq: 0,
             canvas_op: None,
-            transition_seq: 0,
-            workspace_transition: None,
-            graph_replace_transition: None,
+            transitions: Default::default(),
             build_preview_seq: 0,
             build_preview_pending: false,
             build_preview_running: None,

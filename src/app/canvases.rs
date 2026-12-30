@@ -1392,7 +1392,7 @@ mod tests {
     #[test]
     fn workspace_bundle_fresh_workspace_keeps_starter_and_missing_legacy_graph() {
         let (_data, _workspace, store, workspace) = setup_workspace_root();
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("fresh workspace bundle");
         assert!(!bundle.graph_loaded);
         assert_eq!(bundle.graph, crate::graph::Graph::starter());
@@ -1429,7 +1429,7 @@ mod tests {
             .expect("persist active canvas");
         drop(book);
 
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("workspace bundle");
         assert_eq!(bundle.book.active_id(), second.id);
         assert_eq!(bundle.book.active().name, "Second canvas");
@@ -1460,7 +1460,7 @@ mod tests {
         let before_graph = std::fs::read(&second_path).expect("graph bytes");
         drop(book);
 
-        let error = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let error = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .err()
             .expect("corrupt active graph must fail the load");
         assert!(error.contains("Broken canvas"), "error: {error}");
@@ -1477,7 +1477,7 @@ mod tests {
     #[test]
     fn workspace_bundle_fresh_workspace_is_eligible_for_draft_carry() {
         let (_data, _workspace, store, workspace) = setup_workspace_root();
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("fresh workspace bundle");
         assert!(!bundle.graph_loaded);
         assert!(bundle.draft_carry_eligible);
@@ -1497,7 +1497,7 @@ mod tests {
             "fresh legacy graph stays absent"
         );
 
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("multi-canvas bundle");
         assert!(!bundle.graph_loaded);
         assert_eq!(bundle.book.canvases().len(), 2);
@@ -1521,7 +1521,7 @@ mod tests {
         std::fs::remove_file(&legacy_path).expect("remove legacy graph");
         drop(book);
 
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("workspace bundle");
         assert!(!bundle.graph_loaded);
         assert_eq!(bundle.book.canvases().len(), 1);
@@ -1532,7 +1532,7 @@ mod tests {
         store
             .save_memory(&workspace, "Notes for this workspace.")
             .expect("save memory");
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("workspace with memory bundle");
         assert!(!bundle.graph_loaded);
         assert!(!bundle.draft_carry_eligible);
@@ -1541,7 +1541,7 @@ mod tests {
         store
             .create_conversation(&workspace, "Earlier chat")
             .expect("create conversation");
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("workspace with chat bundle");
         assert!(!bundle.graph_loaded);
         assert!(!bundle.draft_carry_eligible);
@@ -1557,7 +1557,7 @@ mod tests {
             .expect("save legacy graph");
         drop(book);
 
-        let bundle = super::super::chat::load_workspace_bundle(&store, &workspace)
+        let bundle = super::super::workspace::load_workspace_bundle(&store, &workspace)
             .expect("workspace bundle");
         assert!(bundle.graph_loaded);
         assert!(!bundle.draft_carry_eligible);

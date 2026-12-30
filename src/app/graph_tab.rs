@@ -21,7 +21,7 @@ use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use crate::store::{AgentContext, ContextLimits};
 
-use super::canvas_ops::{GraphSaveOutcome, PendingGraphSave, perform_graph_save};
+use super::canvas_ops::{GraphSaveOutcome, PendingGraphSave};
 use super::chrome::{self, with_focus};
 use super::persist::{self, CommitOutcome};
 use super::state::*;
@@ -206,19 +206,6 @@ enum DocumentMismatch {
     Graph,
 }
 
-/// Lightweight document identity for interactive New/Open replacements. It
-/// avoids cloning a potentially large graph on the UI thread while still
-/// rejecting workspace/canvas/document/revision changes (including A -> B -> A,
-/// because every replacement editor gets a fresh entity id).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct DocumentIdentity {
-    workspace: Option<PathBuf>,
-    canvas_id: Option<uuid::Uuid>,
-    editor_id: u64,
-    change_seq: u64,
-    title: String,
-}
-
 impl DocumentSnapshot {
     fn mismatch(&self, current: &Self) -> Option<DocumentMismatch> {
         if self.workspace != current.workspace {
@@ -260,29 +247,7 @@ impl DocumentSnapshot {
 }
 
 use super::session::{AsyncGraphSaveStatus, graph_is_pristine};
-/// One interactive New/Open graph replacement waiting for the current dirty
-/// graph to be saved off the UI thread.
-pub(super) struct PendingGraphReplace {
-    pub(super) seq: u64,
-    pub(super) detail: &'static str,
-}
-
-/// What an interactive graph-replacement transition will install once the
-/// current graph has been saved asynchronously.
-enum GraphReplaceTarget {
-    New,
-    Open { path: PathBuf, graph: Graph },
-}
-
-impl GraphReplaceTarget {
-    fn busy_detail(&self) -> &'static str {
-        match self {
-            Self::New => "Saving the current graph before starting a new graph…",
-            Self::Open { .. } => "Saving the current graph before opening another graph…",
-        }
-    }
-}
-
+use super::transition::GraphReplaceTarget;
 /// Maximum edge of the small Build-preview thumbnails decoded off the UI thread.
 const BUILD_THUMBNAIL_MAX_EDGE: u32 = 160;
 
@@ -1020,16 +985,6 @@ impl LooseleafApp {
         }
     }
 
-    fn document_identity(&self) -> DocumentIdentity {
-        DocumentIdentity {
-            workspace: self.workspace.active().map(|ws| ws.path.clone()),
-            canvas_id: self.workspace.book().map(|book| book.active_id()),
-            editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.document.revision(),
-            title: self.document.title().to_owned(),
-        }
-    }
-
     pub(super) fn install_editor(
         &mut self,
         graph: Graph,
@@ -1132,151 +1087,7 @@ impl LooseleafApp {
         self.begin_graph_replacement(GraphReplaceTarget::New, window, cx);
     }
 
-    fn begin_graph_replacement(
-        &mut self,
-        target: GraphReplaceTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let origin = self.document_identity();
-        let save_job = match self.begin_async_graph_flush(cx) {
-            Ok(job) => job,
-            Err(message) => {
-                self.show_message(
-                    window,
-                    "Couldn't replace the current graph",
-                    format!(
-                        "The current workspace graph couldn't be autosaved first, so it was left open.\n\n{message}"
-                    ),
-                    cx,
-                );
-                return;
-            }
-        };
-        let Some(job) = save_job else {
-            if let Err(message) = self.apply_graph_replacement_now(target, window, cx) {
-                self.show_message(window, "Couldn't replace the current graph", message, cx);
-            }
-            return;
-        };
-        // The dirty graph is serialised and committed on a background worker;
-        // this transition token and origin snapshot reject any stale result.
-        self.transition_seq = self.transition_seq.wrapping_add(1);
-        let seq = self.transition_seq;
-        let detail = target.busy_detail();
-        self.graph_replace_transition = Some(PendingGraphReplace { seq, detail });
-        self.workspace_menu_open = false;
-        self.focus_handle.focus(window);
-        self.info(detail.to_string(), cx);
-        let gate = self.document.worker_gate();
-        let save_seq = job.save_seq;
-        let saved_change_seq = job.change_seq;
-        let path = job.path;
-        let graph = job.graph;
-        cx.spawn_in(window, async move |weak, cx| {
-            let outcome = cx
-                .background_spawn(async move {
-                    perform_graph_save(gate.as_ref(), save_seq, &path, &graph)
-                })
-                .await;
-            let _ = weak.update_in(cx, |app, window, cx| {
-                app.finish_graph_replacement(
-                    seq,
-                    origin,
-                    target,
-                    save_seq,
-                    saved_change_seq,
-                    outcome,
-                    window,
-                    cx,
-                )
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn finish_graph_replacement(
-        &mut self,
-        seq: u64,
-        origin: DocumentIdentity,
-        target: GraphReplaceTarget,
-        save_seq: u64,
-        saved_change_seq: u64,
-        outcome: GraphSaveOutcome,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .graph_replace_transition
-            .as_ref()
-            .map(|pending| pending.seq)
-            != Some(seq)
-        {
-            // Cancelled (for example by close) or superseded by another
-            // transition: never install replacement UI, but settle this
-            // document's own outstanding save so autosave cannot wedge.
-            self.settle_cancelled_transition_save(save_seq, saved_change_seq, outcome, cx);
-            return;
-        }
-        self.graph_replace_transition = None;
-        let status = self.apply_async_graph_save_outcome(save_seq, saved_change_seq, outcome, cx);
-        match status {
-            AsyncGraphSaveStatus::Saved => {
-                if self.rail_dialog_open(cx)
-                    || self.is_dictating()
-                    || self.is_action_busy()
-                    || self.is_selecting()
-                    || self.is_running()
-                    || self.picker.is_some()
-                    || self.view == MainView::Picker
-                    || self.modal.is_some()
-                {
-                    self.info(
-                        "The current graph was saved, but the replacement wasn't applied because another view or dialog became active. Try again.",
-                        cx,
-                    );
-                    self.focus_handle.focus(window);
-                    cx.notify();
-                    return;
-                }
-                if origin != self.document_identity() {
-                    self.info(
-                        "The graph changed while it was being saved, so it was not replaced. Nothing was lost.",
-                        cx,
-                    );
-                    self.focus_handle.focus(window);
-                    cx.notify();
-                    return;
-                }
-                if let Err(message) = self.apply_graph_replacement_now(target, window, cx) {
-                    self.show_message(window, "Couldn't replace the current graph", message, cx);
-                }
-            }
-            AsyncGraphSaveStatus::Retry => {
-                self.ensure_autosave_scheduled(cx);
-                self.info(
-                    "The graph changed while it was being saved, so it was not replaced. Your edits were kept.",
-                    cx,
-                );
-                self.focus_handle.focus(window);
-                cx.notify();
-            }
-            AsyncGraphSaveStatus::Failed(message) => {
-                self.show_message(
-                    window,
-                    "Couldn't replace the current graph",
-                    format!(
-                        "The current workspace graph couldn't be autosaved first, so it was left open.\n\n{message}"
-                    ),
-                    cx,
-                );
-            }
-        }
-    }
-
-    fn apply_graph_replacement_now(
+    pub(super) fn apply_graph_replacement_now(
         &mut self,
         target: GraphReplaceTarget,
         window: &mut Window,
@@ -3405,34 +3216,6 @@ mod tests {
         // advanced, so the stale open still cannot apply.
         let edit_cycle = snapshot_for("/tmp/ws-a", 1, 10, 5, "Canvas 1", &graph);
         assert_eq!(origin.mismatch(&edit_cycle), Some(DocumentMismatch::Graph));
-    }
-
-    #[test]
-    fn async_replacement_identity_rejects_a_b_a_and_edits_without_cloning_graph() {
-        let origin = super::DocumentIdentity {
-            workspace: Some(PathBuf::from("/tmp/ws-a")),
-            canvas_id: Some(uuid::Uuid::from_u128(1)),
-            editor_id: 10,
-            change_seq: 3,
-            title: "Canvas 1".to_string(),
-        };
-        assert_eq!(origin, origin.clone());
-
-        let mut replacement = origin.clone();
-        replacement.editor_id = 12;
-        assert_ne!(origin, replacement, "A -> B -> A must not match");
-
-        let mut edited = origin.clone();
-        edited.change_seq = 4;
-        assert_ne!(origin, edited, "an edit during the save must stale it");
-
-        let mut other_canvas = origin.clone();
-        other_canvas.canvas_id = Some(uuid::Uuid::from_u128(2));
-        assert_ne!(origin, other_canvas);
-
-        let mut renamed = origin.clone();
-        renamed.title = "Renamed".to_string();
-        assert_ne!(origin, renamed);
     }
 
     #[test]
