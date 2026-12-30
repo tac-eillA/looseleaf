@@ -1,5 +1,5 @@
 //! Selection gestures and document edits. The node clipboard is private to
-//! this Aero process so copying a workflow never publishes code or images to
+//! this Looseleaf process so copying a workflow never publishes code or images to
 //! a desktop clipboard manager.
 use super::geometry::{WorldBounds, WorldRect};
 use super::*;
@@ -217,7 +217,7 @@ impl Editor {
                     });
                     let count = self.selected.len();
                     cx.emit(EditorEvent::Message(format!(
-                        "Copied {count} {} within Aero.",
+                        "Copied {count} {} within Looseleaf.",
                         if count == 1 { "node" } else { "nodes" }
                     )));
                 }
@@ -255,7 +255,7 @@ impl Editor {
             Paste => {
                 let clip = cx
                     .try_global::<Clipboard>()
-                    .ok_or_else(|| anyhow::anyhow!("Copy nodes in Aero first."))?;
+                    .ok_or_else(|| anyhow::anyhow!("Copy nodes in Looseleaf first."))?;
                 selection = Some(self.graph.paste_nodes(
                     &clip.fragment,
                     clip.offset,

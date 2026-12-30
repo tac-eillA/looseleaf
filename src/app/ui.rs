@@ -1,6 +1,6 @@
-//! Shared helpers for the Aero shell.
+//! Shared helpers for the Looseleaf shell.
 //!
-//! The palette lives in [`aero::design`]; [`crate::skin`] owns flat buttons,
+//! The palette lives in [`looseleaf::design`]; [`crate::skin`] owns flat buttons,
 //! surfaces, and icon controls. This module keeps the application-level
 //! primitives used across chrome and panels: colour helpers, measured text
 //! elision, theme font accessors, the real gpui-component input, and the
@@ -13,7 +13,7 @@ use gpui_component::highlighter::HighlightTheme;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 
-use aero::design::{self as d, rgb};
+use looseleaf::design::{self as d, rgb};
 
 /// Opaque color from a `0xRRGGBB` literal.
 pub fn color(hex: u32) -> Hsla {
@@ -28,7 +28,7 @@ pub fn color_a(hex: u32, alpha: f32) -> Hsla {
 }
 
 /// Extra style helpers shared by shell elements.
-pub trait AeroStyled: Styled + Sized {
+pub trait LooseleafStyled: Styled + Sized {
     /// Use the theme's monospace family (readouts, overlines, metadata).
     fn mono(self, cx: &App) -> Self {
         self.font_family(cx.theme().mono_font_family.clone())
@@ -40,7 +40,7 @@ pub trait AeroStyled: Styled + Sized {
     }
 }
 
-impl<T: Styled> AeroStyled for T {}
+impl<T: Styled> LooseleafStyled for T {}
 
 /// Measure a single line of text in the actual UI or mono font.
 pub fn text_width(
@@ -157,7 +157,7 @@ pub fn apply_component_theme(cx: &mut App) {
     } else {
         (*HighlightTheme::default_light()).clone()
     };
-    highlight.name = "Aero".to_string();
+    highlight.name = "Looseleaf".to_string();
     highlight.appearance = mode;
     highlight.style.editor_background = Some(color(d::SUNKEN));
     highlight.style.editor_foreground = Some(color(d::TEXT));
@@ -278,8 +278,8 @@ pub fn apply_component_theme(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use aero::design as d;
     use gpui::Hsla;
+    use looseleaf::design as d;
 
     use super::{color, color_a};
 

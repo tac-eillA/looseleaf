@@ -6,7 +6,7 @@ use crate::skin::{self, Tone};
 use gpui_component::input::Input;
 use hub::{section_panel as panel, section_title as title};
 use serde_json::json;
-use ui::AeroStyled;
+use ui::LooseleafStyled;
 use zeroize::Zeroizing;
 
 const SAMPLE: &str = r#"{
@@ -19,6 +19,7 @@ const SAMPLE: &str = r#"{
 
 #[derive(Default)]
 pub(super) struct Panel {
+    data_folder: &'static str,
     journal: Option<Arc<Journal>>,
     draft: Option<Entity<InputState>>,
     pending: Option<Pending>,
@@ -48,7 +49,7 @@ impl Panel {
         }
     }
 
-    fn example(&mut self, text: String, w: &mut Window, cx: &mut Context<AeroApp>) {
+    fn example(&mut self, text: String, w: &mut Window, cx: &mut Context<LooseleafApp>) {
         if let Some(input) = &self.draft {
             input.update(cx, |input, cx| input.set_value(text, w, cx));
             self.message = "Example loaded. Edit the draft and review its access.".into();
@@ -62,8 +63,8 @@ fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     tone: Tone,
-    cx: &Context<AeroApp>,
-    f: impl Fn(&mut AeroApp, &mut Window, &mut Context<AeroApp>) + 'static,
+    cx: &Context<LooseleafApp>,
+    f: impl Fn(&mut LooseleafApp, &mut Window, &mut Context<LooseleafApp>) + 'static,
 ) -> Stateful<Div> {
     skin::button(id, label, tone)
         .tab_index(0)
@@ -95,7 +96,7 @@ fn row() -> Div {
         .gap(px(8.))
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn prepare_automation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.automation.journal.is_some() {
             return;
@@ -120,6 +121,7 @@ impl AeroApp {
             ),
         };
         self.automation.message = message.into();
+        self.automation.data_folder = crate::automation::data_folder(&workspace.path);
         self.automation.journal = Some(journal);
         self.automation.draft = Some(cx.new(|cx| {
             InputState::new(w, cx)
@@ -145,6 +147,7 @@ impl AeroApp {
                 return;
             }
         };
+        a.data_folder = pending.review.folder;
         if save_only {
             a.message = if journal.save(&pending.text, Status::Saved).is_ok() {
                 Status::Saved.recovered()
@@ -331,10 +334,10 @@ impl AeroApp {
                     pending.directory.display()
                 )));
             if !once {
-                content = content.child(note("Arm this snapshot for up to 100 runs or 30 days. The first error, a canvas switch or closing Aero ends access."));
+                content = content.child(note("Arm this snapshot for up to 100 runs or 30 days. The first error, a canvas switch or closing Looseleaf ends access."));
             }
             if pending.review.uses_graph {
-                content = content.child(note("The frozen branch can read its saved inputs. Later steps can send the result outside Aero. Only the automation variable is supplied."));
+                content = content.child(note("The frozen branch can read its saved inputs. Later steps can send the result outside Looseleaf. Only the automation variable is supplied."));
             }
             if let Some(input) = pending.initial_input() {
                 content = content.child(note(format!("Starting value  ·  {input}")).mono(cx));
@@ -433,7 +436,7 @@ impl AeroApp {
                 .child(row()
                     .child(button("job-review","Review access",Tone::Primary,cx,|app,w,cx|app.prepare_access(false,w,cx)))
                     .child(button("job-save","Save recipe",Tone::Secondary,cx,|app,w,cx|app.prepare_access(true,w,cx))))
-                .child(note("Use a folder named Aero Data inside this workspace for file steps. Set an unwired Lua input to ${automation} to receive the previous result."));
+                .child(note(format!("Use the {} folder in this workspace for file steps. Set an unwired Lua input to ${{automation}} to receive the previous result.", a.data_folder)));
         }
         if !a.output.is_empty() {
             let mut preview = a.output.chars().take(2048).collect::<String>();
@@ -565,7 +568,7 @@ fn starter_recipes() -> Vec<ExampleGroup> {
     ]
 }
 
-fn examples(graph: &Graph, cx: &Context<AeroApp>) -> Div {
+fn examples(graph: &Graph, cx: &Context<LooseleafApp>) -> Div {
     let mut list = div().w_full().flex().flex_col().gap(px(d::SPACE_4));
     for (group, recipes) in starter_recipes() {
         let mut choices = row();
@@ -633,8 +636,12 @@ mod tests {
     #[test]
     fn every_starter_recipe_can_be_reviewed_without_an_account_or_network() {
         for (name, value) in starter_recipes().into_iter().flat_map(|(_, group)| group) {
-            crate::automation::flow::Recipe::parse(&value.to_string(), &Graph::new())
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            crate::automation::flow::Recipe::parse(
+                &value.to_string(),
+                &Graph::new(),
+                crate::automation::DATA_FOLDER,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 }

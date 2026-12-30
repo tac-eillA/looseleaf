@@ -9,8 +9,8 @@ use std::sync::Arc;
 use gpui::{AppContext as _, Context, Window};
 use uuid::Uuid;
 
-use aero::canvases::{CanvasBook, SavedAction};
-use aero::workflow::{self, Prepared};
+use looseleaf::canvases::{CanvasBook, SavedAction};
+use looseleaf::workflow::{self, Prepared};
 
 use crate::action_panel::{ActionPanel, ActionPanelEvent, ActionSpec, PreparedHandoff};
 use crate::agent::{self, Access, LocalConfig, Model};
@@ -18,7 +18,7 @@ use crate::app::persist::unique_conversation_name;
 use crate::graph::Graph;
 use crate::store::{AgentContext, ContextLimits};
 
-use super::AeroApp;
+use super::LooseleafApp;
 use super::canvas_ops::{GraphSaveOutcome, perform_graph_save};
 use super::graph_tab::AsyncGraphSaveStatus;
 use super::state::{
@@ -219,7 +219,7 @@ pub(super) fn needs_action_panel(action: &SavedAction, parameters: &[String]) ->
     action.build || !parameters.is_empty()
 }
 
-impl AeroApp {
+impl LooseleafApp {
     /// True while an action is being resolved/prepared or its panel is open.
     pub(super) fn is_action_busy(&self) -> bool {
         self.action_pending.is_some()
@@ -1494,10 +1494,10 @@ mod tests {
 
     #[test]
     fn action_input_values_reach_only_the_live_request_not_persisted_history() {
-        use aero::canvases::CanvasBook;
-        use aero::store::{Store, TranscriptEntry};
+        use looseleaf::canvases::CanvasBook;
+        use looseleaf::store::{Store, TranscriptEntry};
 
-        const SENTINEL: &str = "AERO_PRIVATE_INPUT_SENTINEL_7f3c9a2e";
+        const SENTINEL: &str = "LOOSELEAF_PRIVATE_INPUT_SENTINEL_7f3c9a2e";
         let data = tempfile::tempdir().expect("temp data dir");
         let workspace = tempfile::tempdir().expect("temp workspace dir");
         let data_root = data.path();
@@ -1760,9 +1760,9 @@ mod tests {
     #[test]
     fn action_storage_preflight_refuses_oversized_entries_without_creating_empty_chats_or_leaking_inputs()
      {
-        use aero::store::{ConversationLimits, Store};
+        use looseleaf::store::{ConversationLimits, Store};
 
-        const SENTINEL: &str = "AERO_PRIVATE_ACTION_INPUT_2d8e4b91";
+        const SENTINEL: &str = "LOOSELEAF_PRIVATE_ACTION_INPUT_2d8e4b91";
         let limits = ConversationLimits {
             max_bytes: 8 * 1024,
             max_entries: 100,

@@ -6,7 +6,7 @@
 //! Whisper large-v3-turbo Q5_0 GGML model. Nothing is sent over the network
 //! during transcription; the only network operation is the explicit
 //! [`provision`] call that downloads the pinned model over HTTPS into
-//! `<local app data>/aero/models` with streaming SHA-256 verification and an
+//! `<local app data>/looseleaf/models` with streaming SHA-256 verification and an
 //! atomic temp-file rename.
 //!
 //! Platform support: Linux, macOS, and Windows use the same pure-Rust HTTPS
@@ -16,7 +16,7 @@
 //! into the binary when built inside `nix-shell`.
 //!
 //! Executable lookup order (`whisper-cli.exe` on Windows):
-//! 1. `AERO_WHISPER_CLI` override.
+//! 1. `LOOSELEAF_WHISPER_CLI` override.
 //! 2. Packaged next to the app binary (on macOS also `Contents/Resources` and
 //!    `Contents/Helpers`; on Windows/Linux the executable's directory, `bin/`,
 //!    `resources/`, or `whisper/`), with or without `.exe`.
@@ -27,17 +27,17 @@
 //! 5. Common per-user/system Nix profile locations and a `/nix/store` scan
 //!    (NixOS fallback when the app was built outside `nix-shell`).
 //!
-//! Model lookup order: `AERO_WHISPER_MODEL` override; then the writable
-//! app-data location `<local app data>/aero/models/ggml-large-v3-turbo-q5_0.bin`
+//! Model lookup order: `LOOSELEAF_WHISPER_MODEL` override; then the writable
+//! app-data location `<local app data>/looseleaf/models/ggml-large-v3-turbo-q5_0.bin`
 //! (`%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS,
 //! `~/.local/share` on Linux); then packaged copies next to the binary (also
 //! macOS `Contents/Resources/models`, Windows/Linux `models/` beside the
 //! executable).
 //!
 //! Environment overrides:
-//! * `AERO_WHISPER_CLI` – executable to use instead of the resolved
+//! * `LOOSELEAF_WHISPER_CLI` – executable to use instead of the resolved
 //!   `whisper-cli`.
-//! * `AERO_WHISPER_MODEL` – custom GGML/GGUF model file. When set, the pinned
+//! * `LOOSELEAF_WHISPER_MODEL` – custom GGML/GGUF model file. When set, the pinned
 //!   default model is neither required nor downloaded by [`provision`].
 //!
 //! [`transcribe`] accepts only canonical 16 kHz mono 16-bit little-endian PCM
@@ -51,7 +51,7 @@ pub use native::{SpeechModel, SpeechSettings};
 pub use voice::{VoicePreferences, speak};
 
 use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
@@ -68,9 +68,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder as TempBuilder, NamedTempFile, TempDir};
 
-use crate::agent::host::{self, FallbackEnv, Platform};
+use crate::agent::host::{self, FallbackEnv, Platform, tool_override};
 
-/// File name of the pinned default model inside `<local app data>/aero/models`.
+/// File name of the pinned default model inside `<local app data>/looseleaf/models`.
 pub const DEFAULT_MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
 
 /// Pinned commit URL for Whisper large-v3-turbo Q5_0 (MIT, ggerganov/whisper.cpp).
@@ -87,13 +87,13 @@ pub const DEFAULT_MODEL_SHA256: &str =
 pub const DEFAULT_MODEL_LICENSE: &str = "MIT";
 
 /// Environment variable overriding the `whisper-cli` executable.
-const ENV_CLI: &str = "AERO_WHISPER_CLI";
+const ENV_CLI: &str = "LOOSELEAF_WHISPER_CLI";
 /// Environment variable overriding the model file.
-const ENV_MODEL: &str = "AERO_WHISPER_MODEL";
+const ENV_MODEL: &str = "LOOSELEAF_WHISPER_MODEL";
 /// Nix store `whisper-cli` path baked into the binary when built via
-/// `nix-shell` (see `shell.nix`; `option_env!` reads `AERO_WHISPER_CLI_BUILD`
+/// `nix-shell` (see `shell.nix`; `option_env!` reads `LOOSELEAF_WHISPER_CLI_BUILD`
 /// at compile time).
-const BUILT_CLI: Option<&str> = option_env!("AERO_WHISPER_CLI_BUILD");
+const BUILT_CLI: Option<&str> = option_env!("LOOSELEAF_WHISPER_CLI_BUILD");
 
 #[cfg(windows)]
 const CLI_FILE_NAME: &str = "whisper-cli.exe";
@@ -116,11 +116,11 @@ const MAX_TRANSCRIPT_BYTES: usize = 256 * 1024;
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 /// Private temp records older than this (and unlocked) may be reclaimed.
 const ABANDONED_ARTIFACT_MIN_AGE: Duration = Duration::from_secs(60 * 60);
-const STT_TEMP_PREFIX: &str = "aero-stt-";
-const STT_OWNER_FILE: &str = ".aero-stt-owner";
-const STT_OWNER_MAGIC: &str = "aero-speech-temp-v1";
-const PART_OWNER_SUFFIX: &str = ".aero-owner";
-const PART_OWNER_MAGIC: &str = "aero-model-partial-v1";
+const STT_TEMP_PREFIX: &str = "looseleaf-stt-";
+const STT_OWNER_FILE: &str = ".looseleaf-stt-owner";
+const STT_OWNER_MAGIC: &str = "looseleaf-speech-temp-v1";
+const PART_OWNER_SUFFIX: &str = ".looseleaf-owner";
+const PART_OWNER_MAGIC: &str = "looseleaf-model-partial-v1";
 const MAX_WHISPER_THREADS: usize = 8;
 const MAX_WAV_CHUNKS: usize = 64;
 const WAV_SAMPLE_RATE: u32 = 16_000;
@@ -145,7 +145,7 @@ pub fn status() -> Result<String> {
 
 /// Install the pinned Whisper large-v3-turbo Q5_0 model for the current user.
 ///
-/// The model is written to `<local app data>/aero/models` (`%LOCALAPPDATA%`
+/// The model is written to `<local app data>/looseleaf/models` (`%LOCALAPPDATA%`
 /// on Windows, `~/Library/Application Support` on macOS, `~/.local/share` on
 /// Linux) via a cross-platform, HTTPS-only, unauthenticated Rust download
 /// (`ureq` + `rustls`; no curl or shell needed) into a temporary file in the
@@ -155,7 +155,7 @@ pub fn status() -> Result<String> {
 /// A valid model already installed there, or a verified model packaged next
 /// to the app binary, is reused. Existing files are never overwritten or
 /// deleted: a wrong-sized, corrupt, or non-regular file at the destination is
-/// reported as an error instead. If `AERO_WHISPER_MODEL` is set, provisioning
+/// reported as an error instead. If `LOOSELEAF_WHISPER_MODEL` is set, provisioning
 /// validates that custom path instead of downloading the default model.
 ///
 /// Checks `cancel` between download chunks and during integrity hashing; on
@@ -167,11 +167,11 @@ pub fn provision(cancel: &AtomicBool) -> Result<()> {
     // must not race temporary files, hashing, or the final rename.
     let _provision_guard = ProvisionGuard::acquire()?;
 
-    if let Some(override_model) = env_nonempty(ENV_MODEL) {
+    if let Some(override_model) = tool_override(ENV_MODEL) {
         let path = PathBuf::from(override_model);
         if let Err(err) = resolve_model_with(Some(&path), Path::new(""), &[]) {
             bail!(
-                "AERO_WHISPER_MODEL is set to {}; point it at a valid local model file or unset it to install the default model ({err:#})",
+                "LOOSELEAF_WHISPER_MODEL is set to {}; point it at a valid local model file or unset it to install the default model ({err:#})",
                 path.display()
             );
         }
@@ -263,10 +263,6 @@ impl Drop for ProvisionGuard {
     }
 }
 
-fn env_nonempty(key: &str) -> Option<OsString> {
-    env::var_os(key).filter(|value| !value.is_empty())
-}
-
 /// Create a temporary directory that is private from the moment it exists
 /// (0700 on Unix, requested at mkdir time so umask 022 cannot expose it).
 pub(crate) fn create_private_tempdir_in(prefix: &str, parent: &Path) -> io::Result<TempDir> {
@@ -339,7 +335,7 @@ pub(crate) fn same_opened_file(_before: &fs::Metadata, _after: &fs::Metadata) ->
 
 /// App-owned marker file holding an exclusive advisory lock for the lifetime
 /// of a private speech artifact. The marker is created with `create_new` and a
-/// fixed magic line so cleanup can prove the directory/file belongs to aero;
+/// fixed magic line so cleanup can prove the directory/file belongs to Looseleaf;
 /// the unlocked-but-present state proves the owning process is gone.
 #[derive(Debug)]
 pub(crate) struct OwnedMarker {
@@ -855,14 +851,14 @@ fn packaged_cli_candidates_for_exe(exe: &Path) -> Vec<PathBuf> {
     push(dir.join("resources").join(CLI_FILE_NAME));
     push(dir.join("whisper").join(CLI_FILE_NAME));
 
-    // Generic Resources/Helpers sibling (e.g. `/opt/aero/MacOS/aero`).
+    // Generic Resources/Helpers sibling (e.g. `/opt/looseleaf/MacOS/looseleaf`).
     if let Some(parent) = dir.parent() {
         let resources = parent.join("Resources");
         push(resources.join(CLI_FILE_NAME));
         push(resources.join("bin").join(CLI_FILE_NAME));
     }
 
-    // macOS app bundle: `Aero.app/Contents/MacOS/aero`.
+    // macOS app bundle: `Looseleaf.app/Contents/MacOS/looseleaf`.
     if dir.file_name().and_then(OsStr::to_str) == Some("MacOS")
         && let Some(contents) = dir.parent()
         && contents.file_name().and_then(OsStr::to_str) == Some("Contents")
@@ -882,7 +878,7 @@ fn packaged_cli_candidates() -> Vec<PathBuf> {
 }
 
 fn resolve_cli() -> Result<PathBuf> {
-    let override_path = env_nonempty(ENV_CLI).map(PathBuf::from);
+    let override_path = tool_override(ENV_CLI).map(PathBuf::from);
     let packaged = packaged_cli_candidates();
     let path_env = env::var_os("PATH");
     let home = dirs::home_dir();
@@ -902,7 +898,7 @@ fn resolve_cli() -> Result<PathBuf> {
 
 /// Pure CLI resolution used by [`resolve_cli`] and tests.
 ///
-/// Order: explicit `AERO_WHISPER_CLI` override (must be valid), packaged
+/// Order: explicit `LOOSELEAF_WHISPER_CLI` override (must be valid), packaged
 /// locations next to the app binary, compile-time Nix store path from
 /// `shell.nix`, first `whisper-cli` on `PATH`, common Nix profile/system
 /// locations, then a scan of the Nix store (for binaries built outside the
@@ -1026,7 +1022,7 @@ fn resolve_cli_with(
     }
 
     bail!(
-        "whisper-cli was not found. Place {CLI_FILE_NAME} next to the aero executable (on macOS also in Contents/Resources or Contents/MacOS; on Windows {CLI_FILE_NAME} beside aero.exe), install whisper.cpp on PATH, build with the project's Nix shell (shell.nix provides whisper-cpp), or set {ENV_CLI} to the executable"
+        "whisper-cli was not found. Place {CLI_FILE_NAME} next to the looseleaf executable (on macOS also in Contents/Resources or Contents/MacOS; on Windows {CLI_FILE_NAME} beside looseleaf.exe), install whisper.cpp on PATH, build with the project's Nix shell (shell.nix provides whisper-cpp), or set {ENV_CLI} to the executable"
     )
 }
 
@@ -1035,9 +1031,7 @@ fn resolve_cli_with(
 // ---------------------------------------------------------------------------
 
 fn models_dir() -> Result<PathBuf> {
-    let data =
-        dirs::data_local_dir().ok_or_else(|| anyhow!("local app data directory is unavailable"))?;
-    Ok(data.join("aero").join("models"))
+    Ok(crate::store::default_root()?.join("models"))
 }
 
 fn default_model_path() -> Result<PathBuf> {
@@ -1046,10 +1040,10 @@ fn default_model_path() -> Result<PathBuf> {
 
 /// Packaged model locations relative to the app executable.
 ///
-/// * Windows/Linux: beside `aero.exe` / `aero`, and `models/`, `resources/`,
+/// * Windows/Linux: beside `looseleaf.exe` / `looseleaf`, and `models/`, `resources/`,
 ///   `resources/models/`, `whisper/` in the executable's directory.
 /// * macOS: the same, plus `Contents/Resources` and `Contents/Resources/models`
-///   for `Aero.app/Contents/MacOS/aero`.
+///   for `Looseleaf.app/Contents/MacOS/looseleaf`.
 fn packaged_model_candidates_for_exe(exe: &Path) -> Vec<PathBuf> {
     let Some(dir) = exe.parent() else {
         return Vec::new();
@@ -1110,7 +1104,7 @@ struct ResolvedModel {
 }
 
 fn resolve_model() -> Result<ResolvedModel> {
-    if let Some(override_model) = env_nonempty(ENV_MODEL) {
+    if let Some(override_model) = tool_override(ENV_MODEL) {
         return resolve_model_with(Some(Path::new(&override_model)), Path::new(""), &[]);
     }
     let default = default_model_path()?;
@@ -1418,7 +1412,7 @@ fn begin_https_download(url: &str) -> Result<ureq::Agent> {
         .https_only(true)
         .max_redirects(10)
         .max_redirects_will_error(true)
-        .user_agent("aero/0.1 (local speech model download)")
+        .user_agent("looseleaf/0.1 (local speech model download)")
         .timeout_resolve(Some(CONNECT_TIMEOUT))
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(READ_TIMEOUT))
@@ -1520,7 +1514,7 @@ fn download_model(
     let worker_agent = agent.clone();
     let worker_url = url.to_string();
     let worker = thread::Builder::new()
-        .name("aero-model-download".into())
+        .name("looseleaf-model-download".into())
         .spawn(move || {
             let result = stream_download(worker_agent, &worker_url, expected_bytes, tx.clone());
             if let Err(message) = result {
@@ -2345,8 +2339,12 @@ fn run_whisper_cli(
         .ok_or_else(|| anyhow!("whisper-cli did not expose a stderr pipe"))?;
     // Drain both pipes continuously into bounded memory so noisy output can
     // never fill a pipe, block the child, or grow files on disk.
-    let stdout = spawn_pipe_collector(stdout_pipe, MAX_TRANSCRIPT_BYTES, "aero-whisper-stdout")?;
-    let stderr = spawn_pipe_collector(stderr_pipe, MAX_STDERR_BYTES, "aero-whisper-stderr")?;
+    let stdout = spawn_pipe_collector(
+        stdout_pipe,
+        MAX_TRANSCRIPT_BYTES,
+        "looseleaf-whisper-stdout",
+    )?;
+    let stderr = spawn_pipe_collector(stderr_pipe, MAX_STDERR_BYTES, "looseleaf-whisper-stderr")?;
 
     let started = Instant::now();
     let outcome = loop {
@@ -2591,7 +2589,7 @@ mod tests {
         let err =
             resolve_cli_with(Some(missing), &[], built.to_str(), None, None, None).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("AERO_WHISPER_CLI"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_CLI"), "{msg}");
 
         // A directory is never an executable override (portable check).
         let dir_override = tmp.path().join("cli-dir");
@@ -2616,8 +2614,8 @@ mod tests {
     #[test]
     fn packaged_cli_locations_cover_app_bundle_and_side_by_side_layouts() {
         let tmp = tempfile::tempdir().unwrap();
-        // macOS bundle layout: Aero.app/Contents/MacOS/aero
-        let mac_exe = tmp.path().join("Aero.app/Contents/MacOS/aero");
+        // macOS bundle layout: Looseleaf.app/Contents/MacOS/looseleaf
+        let mac_exe = tmp.path().join("Looseleaf.app/Contents/MacOS/looseleaf");
         let mac = packaged_cli_candidates_for_exe(&mac_exe);
         let mac_dir = mac_exe.parent().unwrap();
         let contents = mac_dir.parent().unwrap();
@@ -2639,10 +2637,11 @@ mod tests {
 
         // Windows/Linux: whisper-cli(.exe) beside the app binary and in
         // resources/, bin/, whisper/ subdirectories.
-        let exe =
-            tmp.path()
-                .join("aero-install")
-                .join(if cfg!(windows) { "aero.exe" } else { "aero" });
+        let exe = tmp.path().join("looseleaf-install").join(if cfg!(windows) {
+            "looseleaf.exe"
+        } else {
+            "looseleaf"
+        });
         let dir = exe.parent().unwrap();
         let candidates = packaged_cli_candidates_for_exe(&exe);
         for expected in [
@@ -2764,7 +2763,7 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("whisper-cli was not found"), "{msg}");
         assert!(msg.contains("Contents/Resources"), "{msg}");
-        assert!(msg.contains("AERO_WHISPER_CLI"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_CLI"), "{msg}");
     }
 
     // ----- model path / status / provisioning guards -----
@@ -2822,7 +2821,7 @@ mod tests {
         assert!(corrupt.contains("corrupt"), "{corrupt}");
         assert!(corrupt.contains("refusing to overwrite"), "{corrupt}");
         assert!(corrupt.contains("provision"), "{corrupt}");
-        assert!(corrupt.contains("AERO_WHISPER_MODEL"), "{corrupt}");
+        assert!(corrupt.contains("LOOSELEAF_WHISPER_MODEL"), "{corrupt}");
         assert_eq!(fs::read(&default_path).unwrap(), b"user data");
 
         let verify = format!(
@@ -2839,7 +2838,7 @@ mod tests {
             "{:#}",
             resolve_model_with(Some(&override_missing), Path::new(""), &[]).unwrap_err()
         );
-        assert!(msg.contains("AERO_WHISPER_MODEL"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_MODEL"), "{msg}");
         assert!(msg.contains("missing"), "{msg}");
         assert!(!msg.contains("corrupt"), "{msg}");
         assert!(!override_missing.exists());
@@ -2850,7 +2849,7 @@ mod tests {
             "{:#}",
             resolve_model_with(Some(&override_empty), Path::new(""), &[]).unwrap_err()
         );
-        assert!(msg.contains("AERO_WHISPER_MODEL"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_MODEL"), "{msg}");
         assert!(msg.contains("corrupt") || msg.contains("empty"), "{msg}");
         assert_eq!(fs::read(&override_empty).unwrap(), b"");
     }
@@ -2859,8 +2858,8 @@ mod tests {
     fn packaged_model_candidates_cover_app_bundle_and_side_by_side_layouts() {
         let tmp = tempfile::tempdir().unwrap();
 
-        // macOS bundle layout: Aero.app/Contents/MacOS/aero
-        let mac_exe = tmp.path().join("Aero.app/Contents/MacOS/aero");
+        // macOS bundle layout: Looseleaf.app/Contents/MacOS/looseleaf
+        let mac_exe = tmp.path().join("Looseleaf.app/Contents/MacOS/looseleaf");
         let mac = packaged_model_candidates_for_exe(&mac_exe);
         let mac_dir = mac_exe.parent().unwrap();
         let contents = mac_dir.parent().unwrap();
@@ -2881,11 +2880,12 @@ mod tests {
             );
         }
 
-        // Windows/Linux: beside aero(.exe) and in models/ next to it.
-        let exe = tmp
-            .path()
-            .join("install")
-            .join(if cfg!(windows) { "aero.exe" } else { "aero" });
+        // Windows/Linux: beside looseleaf(.exe) and in models/ next to it.
+        let exe = tmp.path().join("install").join(if cfg!(windows) {
+            "looseleaf.exe"
+        } else {
+            "looseleaf"
+        });
         let dir = exe.parent().unwrap();
         let candidates = packaged_model_candidates_for_exe(&exe);
         for expected in [
@@ -2907,18 +2907,21 @@ mod tests {
     #[test]
     fn model_resolution_uses_packaged_model_when_data_dir_is_empty() {
         let tmp = tempfile::tempdir().unwrap();
-        let exe = tmp.path().join("Aero.app/Contents/MacOS/aero");
+        let exe = tmp.path().join("Looseleaf.app/Contents/MacOS/looseleaf");
         let candidates = packaged_model_candidates_for_exe(&exe);
         let resources_model = tmp
             .path()
-            .join("Aero.app/Contents/Resources/models")
+            .join("Looseleaf.app/Contents/Resources/models")
             .join(DEFAULT_MODEL_FILE);
         fs::create_dir_all(resources_model.parent().unwrap()).unwrap();
         let file = File::create(&resources_model).unwrap();
         file.set_len(DEFAULT_MODEL_BYTES).unwrap();
         drop(file);
 
-        let default_path = tmp.path().join("data/aero/models").join(DEFAULT_MODEL_FILE);
+        let default_path = tmp
+            .path()
+            .join("data/looseleaf/models")
+            .join(DEFAULT_MODEL_FILE);
         let model = resolve_model_with(None, &default_path, &candidates).unwrap();
         assert_eq!(model.kind, ModelKind::Packaged);
         assert_eq!(model.path, resources_model);
@@ -2950,13 +2953,13 @@ mod tests {
         fs::write(&empty, b"").unwrap();
         let err = resolve_model_with(Some(&empty), Path::new(""), &[]).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("AERO_WHISPER_MODEL"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_MODEL"), "{msg}");
         assert!(msg.contains("empty"), "{msg}");
 
         let missing = tmp.path().join("missing.bin");
         let err = resolve_model_with(Some(&missing), Path::new(""), &[]).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("AERO_WHISPER_MODEL"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_MODEL"), "{msg}");
         assert!(!missing.exists());
     }
 
@@ -3256,7 +3259,7 @@ mod tests {
     #[test]
     fn provision_refuses_to_clobber_existing_files() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("aero/models");
+        let dir = tmp.path().join("looseleaf/models");
         let final_path = dir.join(DEFAULT_MODEL_FILE);
         fs::create_dir_all(&dir).unwrap();
 
@@ -3672,7 +3675,7 @@ mod tests {
         .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("launch whisper-cli"), "{msg}");
-        assert!(msg.contains("AERO_WHISPER_CLI"), "{msg}");
+        assert!(msg.contains("LOOSELEAF_WHISPER_CLI"), "{msg}");
         assert_eq!(fs::read_dir(&temp_root).unwrap().count(), 0);
     }
 
@@ -4184,10 +4187,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires whisper-cli, the provisioned model, and AERO_STT_TEST_WAV pointing at a synthetic 16 kHz mono WAV"]
+    #[ignore = "requires whisper-cli, the provisioned model, and LOOSELEAF_STT_TEST_WAV pointing at a synthetic 16 kHz mono WAV"]
     fn transcribe_real_synthetic_wav() {
-        let wav = env::var("AERO_STT_TEST_WAV")
-            .expect("set AERO_STT_TEST_WAV to a 16 kHz mono s16le WAV file");
+        let wav = env::var("LOOSELEAF_STT_TEST_WAV")
+            .expect("set LOOSELEAF_STT_TEST_WAV to a 16 kHz mono s16le WAV file");
         let cancel = AtomicBool::new(false);
         println!("cli={}", resolve_cli().unwrap().display());
         println!("model={}", default_model_path().unwrap().display());

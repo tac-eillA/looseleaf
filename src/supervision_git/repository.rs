@@ -26,7 +26,7 @@ struct Git<'a> {
 
 impl<'a> Git<'a> {
     fn new(root: &'a Path) -> Result<Self> {
-        let binary = host::resolve_cli("AERO_GIT_CLI", "git")
+        let binary = host::resolve_cli("LOOSELEAF_GIT_CLI", "git")
             .map_err(|_| anyhow!("Git was not found. Install Git to inspect the repository."))?;
         #[cfg(windows)]
         ensure!(

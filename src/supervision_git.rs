@@ -1,6 +1,6 @@
 //! Bounded session-only checkpoints for approved builds. Keep actual working
 //! bytes (including local edits), never a Git reset target. Changes observed
-//! during a build can include edits from outside Aero.
+//! during a build can include edits from outside Looseleaf.
 mod files;
 mod repository;
 

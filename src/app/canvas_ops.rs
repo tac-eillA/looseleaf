@@ -18,9 +18,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aero::canvases::{Canvas, CanvasBook, CanvasGraph, GraphCommit, SavedAction};
-use aero::graph::{Graph, NodeId};
-use aero::store::Store;
+use looseleaf::canvases::{Canvas, CanvasBook, CanvasGraph, GraphCommit, SavedAction};
+use looseleaf::graph::{Graph, NodeId};
+use looseleaf::store::Store;
 use uuid::Uuid;
 
 use super::persist::{AutosaveGate, CommitOutcome};
@@ -33,7 +33,7 @@ pub(super) enum CanvasOpRequest {
     },
     Create {
         name: String,
-        transfer: Option<std::sync::Arc<aero::canvases::projects::Transfer>>,
+        transfer: Option<std::sync::Arc<looseleaf::canvases::projects::Transfer>>,
     },
     Rename {
         canvas_id: Uuid,
@@ -752,7 +752,7 @@ pub(super) fn execute_canvas_mutation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aero::graph::NodeKind;
+    use looseleaf::graph::NodeKind;
 
     fn guard() -> CanvasOpGuard {
         CanvasOpGuard {
@@ -984,7 +984,7 @@ mod tests {
         assert_ne!(reopened.active_id(), first);
         assert!(
             graph_handle.expected_revision()
-                == aero::canvases::read_graph_revision(graph_handle.path()).unwrap()
+                == looseleaf::canvases::read_graph_revision(graph_handle.path()).unwrap()
         );
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
         gate.set_local_draft_authority(
             draft.clone(),
             bad_lock,
-            aero::canvases::GraphRevision::missing(),
+            looseleaf::canvases::GraphRevision::missing(),
         );
         let mut local = Graph::new();
         local

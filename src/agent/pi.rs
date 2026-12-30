@@ -1,4 +1,4 @@
-//! Pi coding-agent and local OpenAI-compatible model adapter for Aero.
+//! Pi coding-agent and local OpenAI-compatible model adapter for Looseleaf.
 //!
 //! `Source::Pi` discovers and runs the user's installed Pi CLI with its configured
 //! auth/models. `Source::Local` discovers OpenAI-compatible `/v1/models` and feeds
@@ -53,9 +53,11 @@ const LOCAL_PROBE_SHUTDOWN_GRACE: Duration = Duration::from_millis(50);
 /// Strict ceiling on concurrently live local probe worker threads, including
 /// workers temporarily detached while resolving/connecting.
 const MAX_LOCAL_PROBE_WORKERS: usize = 4;
+// Linux exposes only the first 15 bytes of a thread name in /proc.
+const LOCAL_PROBE_THREAD: &str = "looseleaf-probe";
 
-const LOCAL_PROVIDER_ID: &str = "aero-local";
-const LOCAL_PROVIDER_NAME: &str = "Aero local model";
+const LOCAL_PROVIDER_ID: &str = "looseleaf-local";
+const LOCAL_PROVIDER_NAME: &str = "Looseleaf local model";
 const PI_DEFAULT_MODEL_ID: &str = "default";
 
 const ASK_TOOLS: &str = "read,grep,find,ls";
@@ -183,14 +185,14 @@ fn run_with_mode(request: &Request, ctx: &RunContext, mode: PiRunMode) -> anyhow
 fn resolve_pi_program() -> anyhow::Result<PathBuf> {
     host::resolve_cli(host::PI_CLI_ENV, "pi").map_err(|err| {
         anyhow!(
-            "Pi CLI (`pi`) is not available: {err:#}\n\nInstall the Pi coding agent (for example `npm install -g @earendil-works/pi-coding-agent`) and make sure `pi --version` works on your PATH, or set AERO_PI_CLI to the executable. Aero uses your installed Pi for model discovery and coding-agent runs."
+            "Pi CLI (`pi`) is not available: {err:#}\n\nInstall the Pi coding agent (for example `npm install -g @earendil-works/pi-coding-agent`) and make sure `pi --version` works on your PATH, or set LOOSELEAF_PI_CLI to the executable. Looseleaf uses your installed Pi for model discovery and coding-agent runs."
         )
     })
 }
 
 fn pi_missing_guidance(detail: &str) -> anyhow::Error {
     anyhow!(
-        "Pi CLI (`pi`) is not available: {detail}\n\nInstall the Pi coding agent (for example `npm install -g @earendil-works/pi-coding-agent`) and make sure `pi --version` works on your PATH, or set AERO_PI_CLI to the executable. Aero uses your installed Pi for model discovery and coding-agent runs."
+        "Pi CLI (`pi`) is not available: {detail}\n\nInstall the Pi coding agent (for example `npm install -g @earendil-works/pi-coding-agent`) and make sure `pi --version` works on your PATH, or set LOOSELEAF_PI_CLI to the executable. Looseleaf uses your installed Pi for model discovery and coding-agent runs."
     )
 }
 
@@ -435,7 +437,7 @@ fn discover_local(
     }
     if infos.is_empty() {
         bail!(
-            "Local model server at {models_url} returned no models. Load a model on the server, or type a custom model ID manually (Aero registers custom IDs with Pi without discovery)."
+            "Local model server at {models_url} returned no models. Load a model on the server, or type a custom model ID manually (Looseleaf registers custom IDs with Pi without discovery)."
         );
     }
     Ok(infos
@@ -924,7 +926,7 @@ fn http_get_text<C: CancellationSource + ?Sized>(
     let worker_cancel = cancel.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let handle = std::thread::Builder::new()
-        .name("aero-local-probe".to_string())
+        .name(LOCAL_PROBE_THREAD.to_string())
         .spawn(move || {
             let _permit = permit;
             let result = http_get_text_with_control(
@@ -1856,7 +1858,7 @@ fn prepare_images_with_cancel(
             paths: Vec::new(),
         });
     }
-    let temp = create_private_tempdir("aero-pi-images-")
+    let temp = create_private_tempdir("looseleaf-pi-images-")
         .context("Could not create a private temporary directory for image attachments")?;
     if cancelled() {
         return Err(cancelled_image_preparation());
@@ -1887,7 +1889,7 @@ fn prepare_images_with_cancel(
                         _ => "GIF",
                     };
                     bail!(
-                        "Attachment '{label}' is not a valid {format_name} image ({reason}). Aero passes images to Pi unchanged, so convert it to a valid PNG, JPEG, WebP, or GIF and attach it again."
+                        "Attachment '{label}' is not a valid {format_name} image ({reason}). Looseleaf passes images to Pi unchanged, so convert it to a valid PNG, JPEG, WebP, or GIF and attach it again."
                     );
                 }
                 extension
@@ -1903,7 +1905,7 @@ fn prepare_images_with_cancel(
                     truncate_chars(mime, 64)
                 };
                 bail!(
-                    "Attachment '{label}' is not a supported image ({mime_text}). Aero passes images to Pi unchanged, so convert it to PNG, JPEG, WebP, or GIF and attach it again."
+                    "Attachment '{label}' is not a supported image ({mime_text}). Looseleaf passes images to Pi unchanged, so convert it to PNG, JPEG, WebP, or GIF and attach it again."
                 );
             }
         };
@@ -2230,7 +2232,8 @@ fn resolve_pi_loopback_for_images(
 ) -> Result<Value, PiImageFailure> {
     let Some(agent_dir) = pi_agent_dir(workspace) else {
         return Err(PiImageFailure::plain(
-            "Aero could not determine Pi's agent directory to inspect its models.json.".to_string(),
+            "Looseleaf could not determine Pi's agent directory to inspect its models.json."
+                .to_string(),
         ));
     };
     resolve_pi_loopback_for_images_in_with_ctx(&agent_dir, provider, model_id, ctx)
@@ -2254,13 +2257,13 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
     let models_path = agent_dir.join("models.json");
     let raw = fs::read_to_string(&models_path).map_err(|err| {
         PiImageFailure::plain(format!(
-            "Aero could not read Pi's models.json at {} ({err}). If this provider is defined by a Pi extension, Aero cannot inspect its endpoint for live image support.",
+            "Looseleaf could not read Pi's models.json at {} ({err}). If this provider is defined by a Pi extension, Looseleaf cannot inspect its endpoint for live image support.",
             models_path.display()
         ))
     })?;
     let root = parse_json_with_comments(&raw).map_err(|err| {
         PiImageFailure::plain(format!(
-            "Aero could not parse Pi's models.json at {} ({err}).",
+            "Looseleaf could not parse Pi's models.json at {} ({err}).",
             models_path.display()
         ))
     })?;
@@ -2271,7 +2274,7 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
         .and_then(Value::as_object)
     else {
         return Err(PiImageFailure::plain(format!(
-            "Pi provider '{provider}' is not defined in {}; Aero cannot inspect its endpoint for live image support.",
+            "Pi provider '{provider}' is not defined in {}; Looseleaf cannot inspect its endpoint for live image support.",
             models_path.display()
         )));
     };
@@ -2295,7 +2298,7 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
     else {
         return Err(PiImageFailure {
             reason: format!(
-                "Pi provider '{provider}' has no baseUrl in {}; Aero cannot verify live image support. If the model accepts images, add \"image\" to its \"input\" list in Pi's models.json.",
+                "Pi provider '{provider}' has no baseUrl in {}; Looseleaf cannot verify live image support. If the model accepts images, add \"image\" to its \"input\" list in Pi's models.json.",
                 models_path.display()
             ),
             base_url: None,
@@ -2308,7 +2311,7 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
         Err(err) => {
             return Err(PiImageFailure {
                 reason: format!(
-                    "Aero could not use Pi provider '{provider}' baseUrl to verify live image support: {err}"
+                    "Looseleaf could not use Pi provider '{provider}' baseUrl to verify live image support: {err}"
                 ),
                 base_url: None,
                 key_env_name,
@@ -2319,7 +2322,7 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
     if !is_loopback_url(&base) {
         return Err(PiImageFailure {
             reason: format!(
-                "Pi provider '{provider}' is configured for a non-loopback endpoint, so Aero will not probe it for live image capabilities."
+                "Pi provider '{provider}' is configured for a non-loopback endpoint, so Looseleaf will not probe it for live image capabilities."
             ),
             base_url: None,
             key_env_name,
@@ -2343,7 +2346,7 @@ fn resolve_pi_loopback_for_images_in_with_ctx(
     )
     .map_err(|err| {
         base_failure(
-            format!("Aero could not read live capabilities from {models_url}: {err}"),
+            format!("Looseleaf could not read live capabilities from {models_url}: {err}"),
             false,
         )
     })?;
@@ -2436,7 +2439,7 @@ fn format_pi_image_failure(provider: &str, model_id: &str, failure: &PiImageFail
         message.push_str("\n\nRemove the image attachments or choose a vision-capable model.");
     } else if let Some(base) = &failure.base_url {
         message.push_str(&format!(
-            "\n\nTo send images to this local endpoint, add a Local model source in Aero with base URL {base}, select model '{model_id}', and attach the images again"
+            "\n\nTo send images to this local endpoint, add a Local model source in Looseleaf with base URL {base}, select model '{model_id}', and attach the images again"
         ));
         if failure.key_env_name.is_some() {
             message.push_str(
@@ -2448,14 +2451,14 @@ fn format_pi_image_failure(provider: &str, model_id: &str, failure: &PiImageFail
         );
     } else {
         message.push_str(
-            "\n\nChoose a vision-capable Pi model (listed with images=yes by `pi --list-models`), or add a Local model source in Aero pointing at the server's OpenAI-compatible base URL ending in /v1.",
+            "\n\nChoose a vision-capable Pi model (listed with images=yes by `pi --list-models`), or add a Local model source in Looseleaf pointing at the server's OpenAI-compatible base URL ending in /v1.",
         );
     }
     message
 }
 
 fn pi_default_image_guidance() -> String {
-    "Pi's configured default model ('default') was selected with image attachments. Aero cannot verify whether Pi's default model accepts images, and Pi silently omits images for text-only models. Select an explicit vision-capable Pi model, or add and select a Local model source with the endpoint's base URL, then run again.".to_string()
+    "Pi's configured default model ('default') was selected with image attachments. Looseleaf cannot verify whether Pi's default model accepts images, and Pi silently omits images for text-only models. Select an explicit vision-capable Pi model, or add and select a Local model source with the endpoint's base URL, then run again.".to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -2474,7 +2477,7 @@ struct PiInvocation {
 fn apply_access_flags(cmd: &mut Command, access: &Access) {
     // Disable package loading and resources that can execute code or add hidden tools.
     // These flags apply to both Ask and Build so user-installed Pi packages do not
-    // start up or introduce side effects during an Aero run.
+    // start up or introduce side effects during a Looseleaf run.
     cmd.arg("--no-extensions")
         .arg("--no-mcp")
         .arg("--no-skills")
@@ -2561,7 +2564,7 @@ fn build_run_command_for_program(
     // flag builders stay argument-array based; the real Command uses the
     // resolved absolute executable (and a safe cmd.exe wrapper for Windows
     // npm .cmd/.bat shims).
-    let mut arguments = Command::new("aero-argument-builder");
+    let mut arguments = Command::new("looseleaf-argument-builder");
     arguments
         .arg("--mode")
         .arg("json")
@@ -2755,7 +2758,7 @@ fn run_local(
     };
     let models_json = build_session_models_json(&spec);
 
-    let temp = create_private_tempdir("aero-pi-")
+    let temp = create_private_tempdir("looseleaf-pi-")
         .context("Could not create a private temporary directory for Pi")?;
     let agent_dir = write_session_agent_dir(temp.path(), &models_json)?;
     let invocation = PiInvocation {
@@ -2811,7 +2814,7 @@ fn run_pi_source(
         if declared_images != Some(true) {
             let Some(provider_name) = provider else {
                 bail!(
-                    "Model '{}' was selected with image attachments, but Aero could not tell whether it accepts images. Choose a vision-capable Pi model listed with images=yes by `pi --list-models`, or use a Local model source with the endpoint's base URL.",
+                    "Model '{}' was selected with image attachments, but Looseleaf could not tell whether it accepts images. Choose a vision-capable Pi model listed with images=yes by `pi --list-models`, or use a Local model source with the endpoint's base URL.",
                     request.model.id
                 );
             };
@@ -2833,7 +2836,7 @@ fn run_pi_source(
             if ctx.cancelled() {
                 return Err(anyhow!("Run cancelled"));
             }
-            let temp = create_private_tempdir("aero-pi-")
+            let temp = create_private_tempdir("looseleaf-pi-")
                 .context("Could not create a private temporary directory for Pi image support")?;
             let agent_dir = write_session_agent_dir(temp.path(), &models_json)?;
             invocation.provider = Some(LOCAL_PROVIDER_ID.to_string());
@@ -3529,7 +3532,7 @@ fn format_pi_failure(model: &str, failure: PiStreamError, had_images: bool) -> S
             "Pi exited without returning a usable assistant response for model '{model}'. {detail}\n\nCheck the model and credentials with `pi --list-models` and `pi`, or run the prompt in Pi directly to diagnose."
         ),
         PiStreamError::UnexpectedOutput(snippet) => format!(
-            "Pi produced unexpected non-JSON output for model '{model}': {snippet}\n\nRun `pi --version` to confirm your Pi installation supports `--mode json --print --no-session` (Aero is tested with Pi 1.10), and make sure no wrapper prints to stdout."
+            "Pi produced unexpected non-JSON output for model '{model}': {snippet}\n\nRun `pi --version` to confirm your Pi installation supports `--mode json --print --no-session` (Looseleaf is tested with Pi 1.10), and make sure no wrapper prints to stdout."
         ),
         PiStreamError::ToolBlocked(name) => format!(
             "Proposal request was stopped because Pi reported an attempted tool execution ({name}) for model '{model}'. Proposal requests are structurally tool-free; the attempted tool was rejected and the run did not complete."
@@ -3568,7 +3571,7 @@ fn classify_pi_error(model: &str, error_text: &str, had_images: bool) -> String 
         "unknown flag",
     ]) {
         return format!(
-            "Pi rejected the command-line flags Aero uses: {detail}\n\nUpdate Pi to a version that supports `--mode json`, `--print`, `--no-session`, `--tools`, `--no-tools`, `--no-context-files`, `--system-prompt`, `--append-system-prompt`, `--no-extensions`, `--no-mcp`, `--exclude-tools` and `--offline` (tested with Pi 1.10)."
+            "Pi rejected the command-line flags Looseleaf uses: {detail}\n\nUpdate Pi to a version that supports `--mode json`, `--print`, `--no-session`, `--tools`, `--no-tools`, `--no-context-files`, `--system-prompt`, `--append-system-prompt`, `--no-extensions`, `--no-mcp`, `--exclude-tools` and `--offline` (tested with Pi 1.10)."
         );
     }
     if has_any(&[

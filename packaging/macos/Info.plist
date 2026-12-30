@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>aero</string>
+	<string>Looseleaf</string>
 	<key>CFBundleExecutable</key>
-	<string>aero</string>
+	<string>looseleaf</string>
 	<key>CFBundleIconFile</key>
-	<string>aero.icns</string>
+	<string>looseleaf.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.aero.app</string>
+	<string>dev.looseleaf.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>aero</string>
+	<string>Looseleaf</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,7 +29,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>aero records microphone audio only while you are dictating, keeps it on this Mac, and transcribes it locally with Whisper.</string>
+	<string>Looseleaf records microphone audio only while you are dictating, keeps it on this Mac, and transcribes it locally with Whisper.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

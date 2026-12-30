@@ -6,7 +6,7 @@ fn workspace() -> tempfile::TempDir {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let binary = crate::agent::host::resolve_cli("AERO_GIT_CLI", "git").unwrap();
+    let binary = crate::agent::host::resolve_cli("LOOSELEAF_GIT_CLI", "git").unwrap();
     let mut cmd = Command::new(binary);
     cmd.env_clear().current_dir(root);
     for key in ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"] {
@@ -184,6 +184,10 @@ fn skipped_files_and_changing_file_types_never_become_additions() {
         .around_build(root, || {
             fs::create_dir(root.join("target"))?;
             fs::write(root.join("target/fixture"), "generated")?;
+            for name in ["Looseleaf Data", "Aero Data"] {
+                fs::create_dir(root.join(name))?;
+                fs::write(root.join(name).join("input.txt"), "private")?;
+            }
             fs::write(root.join(".env.test"), "fixture")?;
             fs::write(root.join("big"), "short now")?;
             Ok(())

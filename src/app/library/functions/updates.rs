@@ -146,7 +146,7 @@ impl Review {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn link_controls(
         &self,
         lib: &Library,

@@ -1,6 +1,6 @@
-//! Application shell for aero.
+//! Application shell for Looseleaf.
 //!
-//! `AeroApp` owns the window's top-level view: the header, the central Graph / Chat / model-picker panels, modal
+//! `LooseleafApp` owns the window's top-level view: the header, the central Graph / Chat / model-picker panels, modal
 //! dialogs, and all orchestration between `store`, `editor`, `agent` and the
 //! UI. Panel rendering lives in sibling modules under `src/app/`.
 
@@ -44,8 +44,8 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::input::{InputEvent, InputState};
 use uuid::Uuid;
 
-use aero::canvases::CanvasBook;
-use aero::design as d;
+use looseleaf::canvases::CanvasBook;
+use looseleaf::design as d;
 
 use crate::action_panel::ActionPanel;
 use crate::agent::{self, LocalConfig, Model, Source};
@@ -59,7 +59,7 @@ use crate::store::{
     AppendTurnOutcome, ConversationId, Settings, Store, TranscriptEntry, TurnStorageLimitError,
 };
 
-use aero::gesture::Region;
+use looseleaf::gesture::Region;
 
 use hub::{Hub, HubAction};
 use persist::AutosaveGate;
@@ -257,7 +257,7 @@ fn picker_repair(view_is_picker: bool, has_picker: bool, has_picker_sub: bool) -
 }
 
 actions!(
-    aero,
+    looseleaf,
     [
         ShowGraph,
         ShowChat,
@@ -269,7 +269,7 @@ actions!(
     ]
 );
 
-/// Install the aero palette into the gpui-component theme used by inputs and
+/// Install the Looseleaf palette into the gpui-component theme used by inputs and
 /// any component dialogs.
 pub fn init_theme(cx: &mut App) {
     ui::apply_component_theme(cx);
@@ -289,9 +289,9 @@ pub fn register_key_bindings(cx: &mut App) {
     ]);
 }
 
-pub struct AeroApp {
+pub struct LooseleafApp {
     hub: Option<Hub>,
-    project_settings: aero::canvases::projects::ProjectSettings,
+    project_settings: looseleaf::canvases::projects::ProjectSettings,
     projects: projects::Projects,
     automation: automation::Panel,
     git_review: git_review::GitReview,
@@ -489,7 +489,7 @@ fn overlay_focus_step(len: usize, current: Option<usize>, backward: bool) -> Opt
     })
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prompt_input =
             cx.new(|cx| InputState::new(window, cx).multi_line(true).auto_grow(2, 8));
@@ -869,7 +869,7 @@ impl AeroApp {
                     Err(err) => {
                         self.store = None;
                         self.store_error = Some(format!(
-                            "aero couldn't read its settings file. It was left untouched so nothing is lost.\n\n{err:#}"
+                            "Looseleaf couldn't read its settings file. It was left untouched so nothing is lost.\n\n{err:#}"
                         ));
                     }
                 }
@@ -877,7 +877,7 @@ impl AeroApp {
             Err(err) => {
                 self.store = None;
                 self.store_error = Some(format!(
-                    "aero couldn't open its local data folder for settings, chats and memory.\n\n{err:#}"
+                    "Looseleaf couldn't open its local data folder for settings, chats and memory.\n\n{err:#}"
                 ));
             }
         }
@@ -3000,7 +3000,7 @@ impl AeroApp {
         let speech_drained = crate::dictate::shutdown_for_exit(Duration::from_secs(5), forced);
         if !speech_drained && forced {
             eprintln!(
-                "aero: speech cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
+                "looseleaf: speech cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
             );
         }
 
@@ -3029,11 +3029,11 @@ impl AeroApp {
         if let Err(err) = self.flush_pending(cx) {
             let message = if forced {
                 format!(
-                    "The latest reply could not be written to disk ({err}). aero is quitting anyway, so this unsaved reply may be lost. Free some disk space or fix the data folder, then close again."
+                    "The latest reply could not be written to disk ({err}). Looseleaf is quitting anyway, so this unsaved reply may be lost. Free some disk space or fix the data folder, then close again."
                 )
             } else {
                 format!(
-                    "The latest reply could not be written to disk ({err}), so aero stayed open to keep it. Free some disk space or fix the data folder, then close again."
+                    "The latest reply could not be written to disk ({err}), so Looseleaf stayed open to keep it. Free some disk space or fix the data folder, then close again."
                 )
             };
             failures.push(("Couldn't save your conversation".to_string(), message));
@@ -3045,11 +3045,11 @@ impl AeroApp {
         if let Err(err) = self.settle_memory_save_for_exit(cx) {
             let message = if forced {
                 format!(
-                    "Workspace memory could not be written before quitting ({err}). This change may be lost after aero exits."
+                    "Workspace memory could not be written before quitting ({err}). This change may be lost after Looseleaf exits."
                 )
             } else {
                 format!(
-                    "Workspace memory could not be written ({err}), so aero stayed open to keep your edit. Free some disk space or fix the data folder, then close again."
+                    "Workspace memory could not be written ({err}), so Looseleaf stayed open to keep your edit. Free some disk space or fix the data folder, then close again."
                 )
             };
             failures.push(("Couldn't save workspace memory".to_string(), message));
@@ -3099,7 +3099,7 @@ impl AeroApp {
                         "Use “Save As” to save a copy somewhere else, then close again. That saved copy must be reopened later because the local draft file could not be updated."
                     };
                     format!(
-                        "{target} could not be written, so aero stayed open to protect your work.\n\n{message}\n\n{rescue}{rescue_problem}"
+                        "{target} could not be written, so Looseleaf stayed open to protect your work.\n\n{message}\n\n{rescue}{rescue_problem}"
                     )
                 };
                 failures.push(("Couldn't autosave your graph".to_string(), message));
@@ -3117,7 +3117,7 @@ impl AeroApp {
         let agents_drained = agent::shutdown_workers_for_exit(Duration::from_millis(1500));
         if !agents_drained && (forced || failures.is_empty()) {
             eprintln!(
-                "aero: agent cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
+                "looseleaf: agent cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
             );
         }
         if failures.is_empty() {
@@ -3165,7 +3165,7 @@ impl AeroApp {
             return;
         };
         let mut description = String::from(
-            "aero could not save all pending changes before quitting.\n\nThis quit cannot be cancelled by the application, so unsaved work may be lost after this dialog is dismissed.",
+            "Looseleaf could not save all pending changes before quitting.\n\nThis quit cannot be cancelled by the application, so unsaved work may be lost after this dialog is dismissed.",
         );
         for (title, message) in failures {
             description.push_str("\n\n");
@@ -3173,7 +3173,7 @@ impl AeroApp {
             description.push_str(":\n");
             description.push_str(&message);
         }
-        eprintln!("aero: {description}");
+        eprintln!("looseleaf: {description}");
         let desktop = cfg!(any(target_os = "windows", target_os = "macos"))
             || ((std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
                 || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()))
@@ -3183,7 +3183,7 @@ impl AeroApp {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _ = rfd::MessageDialog::new()
                     .set_level(rfd::MessageLevel::Error)
-                    .set_title("aero couldn't save all changes before quitting")
+                    .set_title("Looseleaf couldn't save all changes before quitting")
                     .set_description(description.as_str())
                     .show();
             }));
@@ -3214,7 +3214,7 @@ fn short_activity(text: &str) -> String {
     }
 }
 
-impl Render for AeroApp {
+impl Render for LooseleafApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_handle = Some(window.window_handle());
         if window.viewport_size().width >= px(d::SIDEBAR_BREAKPOINT)
@@ -3252,8 +3252,8 @@ impl Render for AeroApp {
         // Instead a tiny focus anchor registers `focus_handle` for programmatic
         // focus of dialogs/pickers, and key actions bubble from it to the root.
         let mut root = div()
-            .id("aero-root")
-            .key_context("Aero")
+            .id("looseleaf-root")
+            .key_context("Looseleaf")
             .on_action(cx.listener(Self::on_show_graph_action))
             .on_action(cx.listener(Self::on_show_chat_action))
             .on_action(cx.listener(Self::on_new_chat_action))
@@ -3373,7 +3373,7 @@ impl Render for AeroApp {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     fn render_main(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.view {
             MainView::Tab(Tab::Graph) => self.render_graph_tab(window, cx).into_any_element(),
@@ -3414,7 +3414,7 @@ impl AeroApp {
     }
 }
 
-impl Drop for AeroApp {
+impl Drop for LooseleafApp {
     fn drop(&mut self) {
         self.cancel_model_discovery();
     }

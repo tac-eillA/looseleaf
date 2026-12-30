@@ -11,7 +11,7 @@ use gpui::{
     Background, BorderStyle, Bounds, Hsla, Path, PathBuilder, Pixels, Window, fill, point, px, size,
 };
 
-use aero::design::{self as d, rgb};
+use looseleaf::design::{self as d, rgb};
 
 use crate::editor::geometry::{Viewport, dist, point_at_fraction, tangent_at_fraction};
 use crate::editor::ink::{self, InkPaths};

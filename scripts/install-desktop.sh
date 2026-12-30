@@ -1,6 +1,6 @@
 #!/bin/sh
-# Install aero's user-local desktop integration without privileged operations.
-# Owned files: the aero binary, its two icons, its .desktop launcher, and its
+# Install Looseleaf's user-local desktop integration without privileged operations.
+# Owned files: the looseleaf binary, its two icons, its .desktop launcher, and its
 # third-party notices.
 set -eu
 umask 022
@@ -11,15 +11,15 @@ usage() {
   cat <<EOF
 Usage: $PROG [BINARY]
 
-Install aero into a user-local prefix (default: \$HOME/.local):
-  BINDIR/aero
-  DATADIR/applications/aero.desktop
-  DATADIR/icons/hicolor/scalable/apps/aero.svg
-  DATADIR/icons/hicolor/256x256/apps/aero.png
-  PREFIX/share/doc/aero/THIRD_PARTY_NOTICES.txt
+Install Looseleaf into a user-local prefix (default: \$HOME/.local):
+  BINDIR/looseleaf
+  DATADIR/applications/looseleaf.desktop
+  DATADIR/icons/hicolor/scalable/apps/looseleaf.svg
+  DATADIR/icons/hicolor/256x256/apps/looseleaf.png
+  PREFIX/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt
 
-BINARY is the built release executable. If omitted, AERO_BIN is used, or the
-script looks for target/release/aero.
+BINARY is the built release executable. If omitted, LOOSELEAF_BIN is used, or the
+script looks for target/release/looseleaf.
 (RELEASE_DIR overrides target/release; CARGO_TARGET_DIR is also honoured.)
 
 Environment:
@@ -28,16 +28,16 @@ Environment:
   DATADIR         Data directory (default: \$XDG_DATA_HOME or \$PREFIX/share)
   XDG_DATA_HOME   Data directory when DATADIR is unset
   DESTDIR         Optional staging root prepended to every installed path
-  AERO_BIN        Release executable to install (positional BINARY wins)
+  LOOSELEAF_BIN   Release executable to install (positional BINARY wins)
   RELEASE_DIR     Directory containing the release build
-  AERO_DESKTOP_UPDATES
+  LOOSELEAF_DESKTOP_UPDATES
                   1 opts a default user install into manual verified updates
                   (requires setfattr and user xattrs; disabled by default)
 
 Examples:
   cargo build --release && scripts/install-desktop.sh
-  scripts/install-desktop.sh target/release/aero
-  DESTDIR="\$PWD/pkg" PREFIX=/usr scripts/install-desktop.sh target/release/aero
+  scripts/install-desktop.sh target/release/looseleaf
+  DESTDIR="\$PWD/pkg" PREFIX=/usr scripts/install-desktop.sh target/release/looseleaf
   DESTDIR="\$PWD/pkg" PREFIX=/usr scripts/uninstall-desktop.sh
 
 No sudo is used. Relative PREFIX, BINDIR, DATADIR and XDG_DATA_HOME values are
@@ -128,12 +128,12 @@ fi
 # Resolve the repository and inputs this script is allowed to install.
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
-SVG_SRC="$REPO_ROOT/assets/aero.svg"
-PNG_SRC="$REPO_ROOT/assets/aero.png"
-DESKTOP_SRC="$REPO_ROOT/packaging/aero.desktop"
+SVG_SRC="$REPO_ROOT/assets/looseleaf.svg"
+PNG_SRC="$REPO_ROOT/assets/looseleaf.png"
+DESKTOP_SRC="$REPO_ROOT/packaging/looseleaf.desktop"
 NOTICES_SRC="$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt"
 
-BIN_SRC=${1:-${AERO_BIN:-}}
+BIN_SRC=${1:-${LOOSELEAF_BIN-${AERO_BIN:-}}}
 if [ -z "$BIN_SRC" ]; then
   if [ -n "${RELEASE_DIR:-}" ]; then
     RELEASE_DIR=${RELEASE_DIR%/}
@@ -142,12 +142,12 @@ if [ -z "$BIN_SRC" ]; then
   else
     RELEASE_DIR="$REPO_ROOT/target/release"
   fi
-  if [ -f "$RELEASE_DIR/aero" ] && [ -x "$RELEASE_DIR/aero" ]; then
-    BIN_SRC="$RELEASE_DIR/aero"
+  if [ -f "$RELEASE_DIR/looseleaf" ] && [ -x "$RELEASE_DIR/looseleaf" ]; then
+    BIN_SRC="$RELEASE_DIR/looseleaf"
   else
     printf '%s: error: no executable release binary found in %s\n' "$PROG" "$RELEASE_DIR" >&2
     printf 'Build it with "cargo build --release", or pass the binary explicitly:\n' >&2
-    printf '  %s /path/to/aero\n' "$PROG" >&2
+    printf '  %s /path/to/looseleaf\n' "$PROG" >&2
     exit 1
   fi
 fi
@@ -179,11 +179,11 @@ else
   DATA_DIR="$DEFAULT_DATA"
 fi
 DESTDIR_CLEAN=$(clean_destdir "${DESTDIR:-}")
-BIN_REL="${BIN_DIR#/}/aero"
-SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/aero.svg"
-PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/aero.png"
-DESKTOP_REL="${DATA_DIR#/}/applications/aero.desktop"
-NOTICES_REL="${PREFIX_DIR#/}/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+BIN_REL="${BIN_DIR#/}/looseleaf"
+SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/looseleaf.svg"
+PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/looseleaf.png"
+DESKTOP_REL="${DATA_DIR#/}/applications/looseleaf.desktop"
+NOTICES_REL="${PREFIX_DIR#/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 # Preflight before touching any destination.
 command -v install >/dev/null 2>&1 || die "the 'install' command is required"
@@ -196,19 +196,19 @@ command -v install >/dev/null 2>&1 || die "the 'install' command is required"
 
 # Only an explicit installer request can opt in a default user binary. Never
 # mark package-manager files, staged copies, symlinks or the source binary.
-case "${AERO_DESKTOP_UPDATES:-0}" in
+case "${LOOSELEAF_DESKTOP_UPDATES:-0}" in
   0) ;;
   1)
     [ -n "${HOME:-}" ] && [ -z "$DESTDIR_CLEAN" ] && [ "$PREFIX_DIR" = "$HOME/.local" ] && \
       [ "$BIN_DIR" = "$HOME/.local/bin" ] || die "desktop updates require a default user install"
     [ ! -L "$HOME" ] && [ ! -L "$PREFIX_DIR" ] && [ ! -L "$BIN_DIR" ] && \
-      [ ! -L "$BIN_DIR/aero" ] || die "desktop updates do not support symlinks"
-    if [ -e "$BIN_DIR/aero" ] && [ "$BIN_SRC" -ef "$BIN_DIR/aero" ]; then
+      [ ! -L "$BIN_DIR/looseleaf" ] || die "desktop updates do not support symlinks"
+    if [ -e "$BIN_DIR/looseleaf" ] && [ "$BIN_SRC" -ef "$BIN_DIR/looseleaf" ]; then
       die "desktop updates require a separate source binary"
     fi
     command -v setfattr >/dev/null 2>&1 || die "desktop updates require setfattr"
     ;;
-  *) die "AERO_DESKTOP_UPDATES must be 0 or 1" ;;
+  *) die "LOOSELEAF_DESKTOP_UPDATES must be 0 or 1" ;;
 esac
 
 # Resolve the staging root and reject any symlink component in destinations
@@ -229,11 +229,11 @@ if [ -n "$DESTDIR_CLEAN" ]; then
   check_staged_path "notices destination" "$NOTICES_REL"
 fi
 
-BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/aero"
-SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/aero.svg"
-PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/aero.png"
-DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/aero.desktop"
-NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/looseleaf"
+SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/looseleaf.svg"
+PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/looseleaf.png"
+DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/looseleaf.desktop"
+NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 # Create only the directories owned by this integration.
 install -d -m 0755 -- \
@@ -253,13 +253,13 @@ install -m 0644 -- "$PNG_SRC" "$PNG_DEST"
 install -m 0644 -- "$DESKTOP_SRC" "$DESKTOP_DEST"
 install -m 0644 -- "$NOTICES_SRC" "$NOTICES_DEST"
 
-if [ "${AERO_DESKTOP_UPDATES:-0}" = 1 ]; then
-  setfattr -n user.aero.desktop-updates -v github-stable-v1 -- "$BIN_DEST" || \
+if [ "${LOOSELEAF_DESKTOP_UPDATES:-0}" = 1 ]; then
+  setfattr -n user.looseleaf.desktop-updates -v github-stable-v1 -- "$BIN_DEST" || \
     die "installed without updates; the filesystem must support user extended attributes"
   printf 'Manual verified updates enabled for this desktop copy.\n'
 fi
 
-printf 'Installed aero desktop integration:\n'
+printf 'Installed Looseleaf desktop integration:\n'
 printf '  binary   %s -> %s\n' "$BIN_SRC" "$BIN_DEST"
 printf '  icon     %s\n' "$SVG_DEST"
 printf '  icon     %s\n' "$PNG_DEST"
@@ -271,7 +271,7 @@ if [ -n "$DESTDIR_CLEAN" ]; then
 else
   case ":${PATH:-}:" in
     *":$BIN_DIR:"*) ;;
-    *) printf 'Note: %s is not on PATH; add it so Exec=aero can find the app.\n' "$BIN_DIR" ;;
+    *) printf 'Note: %s is not on PATH; add it so Exec=looseleaf can find the app.\n' "$BIN_DIR" ;;
   esac
   printf 'The launcher may take a moment to appear in desktop menus.\n'
 fi

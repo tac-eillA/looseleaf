@@ -1,5 +1,5 @@
 //! Open each component through its parent descriptor. Neither the watched
-//! files nor the SQLite snapshot may resolve aliases outside Aero Data.
+//! files nor the SQLite snapshot may resolve aliases outside the reviewed data folder.
 
 use std::{
     fs::File,
@@ -18,7 +18,7 @@ use super::MAX_BYTES;
 pub(crate) fn validate_path(path: &str) -> Result<()> {
     ensure!(
         (1..=240).contains(&path.len()),
-        "Use a short, relative path in Aero Data."
+        "Use a short, relative path in the data folder."
     );
     for part in path.split('/') {
         let stem = part
@@ -38,7 +38,7 @@ pub(crate) fn validate_path(path: &str) -> Result<()> {
                 && !((stem.starts_with("COM") || stem.starts_with("LPT"))
                     && stem.len() == 4
                     && stem.as_bytes()[3].is_ascii_digit()),
-            "Use plain filenames in Aero Data, without hidden files or traversal."
+            "Use plain filenames in the data folder, without hidden files or traversal."
         );
     }
     Ok(())

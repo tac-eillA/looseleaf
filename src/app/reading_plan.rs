@@ -2,12 +2,12 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use aero::design as d;
 use gpui::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
+use looseleaf::design as d;
 
 use super::chrome::{self, button, col, modal_footer, modal_frame, modal_header, with_focus};
-use super::{AeroApp, state::Modal};
+use super::{LooseleafApp, state::Modal};
 use crate::icons::{UiIcon, icon};
 use crate::reading::Plan;
 use crate::skin::{self, Tone};
@@ -22,7 +22,7 @@ pub(super) struct ReadingDialog {
 }
 
 impl ReadingDialog {
-    pub(super) fn new(plan: Arc<Plan>, cx: &mut Context<AeroApp>) -> Self {
+    pub(super) fn new(plan: Arc<Plan>, cx: &mut Context<LooseleafApp>) -> Self {
         let stories = plan
             .stories
             .iter()
@@ -42,7 +42,7 @@ impl ReadingDialog {
         }
     }
 
-    pub(super) fn focus(&self, app: &AeroApp) -> Vec<FocusHandle> {
+    pub(super) fn focus(&self, app: &LooseleafApp) -> Vec<FocusHandle> {
         let mut handles = vec![app.focus_modal_close.clone()];
         handles.extend(self.stories.iter().flatten().cloned());
         handles.extend(self.papers.iter().cloned());
@@ -177,7 +177,7 @@ fn title_link(
         .child(icon(UiIcon::ExternalLink, 13., col(d::TERTIARY)))
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn render_reading_plan(
         &self,
         dialog: &ReadingDialog,

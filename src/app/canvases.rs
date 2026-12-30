@@ -12,10 +12,10 @@ use crate::graph::{Graph, NodeId};
 use crate::icons::{UiIcon, icon};
 use crate::rail::{Rail, RailDialogRequest, RailEvent};
 use crate::skin::{self, Tone};
-use aero::canvases::{Canvas, CanvasBook};
-use aero::design::{self as d, rgb};
+use looseleaf::canvases::{Canvas, CanvasBook};
+use looseleaf::design::{self as d, rgb};
 
-use super::AeroApp;
+use super::LooseleafApp;
 use super::canvas_ops::{
     CanvasMutationResult, CanvasOpGuard, CanvasOpPhase, CanvasOpRequest, CanvasState,
     CanvasWorkContext, CreateOutcome, CreateResult, DeleteOutcome, DeleteResult, DuplicateOutcome,
@@ -24,7 +24,7 @@ use super::canvas_ops::{
     needs_graph_flush, perform_graph_save, stale_canvas_completion,
 };
 use super::state::{GraphDoc, MainView};
-use super::ui::{self, AeroStyled as _};
+use super::ui::{self, LooseleafStyled as _};
 
 /// Result of applying the background graph-save phase to the app state.
 enum GraphSaveStatus {
@@ -51,7 +51,7 @@ enum RailCommand {
     Dialog(RailDialogRequest),
 }
 
-impl AeroApp {
+impl LooseleafApp {
     // -- Rail installation & sync -----------------------------------------
 
     /// (Re)create the rail entity for the currently loaded workspace book.
@@ -86,7 +86,7 @@ impl AeroApp {
     }
 
     /// Rail surface for the graph tab: the workspace rail when one exists, or
-    /// a compact choose-folder placeholder when aero has no workspace yet.
+    /// a compact choose-folder placeholder when Looseleaf has no workspace yet.
     pub(super) fn render_rail_area(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(rail) = self.rail.as_ref() {
             return rail.clone().into_any_element();
@@ -339,7 +339,7 @@ impl AeroApp {
 
     pub(super) fn restore_transfer(
         &mut self,
-        transfer: std::sync::Arc<aero::canvases::projects::Transfer>,
+        transfer: std::sync::Arc<looseleaf::canvases::projects::Transfer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1478,14 +1478,14 @@ pub(super) fn duplicate_named_canvas_with_report(
 mod tests {
     use super::{duplicate_named_canvas, pin_action_success_message};
     use crate::store::Store;
-    use aero::canvases::CanvasBook;
-    use aero::graph::Graph;
+    use looseleaf::canvases::CanvasBook;
+    use looseleaf::graph::Graph;
 
     fn setup() -> (tempfile::TempDir, tempfile::TempDir, Store, CanvasBook) {
         let data = tempfile::tempdir().expect("temp data");
         let workspace = tempfile::tempdir().expect("temp workspace");
         std::fs::create_dir_all(workspace.path().join("project")).expect("workspace dir");
-        let store = Store::open_at(data.path().join("aero")).expect("open store");
+        let store = Store::open_at(data.path().join("looseleaf")).expect("open store");
         let book = CanvasBook::open(&store, workspace.path()).expect("open book");
         (data, workspace, store, book)
     }
@@ -1536,7 +1536,7 @@ mod tests {
     ) {
         let data = tempfile::tempdir().expect("temp data");
         let workspace = tempfile::tempdir().expect("temp workspace");
-        let store = Store::open_at(data.path().join("aero")).expect("open store");
+        let store = Store::open_at(data.path().join("looseleaf")).expect("open store");
         let workspace_path = workspace.path().to_path_buf();
         (data, workspace, store, workspace_path)
     }

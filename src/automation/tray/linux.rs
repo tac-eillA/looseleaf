@@ -32,7 +32,7 @@ impl Tray {
         let available = Arc::new(AtomicBool::new(false));
         let status = available.clone();
         let _ = std::thread::Builder::new()
-            .name("aero-tray".into())
+            .name("looseleaf-tray".into())
             .spawn(move || {
                 let _ = serve(send, &status, stop);
                 status.store(false, Ordering::Relaxed);
@@ -96,10 +96,10 @@ pub(super) fn notify(message: &str) -> zbus::Result<()> {
             Some(NOTIFICATIONS),
             "Notify",
             &(
-                "Aero",
+                "Looseleaf",
                 0u32,
-                "aero",
-                "Aero",
+                "looseleaf",
+                "Looseleaf",
                 message,
                 Vec::<String>::new(),
                 Properties::new(),
@@ -120,12 +120,12 @@ impl Item {
 
     #[zbus(property)]
     fn id(&self) -> &str {
-        "aero"
+        "looseleaf"
     }
 
     #[zbus(property)]
     fn title(&self) -> &str {
-        "Aero"
+        "Looseleaf"
     }
 
     #[zbus(property)]
@@ -140,7 +140,7 @@ impl Item {
 
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        "aero"
+        "looseleaf"
     }
 
     #[zbus(property)]
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     #[ignore = "requires dbus-run-session for a private test desktop"]
     fn private_tray_session() -> anyhow::Result<()> {
-        const CHILD: &str = "AERO_TRAY_PRIVATE_SESSION";
+        const CHILD: &str = "LOOSELEAF_TRAY_PRIVATE_SESSION";
         if std::env::var_os(CHILD).is_none() {
             let temp = tempfile::tempdir()?;
             let config = temp.path().join("session.conf");

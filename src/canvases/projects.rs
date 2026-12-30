@@ -240,7 +240,8 @@ pub struct Transfer(pub Vec<(String, Graph)>);
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Archive<'a> {
-    aero_project: u32,
+    #[serde(alias = "aero_project")]
+    looseleaf_project: u32,
     #[serde(borrow)]
     canvases: Vec<Sheet<'a>>,
 }
@@ -259,7 +260,7 @@ impl Transfer {
             .context("Missing backup.")?;
         let doc: Archive = serde_json::from_slice(&raw).context("Invalid project backup")?;
         ensure!(
-            doc.aero_project == 1 && (1..=MAX_BOOK_CANVASES).contains(&doc.canvases.len()),
+            doc.looseleaf_project == 1 && (1..=MAX_BOOK_CANVASES).contains(&doc.canvases.len()),
             "Unsupported project backup."
         );
         let mut sheets = Vec::new();
@@ -275,7 +276,7 @@ impl CanvasBook {
     /// Export a consistent book under the same lock used by graph commits.
     /// The frontmost editor can have fresher changes than its disk slot.
     pub fn export_project(&self, current: &Graph, destination: &Path) -> Result<()> {
-        let mut output = br#"{"aero_project":1,"canvases":["#.to_vec();
+        let mut output = br#"{"looseleaf_project":1,"canvases":["#.to_vec();
         {
             let _lock = self.lock_for_update()?;
             for canvas in &self.canvases {
@@ -473,7 +474,15 @@ mod tests {
         book.export_project(&Graph::starter(), &output).unwrap();
         let text = fs::read_to_string(&output).unwrap();
         assert!(!text.contains("private-value"));
+        assert!(text.contains("\"looseleaf_project\":1"));
+        let legacy = dir.path().join("legacy.json");
+        fs::write(
+            &legacy,
+            text.replacen("looseleaf_project", "aero_project", 1),
+        )
+        .unwrap();
         let transfer = Transfer::load(&output).unwrap();
+        assert_eq!(Transfer::load(&legacy).unwrap().0, transfer.0);
         assert_eq!(transfer.0[0].1, Graph::starter());
         assert_eq!(transfer.0[1].1, Graph::new());
         let report = book.import_project(&transfer).unwrap();
@@ -494,7 +503,7 @@ mod tests {
         assert_eq!(inventory(&store, ws.path()).unwrap().len(), 4);
         fs::write(
             &output,
-            text.replace("\"aero_project\":1", "\"aero_project\":9"),
+            text.replace("\"looseleaf_project\":1", "\"looseleaf_project\":9"),
         )
         .unwrap();
         assert!(Transfer::load(&output).is_err());

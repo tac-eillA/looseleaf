@@ -4,7 +4,7 @@ use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
 use chrome::{button, col, hint};
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
-use ui::AeroStyled as _;
+use ui::LooseleafStyled as _;
 
 use hub::{caption as secondary, navigation_row as row, section_title as heading};
 
@@ -14,7 +14,7 @@ fn action(
     glyph: UiIcon,
     tone: Tone,
     target: HubAction,
-    cx: &Context<AeroApp>,
+    cx: &Context<LooseleafApp>,
 ) -> Stateful<Div> {
     button(id, name, Some((glyph, false)), tone, true, 32.)
         .tab_index(0)
@@ -121,7 +121,7 @@ fn schematic(graph: &Graph) -> impl IntoElement {
     .size_full()
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn render_home(
         &mut self,
         window: &mut Window,

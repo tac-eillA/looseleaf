@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use aero::canvases::{
+use anyhow::{Context as _, Result, anyhow};
+use looseleaf::canvases::{
     CanvasGraph, GraphCommit, GraphCommitError, GraphCommitSnapshot, GraphRevision,
     read_graph_revision,
 };
-pub use aero::canvases::{GraphSaveError, GraphSaveReport, write_graph_file_checked};
-use anyhow::{Context as _, Result, anyhow};
+pub use looseleaf::canvases::{GraphSaveError, GraphSaveReport, write_graph_file_checked};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{LocalConfig, Model, Source};
@@ -568,7 +568,7 @@ fn commit_local_prepared(
         .with_context(|| format!("inspect local draft {}", path.display()))?;
     if current != state.expected {
         return Ok(LocalWriteResult::Conflict(format!(
-            "the local draft at {} was changed by another aero window or process since this document was opened; local edits were kept and the file was not overwritten. Use Save As to keep a copy.",
+            "the local draft at {} was changed by another Looseleaf window or process since this document was opened; local edits were kept and the file was not overwritten. Use Save As to keep a copy.",
             path.display()
         )));
     }
@@ -921,13 +921,13 @@ impl SaveCopyGuard {
     ) -> std::result::Result<(), GraphSaveError> {
         let Some(frozen) = self.authority.as_ref() else {
             return Err(GraphSaveError::uncommitted(format!(
-                "{} is inside aero's managed local data, but this Save As copy was started without that document authority. Nothing was overwritten; choose a different file instead.",
+                "{} is inside Looseleaf's managed local data, but this Save As copy was started without that document authority. Nothing was overwritten; choose a different file instead.",
                 path.display()
             )));
         };
         if !same_file_path(frozen.path(), path) {
             return Err(GraphSaveError::uncommitted(format!(
-                "{} is inside aero's managed local data for another canvas or state file. Save As cannot overwrite or recreate managed aero data; choose a different file instead.",
+                "{} is inside Looseleaf's managed local data for another canvas or state file. Save As cannot overwrite or recreate managed Looseleaf data; choose a different file instead.",
                 path.display()
             )));
         }
@@ -939,13 +939,13 @@ impl SaveCopyGuard {
         }
         let Some(current) = gate.authority.as_ref() else {
             return Err(GraphSaveError::uncommitted(format!(
-                "{} was a managed aero save slot, but that document is no longer active. Nothing was overwritten; save the copy to a different file instead.",
+                "{} was a managed Looseleaf save slot, but that document is no longer active. Nothing was overwritten; save the copy to a different file instead.",
                 path.display()
             )));
         };
         if !frozen.matches_current(current) {
             return Err(GraphSaveError::uncommitted(format!(
-                "{} is still a managed aero save slot for another document or revision. Save As cannot overwrite it; choose a different file instead.",
+                "{} is still a managed Looseleaf save slot for another document or revision. Save As cannot overwrite it; choose a different file instead.",
                 path.display()
             )));
         }
@@ -1053,7 +1053,7 @@ impl SaveCopyGuard {
                 }
             }
             None => Err(GraphSaveError::uncommitted(format!(
-                "{} is inside aero's managed local data, but this Save As copy was started without that document authority. Nothing was overwritten; choose a different file instead.",
+                "{} is inside Looseleaf's managed local data, but this Save As copy was started without that document authority. Nothing was overwritten; choose a different file instead.",
                 path.display()
             ))),
         }
@@ -1604,7 +1604,7 @@ mod tests {
     #[test]
     fn workspace_authority_gate_keeps_conflicting_local_edits_and_allows_save_copy() {
         use crate::store::Store;
-        use aero::canvases::CanvasBook;
+        use looseleaf::canvases::CanvasBook;
 
         let data = tempfile::tempdir().expect("data dir");
         let workspace = tempfile::tempdir().expect("workspace dir");
@@ -1764,7 +1764,8 @@ mod tests {
         let data = tempfile::tempdir().expect("data dir");
         let workspace = tempfile::tempdir().expect("workspace dir");
         let store = Store::open_at(data.path()).expect("open store");
-        let book = aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+        let book =
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let handle = book
             .open_canvas_graph(book.active_id())
             .expect("load handle")
@@ -1859,7 +1860,8 @@ mod tests {
         let data = tempfile::tempdir().expect("data dir");
         let workspace = tempfile::tempdir().expect("workspace dir");
         let store = Store::open_at(data.path()).expect("open store");
-        let book = aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+        let book =
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let handle = book
             .open_canvas_graph(book.active_id())
             .expect("load handle")
@@ -1912,7 +1914,8 @@ mod tests {
         let workspace = tempfile::tempdir().expect("workspace dir");
         let aliases = tempfile::tempdir().expect("alias dir");
         let store = Store::open_at(data.path()).expect("open store");
-        let book = aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+        let book =
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let handle = book
             .open_canvas_graph(book.active_id())
             .expect("load handle")
@@ -2046,7 +2049,8 @@ mod tests {
         let data = tempfile::tempdir().expect("data dir");
         let workspace = tempfile::tempdir().expect("workspace dir");
         let store = Store::open_at(data.path()).expect("open store");
-        let book = aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+        let book =
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let handle = book
             .open_canvas_graph(book.active_id())
             .expect("load handle")
@@ -2091,7 +2095,7 @@ mod tests {
         let outside = tempfile::tempdir().expect("outside dir");
         let store = Store::open_at(data.path()).expect("open store");
         let mut book =
-            aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let active_id = book.active_id();
         let active_path = book.active_path();
         let metadata_path = active_path.parent().unwrap().join("canvases.json");
@@ -2183,7 +2187,7 @@ mod tests {
         let workspace = tempfile::tempdir().expect("workspace dir");
         let store = Store::open_at(data.path()).expect("open store");
         let mut book =
-            aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let first = book.active_id();
         let legacy_path = book.canvas_path(first).expect("legacy path");
         let second = book.create_canvas("Second").expect("second");
@@ -2272,7 +2276,7 @@ mod tests {
         let outside = tempfile::tempdir().expect("outside dir");
         let store = Store::open_at(data.path()).expect("open store");
         let mut book =
-            aero::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
+            looseleaf::canvases::CanvasBook::open(&store, workspace.path()).expect("open book");
         let active_id = book.active_id();
         let active_path = book.active_path();
         let workspace_dir = active_path.parent().unwrap().to_path_buf();

@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use aero::agent::CancellationHandle;
-use aero::proposal;
-use aero::recording::{self, Clip, Recording};
-use aero::speech::{SpeechModel, SpeechSettings};
-use aero::store::Store;
+use looseleaf::agent::CancellationHandle;
+use looseleaf::proposal;
+use looseleaf::recording::{self, Clip, Recording};
+use looseleaf::speech::{SpeechModel, SpeechSettings};
+use looseleaf::store::Store;
 
 use crate::agent::{self, LocalConfig, Model};
 use crate::graph::Graph;
@@ -223,7 +223,7 @@ pub fn shutdown_jobs_for_exit(timeout: Duration, permanent: bool) -> bool {
 /// letting real exit join the cleanup before the process goes away. If the
 /// thread cannot be spawned the recording is dropped here as a fallback.
 pub fn cancel_recording_async(recording: Recording) {
-    let _ = spawn_tracked("aero-dictate-cancel", None, move || recording.cancel());
+    let _ = spawn_tracked("looseleaf-dictate-cancel", None, move || recording.cancel());
 }
 
 pub struct StartedMic {
@@ -236,7 +236,7 @@ pub fn spawn_mic_start(
     suppress_noise: bool,
     stream: bool,
 ) -> std::io::Result<JobSlot<anyhow::Result<StartedMic>>> {
-    spawn_job("aero-dictate-mic-start", move |cancel| {
+    spawn_job("looseleaf-dictate-mic-start", move |cancel| {
         if cancel.load(Ordering::SeqCst) {
             anyhow::bail!("cancelled");
         }
@@ -251,7 +251,7 @@ pub fn spawn_mic_start(
 }
 
 pub fn spawn_mic_stop(recording: Recording) -> std::io::Result<JobSlot<anyhow::Result<Clip>>> {
-    spawn_job("aero-dictate-mic-stop", move |cancel| {
+    spawn_job("looseleaf-dictate-mic-stop", move |cancel| {
         if cancel.load(Ordering::SeqCst) {
             recording.cancel();
             anyhow::bail!("cancelled");
@@ -269,8 +269,8 @@ pub fn spawn_mic_stop(recording: Recording) -> std::io::Result<JobSlot<anyhow::R
 /// Validate an imported WAV with the speech module's own validator (canonical
 /// 16 kHz mono 16-bit PCM, truncation rejected) and return its duration.
 pub fn spawn_wav_inspect(path: PathBuf) -> std::io::Result<JobSlot<Result<WavInfo, String>>> {
-    spawn_job("aero-dictate-wav", move |_cancel| {
-        aero::speech::wav_duration(&path)
+    spawn_job("looseleaf-dictate-wav", move |_cancel| {
+        looseleaf::speech::wav_duration(&path)
             .map(|duration| WavInfo {
                 duration_secs: duration.as_secs_f64(),
             })
@@ -294,7 +294,7 @@ pub fn spawn_speech_status(
     save: bool,
 ) -> io::Result<SpeechStatusJob> {
     let (tx, selection) = mpsc::channel();
-    let result = spawn_job("aero-dictate-speech-status", move |cancel| {
+    let result = spawn_job("looseleaf-dictate-speech-status", move |cancel| {
         let mut warning = None;
         let settings = selected.unwrap_or_else(|| {
             let loaded = store.as_ref().map(Store::load_speech_settings).transpose();
@@ -324,7 +324,7 @@ pub fn spawn_speech_status(
 }
 
 pub fn spawn_speech_provision(settings: SpeechSettings) -> io::Result<JobSlot<Result<(), String>>> {
-    spawn_job("aero-dictate-speech-install", move |cancel| {
+    spawn_job("looseleaf-dictate-speech-install", move |cancel| {
         settings.install(&cancel).map_err(|err| format!("{err:#}"))
     })
 }
@@ -341,7 +341,7 @@ impl LiveJob {
         let (finish, rx) = mpsc::sync_channel(1);
         let preview = Arc::new(Mutex::new(None));
         let latest = Arc::clone(&preview);
-        let job = spawn_job("aero-dictate-stream", move |cancel| {
+        let job = spawn_job("looseleaf-dictate-stream", move |cancel| {
             settings
                 .live(pcm, rx, &cancel, |text| {
                     // One overwriteable snapshot, never a backlog of partial text.
@@ -374,7 +374,7 @@ pub fn spawn_transcribe(
     path: PathBuf,
     owner: Option<Arc<Clip>>,
 ) -> io::Result<JobSlot<Result<String, String>>> {
-    spawn_job("aero-dictate-transcribe", move |cancel| {
+    spawn_job("looseleaf-dictate-transcribe", move |cancel| {
         let result = settings.transcribe(&path, &cancel);
         // Keep the validated, temporary recording alive until the decoder returns.
         drop(owner);
@@ -429,7 +429,7 @@ pub fn spawn_proposal(
     let worker_cancel = cancel_handle.clone();
     let worker_transcript = transcript.clone();
     spawn_tracked_with_handle(
-        "aero-dictate-proposal",
+        "looseleaf-dictate-proposal",
         Some(Arc::clone(&cancel)),
         Some(cancel_handle.clone()),
         move || run_proposal(worker_transcript, model, local, flag, worker_cancel, tx),
@@ -496,7 +496,7 @@ fn run_proposal(
                     let _ = tx.send(ProposalMessage::Done(Err(Failure {
                         title: "The model reply was too large",
                         message: format!(
-                            "The reply exceeded {} KiB, so aero stopped the run immediately and nothing was applied. Retry, or make the transcript more specific.",
+                            "The reply exceeded {} KiB, so Looseleaf stopped the run immediately and nothing was applied. Retry, or make the transcript more specific.",
                             logic::MAX_REPLY_BYTES / 1024
                         ),
                         detail: Some(format!(
@@ -643,7 +643,7 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         let observed_cancel = Arc::new(AtomicBool::new(false));
         let worker_observed = Arc::clone(&observed_cancel);
-        let slot = spawn_job("aero-test-sleeping-job", move |cancel| {
+        let slot = spawn_job("looseleaf-test-sleeping-job", move |cancel| {
             loop {
                 if cancel.load(Ordering::SeqCst) {
                     worker_observed.store(true, Ordering::SeqCst);
@@ -667,7 +667,7 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         let finished_late = Arc::new(AtomicBool::new(false));
         let worker_flag = Arc::clone(&finished_late);
-        let slot = spawn_job("aero-test-slow-job", move |_cancel| {
+        let slot = spawn_job("looseleaf-test-slow-job", move |_cancel| {
             thread::sleep(Duration::from_millis(400));
             worker_flag.store(true, Ordering::SeqCst);
         })
@@ -682,7 +682,7 @@ mod tests {
 
         // The spawn gate reopens for a close attempt that did not exit, and
         // the slow job remains tracked for the next drain.
-        let after = spawn_job("aero-test-after-drain", |_| 42).unwrap();
+        let after = spawn_job("looseleaf-test-after-drain", |_| 42).unwrap();
         assert_eq!(after.rx.recv_timeout(Duration::from_secs(1)).unwrap(), 42);
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -702,7 +702,7 @@ mod tests {
         let worker_handle = handle.clone();
         let observed = handle.clone();
         spawn_tracked_with_handle(
-            "aero-test-shared-handle-job",
+            "looseleaf-test-shared-handle-job",
             Some(cancel),
             Some(handle),
             move || {
@@ -764,15 +764,15 @@ mod tests {
         fs::write(&fixture, body).unwrap();
         fs::write(
             &script,
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'aero-fake-pi 0.0.1'; exit 0; fi\ncat \"${0}.fixture\"\n",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'looseleaf-fake-pi 0.0.1'; exit 0; fi\ncat \"${0}.fixture\"\n",
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-        let _env = EnvGuard::set("AERO_PI_CLI", &script);
+        let _env = EnvGuard::set("LOOSELEAF_PI_CLI", &script);
 
         let model = Model {
             source: agent::Source::Pi,
-            id: "aero-fake/fake-vision".to_string(),
+            id: "looseleaf-fake/fake-vision".to_string(),
             label: "Fake Pi model".to_string(),
         };
         let local = LocalConfig {

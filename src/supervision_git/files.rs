@@ -121,12 +121,14 @@ fn excluded(name: &OsStr) -> bool {
             | "node_modules"
             | "target"
             | "dist"
+            | "looseleaf data"
             | "aero data"
             | ".env"
             | ".ssh"
             | ".netrc"
             | ".npmrc"
     ) || name.starts_with(".env.")
+        || name.starts_with(".looseleaf-restore-")
         || name.starts_with(".aero-restore-")
 }
 
@@ -229,7 +231,7 @@ pub(super) fn restore(root: &Path, expected_root: Identity, change: &super::Chan
             "Path is no longer absent. Your later edits were kept."
         );
     }
-    let staged = format!(".aero-restore-{}", Uuid::new_v4());
+    let staged = format!(".looseleaf-restore-{}", Uuid::new_v4());
     if let Some(before) = &change.before {
         stage(&dir, &staged, before)?;
     }
@@ -241,7 +243,7 @@ pub(super) fn restore(root: &Path, expected_root: Identity, change: &super::Chan
 }
 
 fn replace(dir: &Dir, leaf: &OsStr, staged: &str, change: &super::Change) -> Result<()> {
-    let backup = format!(".aero-restore-{}", Uuid::new_v4());
+    let backup = format!(".looseleaf-restore-{}", Uuid::new_v4());
     let publish = || -> Result<()> {
         if change.before.is_some() {
             // Atomic no-clobber publication, including a previously deleted file.

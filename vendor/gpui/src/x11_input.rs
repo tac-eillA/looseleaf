@@ -1,7 +1,7 @@
 //! Minimal observation hook for XInput2 pointer events delivered by GPUI's
 //! X11 backend.
 //!
-//! aero uses this compatibility hook to annotate GPUI's own X11 mouse events
+//! Looseleaf uses this compatibility hook to annotate GPUI's own X11 mouse events
 //! with native tablet pressure/eraser state on the foreground thread, in the
 //! exact order the events are delivered. It observes only events GPUI already
 //! selected on its own window (no global input, grab, or extra event

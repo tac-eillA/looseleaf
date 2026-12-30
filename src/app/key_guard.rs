@@ -4,7 +4,7 @@
 //! Enter/Space key-up without checking that the matching key-down happened on
 //! that same element. If focus moves while the key is held (Tab, click, modal
 //! open, window deactivation, view switch), releasing the key would activate
-//! the newly focused control. [`AeroApp`](super::AeroApp) installs this guard
+//! the newly focused control. [`LooseleafApp`](super::LooseleafApp) installs this guard
 //! at the app root: a key-up activation is allowed through only when a fresh,
 //! non-repeated key-down for the same key was observed on the same focused
 //! control, with no intervening focus change, overlay change, window

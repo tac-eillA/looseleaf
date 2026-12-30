@@ -3,18 +3,18 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aero::design::{self as d, rgb};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{Input, InputState};
+use looseleaf::design::{self as d, rgb};
 
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
 
 use super::persist;
 use super::state::*;
-use super::{AeroApp, Hub};
+use super::{Hub, LooseleafApp};
 
 /// Overlay border shared by menus, banners and dialogs.
 pub(super) const OVERLAY_BORDER: u32 = d::LINE;
@@ -111,7 +111,7 @@ pub(super) fn model_description(source: &str, label: &str) -> String {
 }
 
 /// Font-family helpers matching the platform UI and mono families.
-pub(super) trait AeroFont: Styled + Sized {
+pub(super) trait LooseleafFont: Styled + Sized {
     fn mono(self, cx: &App) -> Self {
         self.font_family(cx.theme().mono_font_family.clone())
     }
@@ -121,7 +121,7 @@ pub(super) trait AeroFont: Styled + Sized {
     }
 }
 
-impl<T: Styled> AeroFont for T {}
+impl<T: Styled> LooseleafFont for T {}
 
 struct FlatPalette {
     bg: Option<Hsla>,
@@ -432,7 +432,7 @@ fn workspace_menu_controls_contain(bounds: &Bounds<Pixels>, position: Point<Pixe
         && position.x <= button_right
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn render_header(
         &self,
         window: &Window,
@@ -1328,7 +1328,7 @@ impl AeroApp {
             BannerKind::Error => (d::DANGER, UiIcon::Warning),
         };
         let card = div()
-            .id("aero-banner")
+            .id("looseleaf-banner")
             .flex()
             .min_w(px(280.))
             .max_w(px(720.))
@@ -1376,7 +1376,7 @@ impl AeroApp {
 
         Some(
             div()
-                .id("aero-banner-layer")
+                .id("looseleaf-banner-layer")
                 .absolute()
                 // Leave Ask, Build and Send accessible after a run. A new
                 // notification should never cover the next message's controls.
@@ -1437,7 +1437,7 @@ impl AeroApp {
                                     .text_size(px(12.5))
                                     .line_height(px(19.))
                                     .text_color(col(d::TEXT))
-                                    .child("aero keeps its settings, chats, workspace memory and graphs in a private local data folder. It could not be opened, so nothing can be saved yet."),
+                                    .child("Looseleaf keeps its settings, chats, workspace memory and graphs in a private local data folder. It could not be opened, so nothing can be saved yet."),
                             )
                             .child(
                                 div()
@@ -1493,41 +1493,9 @@ impl AeroApp {
     }
 }
 
-/// A small version of the launcher's ring and detached terminal.
-pub(super) fn brand_mark() -> Div {
-    div()
-        .relative()
-        .flex_none()
-        .size(px(22.))
-        .child(
-            div()
-                .absolute()
-                .top(px(3.))
-                .left_0()
-                .size(px(16.))
-                .rounded_full()
-                .border_4()
-                .border_color(col(d::ACCENT_FILL)),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(3.))
-                .right(px(1.))
-                .w(px(4.))
-                .h(px(10.))
-                .rounded_full()
-                .bg(col(d::ACCENT_FILL)),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom(px(3.))
-                .right_0()
-                .size(px(5.))
-                .rounded_full()
-                .bg(col(d::ACCENT_FILL)),
-        )
+/// Monochrome version of the launcher's loose sheets.
+pub(super) fn brand_mark() -> Svg {
+    icon(UiIcon::Brand, 22., col(d::ACCENT_FILL))
 }
 
 pub(super) fn hint(
@@ -1575,8 +1543,8 @@ mod tests {
         workspace_menu_controls_contain,
     };
     use crate::skin::Tone;
-    use aero::design as d;
     use gpui::{point, px, size};
+    use looseleaf::design as d;
 
     #[test]
     fn default_model_labels_match_across_discovery_and_pins() {

@@ -1,7 +1,7 @@
-//! Local persistence for aero.
+//! Local persistence for Looseleaf.
 //!
 //! Every piece of state lives in a private app-data directory
-//! (`dirs::data_local_dir()/aero` by default), never in the selected workspace:
+//! (`dirs::data_local_dir()/looseleaf` by default), never in the selected workspace:
 //!
 //! ```text
 //! <root>/settings.json
@@ -88,7 +88,7 @@ impl ConversationLimits {
     }
 }
 
-const APP_DIR: &str = "aero";
+const APP_DIR: &str = "looseleaf";
 const SETTINGS_FILE: &str = "settings.json";
 const APPEARANCE_FILE: &str = "appearance.json";
 const MAX_APPEARANCE_BYTES: usize = 64;
@@ -96,6 +96,7 @@ const WORKSPACES_DIR: &str = "workspaces";
 const CONVERSATIONS_DIR: &str = "conversations";
 const MEMORY_FILE: &str = "memory.md";
 const GRAPH_FILE: &str = "graph.json";
+// Older processes can still have the same workspace open during an upgrade.
 const WORKSPACE_LOCK_FILE: &str = ".aero-store.lock";
 const LOCK_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
 const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -499,19 +500,38 @@ impl AgentContext {
     }
 }
 
-/// Handle to aero's private local state directory.
+/// Handle to Looseleaf's private local state directory.
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
     limits: ConversationLimits,
 }
 
+/// Resolve one root for both the store and downloaded speech models. Keep an
+/// existing Aero profile in place, without copying or merging private data.
+pub fn default_root() -> Result<PathBuf> {
+    let data =
+        dirs::data_local_dir().ok_or_else(|| anyhow!("local app data directory is unavailable"))?;
+    profile_root(&data)
+}
+
+fn profile_root(data: &Path) -> Result<PathBuf> {
+    for name in [APP_DIR, "aero"] {
+        let path = data.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(err).with_context(|| format!("inspect {}", path.display())),
+            Ok(_) if disk::is_owned_real_dir(&path) => return Ok(path),
+            Ok(_) => bail!("Invalid private app data folder at {}", path.display()),
+        }
+    }
+    Ok(data.join(APP_DIR))
+}
+
 impl Store {
-    /// Open the default store at `dirs::data_local_dir()/aero`.
+    /// Open the current profile, creating a Looseleaf profile on first use.
     pub fn open() -> Result<Self> {
-        let data = dirs::data_local_dir()
-            .ok_or_else(|| anyhow!("local app data directory is unavailable"))?;
-        Self::open_at(data.join(APP_DIR))
+        Self::open_at(default_root()?)
     }
 
     /// Open a store at an explicit app-data root (used by tests and portable setups).
@@ -935,7 +955,7 @@ impl Store {
             Uuid::new_v4()
         ));
         let mut text = String::from(
-            "aero recovered an exceptional unsaved chat turn.\nThis copy preserves the exact text; nothing was truncated.\n\n",
+            "Looseleaf recovered an exceptional unsaved chat turn.\nThis copy preserves the exact text; nothing was truncated.\n\n",
         );
         for (index, entry) in entries.iter().enumerate() {
             text.push_str(&format!(
@@ -2419,6 +2439,28 @@ mod tests {
     use std::collections::HashSet;
     use tempfile::tempdir;
 
+    #[test]
+    fn existing_profile_is_used_in_place_until_a_looseleaf_profile_exists() {
+        let data = tempdir().unwrap();
+        let current = data.path().join("looseleaf");
+        let legacy = data.path().join("aero");
+        assert_eq!(profile_root(data.path()).unwrap(), current);
+        let old = Store::open_at(&legacy).unwrap();
+        old.save_appearance(Appearance::Dark).unwrap();
+        let reopened = Store::open_at(profile_root(data.path()).unwrap()).unwrap();
+        assert_eq!(reopened.root(), old.root());
+        assert_eq!(reopened.load_appearance().unwrap(), Appearance::Dark);
+        assert!(!current.exists());
+
+        // Never fall through to a different profile if the new one is damaged.
+        fs::write(&current, b"invalid").unwrap();
+        assert!(profile_root(data.path()).is_err());
+        fs::remove_file(&current).unwrap();
+        Store::open_at(&current).unwrap();
+        assert_eq!(profile_root(data.path()).unwrap(), current);
+        assert_eq!(old.load_appearance().unwrap(), Appearance::Dark);
+    }
+
     fn setup() -> (tempfile::TempDir, tempfile::TempDir, Store) {
         let data = tempdir().unwrap();
         let workspace = tempdir().unwrap();
@@ -2431,7 +2473,7 @@ mod tests {
         let (dir, _, store) = setup();
         let mut options = store.load_voice_preferences().unwrap();
         assert_eq!(options, crate::speech::VoicePreferences::default());
-        options.vocabulary = "arrow=Aero".into();
+        options.vocabulary = "loose leaf=Looseleaf".into();
         options.suppress_noise = true;
         store.save_voice_preferences(&options).unwrap();
         assert_eq!(
@@ -2446,7 +2488,7 @@ mod tests {
         assert!(store.save_voice_preferences(&options).is_err());
         assert_eq!(
             store.load_voice_preferences().unwrap().vocabulary,
-            "arrow=Aero"
+            "loose leaf=Looseleaf"
         );
     }
 
@@ -2572,7 +2614,7 @@ mod tests {
         assert!(defaults.last_workspace.is_none());
 
         let settings = Settings {
-            last_workspace: Some("/tmp/aero-project".into()),
+            last_workspace: Some("/tmp/looseleaf-project".into()),
             source: "local".into(),
             model: "qwen3-coder".into(),
             base_url: "http://localhost:8080/v1".into(),
@@ -2605,7 +2647,7 @@ mod tests {
     fn settings_never_store_credentials() {
         let (_data, _workspace, store) = setup();
         let valid = Settings {
-            last_workspace: Some("/tmp/aero-project".into()),
+            last_workspace: Some("/tmp/looseleaf-project".into()),
             source: "local".into(),
             model: "qwen3-coder".into(),
             api_key_env: Some("OPENAI_API_KEY".into()),
@@ -3270,7 +3312,7 @@ mod tests {
 
         let data = tempdir().unwrap();
         let workspace = tempdir().unwrap();
-        let root = data.path().join("nested").join("aero");
+        let root = data.path().join("nested").join("looseleaf");
         let store = Store::open_at(&root).unwrap();
         store.save_settings(&Settings::default()).unwrap();
         store.save_memory(workspace.path(), "memory").unwrap();
@@ -3718,7 +3760,7 @@ mod tests {
         let data = tempdir().unwrap();
         let workspace = tempdir().unwrap();
         let ws = workspace.path();
-        let root = data.path().join("aero");
+        let root = data.path().join("looseleaf");
         let workspaces = root.join(WORKSPACES_DIR);
         let identity = disk::workspace_identity_path(ws).unwrap();
         let workspace_dir = workspaces.join(workspace_key(&identity));
@@ -3800,7 +3842,7 @@ mod tests {
         let external_secret = external.path().join("secret.json");
         fs::write(&external_secret, b"{\"source\":\"local\"}").unwrap();
         set_mode(&external_secret, 0o644);
-        let root = data.path().join("aero-symlink-file");
+        let root = data.path().join("looseleaf-symlink-file");
         fs::create_dir(&root).unwrap();
         symlink(&external_secret, root.join(SETTINGS_FILE)).unwrap();
         let store = Store::open_at(&root).unwrap();
@@ -3817,7 +3859,7 @@ mod tests {
         let hard_external = external.path().join("hard-secret.json");
         fs::write(&hard_external, b"{\"source\":\"local\"}").unwrap();
         set_mode(&hard_external, 0o644);
-        let hard_root = data.path().join("aero-hardlink");
+        let hard_root = data.path().join("looseleaf-hardlink");
         fs::create_dir(&hard_root).unwrap();
         fs::hard_link(&hard_external, hard_root.join(SETTINGS_FILE)).unwrap();
         let hard_store = Store::open_at(&hard_root).unwrap();
@@ -3831,14 +3873,14 @@ mod tests {
         let shared_dir = external.path().join("shared-dir");
         fs::create_dir(&shared_dir).unwrap();
         set_mode(&shared_dir, 0o755);
-        let root_link = data.path().join("aero-root-link");
+        let root_link = data.path().join("looseleaf-root-link");
         symlink(&shared_dir, &root_link).unwrap();
         let error = Store::open_at(&root_link).unwrap_err();
         let message = format!("{error:#}");
         assert!(message.contains("symlink"), "{message}");
         assert_eq!(unix_mode(&shared_dir), 0o755);
 
-        let linked_root = data.path().join("aero-linked-workspaces");
+        let linked_root = data.path().join("looseleaf-linked-workspaces");
         fs::create_dir(&linked_root).unwrap();
         let outside_workspaces = external.path().join("outside-workspaces");
         fs::create_dir(&outside_workspaces).unwrap();
@@ -3857,7 +3899,7 @@ mod tests {
         assert!(outside_workspaces.read_dir().unwrap().next().is_none());
 
         // FIFO state paths must fail promptly and never block or be replaced.
-        let fifo_root = data.path().join("aero-fifo");
+        let fifo_root = data.path().join("looseleaf-fifo");
         fs::create_dir(&fifo_root).unwrap();
         let fifo_store = Store::open_at(&fifo_root).unwrap();
         let settings_fifo = fifo_root.join(SETTINGS_FILE);

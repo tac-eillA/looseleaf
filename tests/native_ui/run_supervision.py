@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise review, checkpoint and rollback in Aero with a disposable Git worktree."""
+"""Exercise review, checkpoint and rollback in Looseleaf with a disposable Git worktree."""
 import argparse
 import json
 import os
@@ -23,21 +23,21 @@ class SupervisionSmoke(DebuggerSmoke):
 
     def git(self, *args):
         return subprocess.check_output(
-            [self.app_env["AERO_GIT_CLI"], *args], env=self.app_env,
+            [self.app_env["LOOSELEAF_GIT_CLI"], *args], env=self.app_env,
             cwd=self.workspace, text=True, stderr=subprocess.STDOUT)
 
     def prepare(self):
         self.build_fixture_env()
         self.start_xvfb()
         self.set_stage("prepare")
-        self.app_env["AERO_GIT_CLI"] = shutil.which("git")
+        self.app_env["LOOSELEAF_GIT_CLI"] = shutil.which("git")
         self.git("init", "-b", "fixture")
         self.target = self.workspace / "story.txt"
         self.unrelated = self.workspace / "draft.txt"
         self.target.write_text("Initial draft\n")
         self.unrelated.write_text("Unrelated\n")
         self.git("add", ".")
-        self.git("-c", "user.name=Aero fixture", "-c", "user.email=fixture@example.invalid",
+        self.git("-c", "user.name=Looseleaf fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-m", "First draft")
         self.unrelated.write_text("Staged work\n")
         self.git("add", "draft.txt")
@@ -45,7 +45,7 @@ class SupervisionSmoke(DebuggerSmoke):
         self.unrelated.write_text("Unstaged work\n")
         self.index = self.git("ls-files", "--stage")
         self.gate = self.sandbox / "finish"
-        settings = self.xdg_data / "aero" / "settings.json"
+        settings = self.xdg_data / "looseleaf" / "settings.json"
         settings.write_text(json.dumps(dict(self.read_json(settings), guidance="Keep every draft")))
         # Specialize the private launcher, leaving the default fixture fail-closed.
         source = self.fake_pi.read_text()
@@ -56,7 +56,7 @@ class SupervisionSmoke(DebuggerSmoke):
         from pathlib import Path
         import time
         record.update(kind="build", prompt=prompt)
-        append_log(os.environ["AERO_FAKE_PI_LOG"], record)
+        append_log(os.environ["LOOSELEAF_FAKE_PI_LOG"], record)
         assert "read,bash,edit,write,grep,find,ls" in argv
         emit({{"type":"tool_execution_start", "toolName":"read", "args":{{"path":"story.txt"}}}})
         Path("story.txt").write_text("Revised paragraph\\n")
@@ -83,12 +83,12 @@ class SupervisionSmoke(DebuggerSmoke):
         self.expect_screen("model-routing", "Proposals", "Generation", "Discover",
                            "Follows picker", "fake-vision")
         self.click(915, 346)  # Pin just the Build role.
-        pins = self.xdg_data / "aero" / "model-routes.json"
+        pins = self.xdg_data / "looseleaf" / "model-routes.json"
         self.check(list(self.read_json(pins)["pins"]) == ["build"], "wrong role pinned")
         self.send_wm_delete(self.win)
         self.wait_app_exit()
-        settings = self.xdg_data / "aero" / "settings.json"
-        settings.write_text(json.dumps(dict(self.read_json(settings), model="aero-fake/reader")))
+        settings = self.xdg_data / "looseleaf" / "settings.json"
+        settings.write_text(json.dumps(dict(self.read_json(settings), model="looseleaf-fake/reader")))
         self.launch_app("routed")
         self.set_stage("review")
         self.key("ctrl+2")
@@ -163,7 +163,7 @@ class SupervisionSmoke(DebuggerSmoke):
         self.check(self.unrelated.read_text() == "Unstaged work\n" and
                    self.git("ls-files", "--stage") == self.index, "changed unrelated work")
         self.set_stage("offline-updates")
-        self.command("aero updates")
+        self.command("looseleaf updates")
         self.expect_screen("updates-narrow", "Installed", "Check for updates")
         self.resize(1320, 860)
         self.expect_screen("updates", "Check for updates", "Agent supervision")

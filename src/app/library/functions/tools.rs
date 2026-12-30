@@ -104,7 +104,7 @@ fn test_results(graph: &Graph, cancel: &AtomicBool) -> anyhow::Result<String> {
     Ok(output)
 }
 
-impl AeroApp {
+impl LooseleafApp {
     fn test_draft(&mut self, cx: &mut Context<Self>) {
         let Some(Modal::Library(lib)) = &mut self.modal else {
             return;

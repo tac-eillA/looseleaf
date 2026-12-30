@@ -1,4 +1,4 @@
-//! Persistent, workspace-scoped canvas book for aero.
+//! Persistent, workspace-scoped canvas book for Looseleaf.
 //!
 //! Each workspace owns an ordered list of named canvases and a list of pinned
 //! reusable actions. Everything lives inside the store's canonical
@@ -585,7 +585,7 @@ impl CanvasGraph {
             return Err(GraphCommitError::Conflict(GraphConflict::new(
                 GraphConflictKind::StaleRevision,
                 format!(
-                    "the graph for canvas {} at {} was changed by another aero window or process since this document was opened; local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace to load the newer graph.",
+                    "the graph for canvas {} at {} was changed by another Looseleaf window or process since this document was opened; local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace to load the newer graph.",
                     self.canvas_id,
                     self.path.display()
                 ),
@@ -607,7 +607,7 @@ impl CanvasGraph {
                 if current != new_revision && self.record_recovery(bytes).is_err() {
                     return Ok(GraphCommit::CommittedWithWarning {
                         revision: new_revision,
-                        warning: "The graph was saved, but Aero could not update its recovery history. Check project settings and available space.".into(),
+                        warning: "The graph was saved, but Looseleaf could not update its recovery history. Check project settings and available space.".into(),
                     });
                 }
                 Ok(GraphCommit::Committed {
@@ -685,7 +685,7 @@ impl CanvasGraph {
             return Err(GraphCommitError::Conflict(GraphConflict::new(
                 GraphConflictKind::CanvasRemoved,
                 format!(
-                    "canvas {} was deleted from this workspace by another aero window or process; its graph file was not recreated. Local edits were kept; use Save As to save a copy.",
+                    "canvas {} was deleted from this workspace by another Looseleaf window or process; its graph file was not recreated. Local edits were kept; use Save As to save a copy.",
                     self.canvas_id
                 ),
             )));
@@ -694,7 +694,7 @@ impl CanvasGraph {
             return Err(GraphCommitError::Conflict(GraphConflict::new(
                 GraphConflictKind::MembershipChanged,
                 format!(
-                    "canvas {} no longer owns the graph slot {} in this workspace (another aero window or process changed the canvas list); local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace.",
+                    "canvas {} no longer owns the graph slot {} in this workspace (another Looseleaf window or process changed the canvas list); local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace.",
                     self.canvas_id,
                     self.path.display()
                 ),
@@ -709,7 +709,7 @@ impl CanvasGraph {
             return Err(GraphCommitError::Conflict(GraphConflict::new(
                 GraphConflictKind::MembershipChanged,
                 format!(
-                    "canvas {} no longer maps to the graph slot {} in this workspace (another aero window or process changed the canvas list); local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace.",
+                    "canvas {} no longer maps to the graph slot {} in this workspace (another Looseleaf window or process changed the canvas list); local edits were kept and the file was not overwritten. Use Save As to keep a copy, or reopen the workspace.",
                     self.canvas_id,
                     self.path.display()
                 ),
@@ -1723,7 +1723,7 @@ impl CanvasBook {
                 .with_context(|| format!("inspect canvas graph {}", target_path.display()))?;
             if current != recorded {
                 bail!(
-                    "canvas graph {} changed on disk since this canvas book last loaded it; another aero window or process may have edited it. Reopen the workspace before deleting this canvas.",
+                    "canvas graph {} changed on disk since this canvas book last loaded it; another Looseleaf window or process may have edited it. Reopen the workspace before deleting this canvas.",
                     target_path.display()
                 );
             }
@@ -4447,14 +4447,14 @@ mod tests {
 
     #[test]
     fn cross_process_worker_helper() {
-        if std::env::var("AERO_CANVAS_PROCESS_WORKER").as_deref() != Ok("1") {
+        if std::env::var("LOOSELEAF_CANVAS_PROCESS_WORKER").as_deref() != Ok("1") {
             return;
         }
-        let data = std::env::var("AERO_CANVAS_PROCESS_DATA").unwrap();
-        let ws = std::env::var("AERO_CANVAS_PROCESS_WORKSPACE").unwrap();
-        let ready = PathBuf::from(std::env::var("AERO_CANVAS_PROCESS_READY").unwrap());
-        let go = PathBuf::from(std::env::var("AERO_CANVAS_PROCESS_GO").unwrap());
-        let result = PathBuf::from(std::env::var("AERO_CANVAS_PROCESS_RESULT").unwrap());
+        let data = std::env::var("LOOSELEAF_CANVAS_PROCESS_DATA").unwrap();
+        let ws = std::env::var("LOOSELEAF_CANVAS_PROCESS_WORKSPACE").unwrap();
+        let ready = PathBuf::from(std::env::var("LOOSELEAF_CANVAS_PROCESS_READY").unwrap());
+        let go = PathBuf::from(std::env::var("LOOSELEAF_CANVAS_PROCESS_GO").unwrap());
+        let result = PathBuf::from(std::env::var("LOOSELEAF_CANVAS_PROCESS_RESULT").unwrap());
         let store = Store::open_at(&data).unwrap();
         let book = CanvasBook::open(&store, Path::new(&ws)).unwrap();
         let handle = book.open_canvas_graph(book.active_id()).unwrap().handle;
@@ -4499,14 +4499,14 @@ mod tests {
                 "canvases::tests::cross_process_worker_helper",
                 "--nocapture",
             ])
-            .env("AERO_CANVAS_PROCESS_WORKER", "1")
-            .env("AERO_CANVAS_PROCESS_DATA", &data_dir)
-            .env("AERO_CANVAS_PROCESS_WORKSPACE", &ws)
-            .env("AERO_CANVAS_PROCESS_READY", &ready)
-            .env("AERO_CANVAS_PROCESS_GO", &go)
-            .env("AERO_CANVAS_PROCESS_RESULT", &result)
+            .env("LOOSELEAF_CANVAS_PROCESS_WORKER", "1")
+            .env("LOOSELEAF_CANVAS_PROCESS_DATA", &data_dir)
+            .env("LOOSELEAF_CANVAS_PROCESS_WORKSPACE", &ws)
+            .env("LOOSELEAF_CANVAS_PROCESS_READY", &ready)
+            .env("LOOSELEAF_CANVAS_PROCESS_GO", &go)
+            .env("LOOSELEAF_CANVAS_PROCESS_RESULT", &result)
             .spawn()
-            .expect("spawn independent aero test process");
+            .expect("spawn independent Looseleaf test process");
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !ready.exists() && std::time::Instant::now() < deadline {

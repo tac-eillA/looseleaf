@@ -297,11 +297,11 @@ fn validates_key_env_names_without_echoing_input() {
 
     let missing = LocalConfig {
         base_url: "http://127.0.0.1:1/v1".to_string(),
-        key_env: "AERO_TEST_KEY_ENV_THAT_IS_NOT_SET_7F3A".to_string(),
+        key_env: "LOOSELEAF_TEST_KEY_ENV_THAT_IS_NOT_SET_7F3A".to_string(),
     };
     let error = validate_local_key_env(&missing).unwrap_err();
     assert!(error.contains("not set"));
-    assert!(!error.contains("AERO_TEST_KEY_ENV_THAT_IS_NOT_SET_7F3A"));
+    assert!(!error.contains("LOOSELEAF_TEST_KEY_ENV_THAT_IS_NOT_SET_7F3A"));
 
     for pasted_name in [
         "abcdef0123456789abcdef0123456789",
@@ -712,7 +712,7 @@ fn session_provider_never_copies_headers_or_extra_credentials_from_model_fields(
 
 #[test]
 fn session_temp_root_and_models_file_are_private() {
-    let temp = create_private_tempdir("aero-pi-test-").unwrap();
+    let temp = create_private_tempdir("looseleaf-pi-test-").unwrap();
     let agent_dir = write_session_agent_dir(temp.path(), &json!({"providers": {}})).unwrap();
     assert!(agent_dir.join("models.json").is_file());
     #[cfg(unix)]
@@ -733,7 +733,7 @@ fn session_temp_root_and_models_file_are_private() {
 #[test]
 fn write_private_file_forces_0600_on_an_existing_permissive_file() {
     use std::os::unix::fs::PermissionsExt;
-    let temp = create_private_tempdir("aero-pi-test-").unwrap();
+    let temp = create_private_tempdir("looseleaf-pi-test-").unwrap();
     let path = temp.path().join("existing.json");
     fs::write(&path, b"old").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
@@ -938,14 +938,14 @@ fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 
 #[test]
 fn ask_command_is_read_only_and_build_command_trusts_workspace_tools() {
-    let image_path = PathBuf::from("/tmp/aero-pi-images-test/image-0.png");
+    let image_path = PathBuf::from("/tmp/looseleaf-pi-images-test/image-0.png");
     let invocation = PiInvocation {
         provider: Some("loom-qwen".to_string()),
         model: Some("Qwen/Qwen4-35B-A3B".to_string()),
         agent_dir: None,
     };
     let ask = build_run_command(
-        Path::new("/tmp/aero-workspace"),
+        Path::new("/tmp/looseleaf-workspace"),
         &Access::Ask,
         &invocation,
         std::slice::from_ref(&image_path),
@@ -978,12 +978,12 @@ fn ask_command_is_read_only_and_build_command_trusts_workspace_tools() {
     assert_eq!(arg_after(&ask_args, "--model"), Some("Qwen/Qwen4-35B-A3B"));
     assert_eq!(
         ask_args.last().map(String::as_str),
-        Some("@/tmp/aero-pi-images-test/image-0.png")
+        Some("@/tmp/looseleaf-pi-images-test/image-0.png")
     );
     assert!(!ask_args.iter().any(|arg| arg == "--api-key"));
 
     let build = build_run_command(
-        Path::new("/tmp/aero-workspace"),
+        Path::new("/tmp/looseleaf-workspace"),
         &Access::Build,
         &invocation,
         &[],
@@ -1020,7 +1020,7 @@ fn default_model_invocation_omits_provider_and_model_flags() {
         agent_dir: None,
     };
     let cmd = build_run_command(
-        Path::new("/tmp/aero-workspace"),
+        Path::new("/tmp/looseleaf-workspace"),
         &Access::Ask,
         &invocation,
         &[],
@@ -1036,10 +1036,10 @@ fn isolated_invocation_sets_private_agent_dir_env_not_arguments() {
     let invocation = PiInvocation {
         provider: Some(LOCAL_PROVIDER_ID.to_string()),
         model: Some("Qwen/Qwen4-35B-A3B".to_string()),
-        agent_dir: Some(PathBuf::from("/tmp/aero-pi-agent-123/agent")),
+        agent_dir: Some(PathBuf::from("/tmp/looseleaf-pi-agent-123/agent")),
     };
     let cmd = build_run_command(
-        Path::new("/tmp/aero-workspace"),
+        Path::new("/tmp/looseleaf-workspace"),
         &Access::Ask,
         &invocation,
         &[],
@@ -1057,7 +1057,7 @@ fn isolated_invocation_sets_private_agent_dir_env_not_arguments() {
         .iter()
         .find(|(key, _)| key == "PI_CODING_AGENT_DIR")
         .and_then(|(_, value)| value.as_deref());
-    assert_eq!(agent_dir, Some("/tmp/aero-pi-agent-123/agent"));
+    assert_eq!(agent_dir, Some("/tmp/looseleaf-pi-agent-123/agent"));
     let offline = envs
         .iter()
         .find(|(key, _)| key == "PI_OFFLINE")
@@ -1404,7 +1404,7 @@ fn proposal_command_structurally_disables_tools_and_ambient_context() {
         agent_dir: None,
     };
     let cmd = build_run_command_with_mode(
-        Path::new("/tmp/aero-proposal-workspace"),
+        Path::new("/tmp/looseleaf-proposal-workspace"),
         PiRunMode::Proposal,
         &invocation,
         &[],
@@ -1449,7 +1449,7 @@ fn proposal_command_structurally_disables_tools_and_ambient_context() {
     // Typical terminal-event modes stay independent of access profiles by
     // construction: `PiRunMode::Proposal` has no Access variant.
     let ask_cmd = build_run_command(
-        Path::new("/tmp/aero-proposal-workspace"),
+        Path::new("/tmp/looseleaf-proposal-workspace"),
         &Access::Ask,
         &invocation,
         &[],
@@ -1567,7 +1567,7 @@ const LOOPBACK_VISION_MODELS: &str = r#"{
 
 #[test]
 fn resolve_pi_loopback_for_images_sends_named_env_key_only_when_configured() {
-    let temp = create_private_tempdir("aero-pi-loopback-auth-test-").unwrap();
+    let temp = create_private_tempdir("looseleaf-pi-loopback-auth-test-").unwrap();
     let expected = std::env::var("PATH").expect("PATH should be set for tests");
 
     let (base, handle) = serve_once(200, LOOPBACK_VISION_MODELS, "/v1/models");
@@ -1640,7 +1640,7 @@ fn resolve_pi_loopback_for_images_sends_named_env_key_only_when_configured() {
 
 #[test]
 fn resolve_pi_loopback_for_images_keeps_redirect_protections_with_env_key() {
-    let temp = create_private_tempdir("aero-pi-loopback-redirect-test-").unwrap();
+    let temp = create_private_tempdir("looseleaf-pi-loopback-redirect-test-").unwrap();
     let (base, handle) = serve_redirect_once(
         302,
         "https://example.invalid/v1/models".to_string(),
@@ -1725,7 +1725,7 @@ fn write_fake_pi_script(dir: &Path, started: &Path, marker: &Path) -> PathBuf {
 #[cfg(unix)]
 #[test]
 fn cancel_during_pi_version_preflight_kills_blocking_process() {
-    let dir = create_private_tempdir("aero-pi-version-cancel-").unwrap();
+    let dir = create_private_tempdir("looseleaf-pi-version-cancel-").unwrap();
     let started = dir.path().join("started");
     let marker = dir.path().join("survived");
     let program = write_fake_pi_script(dir.path(), &started, &marker);
@@ -1756,7 +1756,7 @@ fn cancel_during_pi_version_preflight_kills_blocking_process() {
 #[cfg(unix)]
 #[test]
 fn cancel_during_pi_list_models_preflight_kills_blocking_process() {
-    let dir = create_private_tempdir("aero-pi-list-cancel-").unwrap();
+    let dir = create_private_tempdir("looseleaf-pi-list-cancel-").unwrap();
     let started = dir.path().join("started");
     let marker = dir.path().join("survived");
     let program = write_fake_pi_script(dir.path(), &started, &marker);
@@ -1819,7 +1819,7 @@ fn cancel_during_http_probe_returns_promptly() {
 #[cfg(unix)]
 #[test]
 fn cancelled_probe_does_not_launch_pi() {
-    let dir = create_private_tempdir("aero-pi-probe-cancel-run-").unwrap();
+    let dir = create_private_tempdir("looseleaf-pi-probe-cancel-run-").unwrap();
     let workspace = dir.path().join("workspace");
     fs::create_dir(&workspace).unwrap();
     let ran_marker = dir.path().join("pi-ran");
@@ -2043,7 +2043,7 @@ fn active_local_probe_threads() -> usize {
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             fs::read_to_string(entry.path().join("comm"))
-                .map(|name| name.trim().starts_with("aero-local-prob"))
+                .map(|name| name.trim() == LOCAL_PROBE_THREAD)
                 .unwrap_or(false)
         })
         .count()

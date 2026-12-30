@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Isolated negative tests for the native UI smoke assertions.
 
-These tests do not launch aero, Xvfb, or any external command. They construct
+These tests do not launch Looseleaf, Xvfb, or any external command. They construct
 a valid fake Pi capture record and mutate one isolated field at a time to make
 sure the checked-in smoke assertions reject unsafe PATH, environment, provider
 credential, tool-flag and attachment states instead of silently passing.
@@ -25,13 +25,13 @@ import run_smoke  # noqa: E402
 
 class SmokeAssertionTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(prefix="aero-smoke-assertions-")
+        self._tmp = tempfile.TemporaryDirectory(prefix="looseleaf-smoke-assertions-")
         self.root = Path(self._tmp.name).resolve()
         sandbox = self.root / "sandbox"
         for name in (
             "home",
             "config",
-            "data/aero",
+            "data/looseleaf",
             "cache",
             "state",
             "tmp",
@@ -97,10 +97,10 @@ class SmokeAssertionTests(unittest.TestCase):
             "PATH": str(self.runner.bin_dir),
             "DISPLAY": self.runner.display,
             "XAUTHORITY": str(self.runner.xauth),
-            "AERO_PI_CLI": str(self.runner.fake_pi),
-            "AERO_OPENCODE_CLI": str(self.runner.dummy_opencode),
-            "AERO_CODEX_CLI": str(self.runner.dummy_codex),
-            "AERO_CLAUDE_CLI": str(self.runner.dummy_claude),
+            "LOOSELEAF_PI_CLI": str(self.runner.fake_pi),
+            "LOOSELEAF_OPENCODE_CLI": str(self.runner.dummy_opencode),
+            "LOOSELEAF_CODEX_CLI": str(self.runner.dummy_codex),
+            "LOOSELEAF_CLAUDE_CLI": str(self.runner.dummy_claude),
             "XDG_CONFIG_HOME": str(self.runner.xdg_config),
             "XDG_DATA_HOME": str(self.runner.xdg_data),
             "XDG_CACHE_HOME": str(self.runner.xdg_cache),
@@ -128,7 +128,7 @@ class SmokeAssertionTests(unittest.TestCase):
             "--append-system-prompt",
             "",
             "--provider",
-            "aero-fake",
+            "looseleaf-fake",
             "--model",
             "fake-vision",
             "@%s" % self.source,
@@ -139,7 +139,7 @@ class SmokeAssertionTests(unittest.TestCase):
             "cwd": str(self.cwd),
             "cwd_entries": [],
             "env": env,
-            "env_keys": sorted(list(env.keys()) + ["AERO_FAKE_PI_LOG", "LANG"]),
+            "env_keys": sorted(list(env.keys()) + ["LOOSELEAF_FAKE_PI_LOG", "LANG"]),
             "prompt": "Interpret the attached hand-drawn sketch\nDo NOT use any tools",
             "attachments": [
                 {
@@ -174,10 +174,10 @@ class SmokeAssertionTests(unittest.TestCase):
         self.assertEqual(Path(interpreter), Path(sys.executable).resolve())
         self.assertTrue(os.access(self.runner.fake_pi, os.X_OK))
         overrides = [
-            env["AERO_PI_CLI"],
-            env["AERO_OPENCODE_CLI"],
-            env["AERO_CODEX_CLI"],
-            env["AERO_CLAUDE_CLI"],
+            env["LOOSELEAF_PI_CLI"],
+            env["LOOSELEAF_OPENCODE_CLI"],
+            env["LOOSELEAF_CODEX_CLI"],
+            env["LOOSELEAF_CLAUDE_CLI"],
         ]
         self.assertEqual(len(set(overrides)), 4)
         for value in overrides:
@@ -187,13 +187,13 @@ class SmokeAssertionTests(unittest.TestCase):
             first = Path(value).read_text(encoding="utf-8").splitlines()[0]
             self.assertTrue(first.startswith("#!"))
             self.assertTrue(os.path.isabs(first[2:]))
-        self.assertEqual(env["AERO_PI_CLI"], str(self.runner.fake_pi))
-        self.assertEqual(env["AERO_OPENCODE_CLI"], str(self.runner.dummy_opencode))
-        self.assertEqual(env["AERO_CODEX_CLI"], str(self.runner.dummy_codex))
+        self.assertEqual(env["LOOSELEAF_PI_CLI"], str(self.runner.fake_pi))
+        self.assertEqual(env["LOOSELEAF_OPENCODE_CLI"], str(self.runner.dummy_opencode))
+        self.assertEqual(env["LOOSELEAF_CODEX_CLI"], str(self.runner.dummy_codex))
         self.assertEqual(self.runner.dummy_opencode.name, "opencode")
         self.assertEqual(self.runner.dummy_codex.name, "codex")
         self.assertEqual(self.runner.dummy_claude.name, "claude")
-        self.assertEqual(env["AERO_CLAUDE_CLI"], str(self.runner.dummy_claude))
+        self.assertEqual(env["LOOSELEAF_CLAUDE_CLI"], str(self.runner.dummy_claude))
         self.assertTrue(run_smoke.path_within(self.runner.unexpected_provider_log, self.runner.sandbox))
         self.assertEqual(self.runner.unexpected_provider_log.stat().st_size, 0)
         markers = ("API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -265,10 +265,10 @@ class SmokeAssertionTests(unittest.TestCase):
             "XDG_RUNTIME_DIR": str(self.root / "real-runtime"),
             "XAUTHORITY": str(self.root / "real-Xauthority"),
             "DISPLAY": ":0",
-            "AERO_PI_CLI": "/usr/bin/pi",
-            "AERO_OPENCODE_CLI": "/usr/bin/opencode",
-            "AERO_CODEX_CLI": "/usr/bin/codex",
-            "AERO_CLAUDE_CLI": "/usr/bin/claude",
+            "LOOSELEAF_PI_CLI": "/usr/bin/pi",
+            "LOOSELEAF_OPENCODE_CLI": "/usr/bin/opencode",
+            "LOOSELEAF_CODEX_CLI": "/usr/bin/codex",
+            "LOOSELEAF_CLAUDE_CLI": "/usr/bin/claude",
         }
         for key, value in mutations.items():
             with self.subTest(key=key):
@@ -283,11 +283,11 @@ class SmokeAssertionTests(unittest.TestCase):
         # Cross-wired overrides (e.g. OpenCode pointed at the scripted fake Pi
         # or the dummy Codex launcher) must also fail closed.
         for key, other in (
-            ("AERO_OPENCODE_CLI", "AERO_PI_CLI"),
-            ("AERO_CODEX_CLI", "AERO_PI_CLI"),
-            ("AERO_OPENCODE_CLI", "AERO_CODEX_CLI"),
-            ("AERO_CLAUDE_CLI", "AERO_PI_CLI"),
-            ("AERO_CLAUDE_CLI", "AERO_CODEX_CLI"),
+            ("LOOSELEAF_OPENCODE_CLI", "LOOSELEAF_PI_CLI"),
+            ("LOOSELEAF_CODEX_CLI", "LOOSELEAF_PI_CLI"),
+            ("LOOSELEAF_OPENCODE_CLI", "LOOSELEAF_CODEX_CLI"),
+            ("LOOSELEAF_CLAUDE_CLI", "LOOSELEAF_PI_CLI"),
+            ("LOOSELEAF_CLAUDE_CLI", "LOOSELEAF_CODEX_CLI"),
         ):
             with self.subTest(cross_wired=key, to=other):
                 records = self.records()

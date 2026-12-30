@@ -11,8 +11,8 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
 
-use aero::canvases::GraphRevision;
-use aero::design::{self as d, rgb};
+use looseleaf::canvases::GraphRevision;
+use looseleaf::design::{self as d, rgb};
 
 use crate::agent::{self, Access, Attachment};
 use crate::editor::EditorEvent;
@@ -27,7 +27,7 @@ use super::canvas_ops::{
 use super::chrome::{self, with_focus};
 use super::persist::{self, CommitOutcome};
 use super::state::*;
-use super::{AeroApp, PreviewCompletionGate, preview_completion_gate};
+use super::{LooseleafApp, PreviewCompletionGate, preview_completion_gate};
 
 /// Limits enforced by `crate::agent` for one request.
 const AGENT_MAX_IMAGES: usize = 16;
@@ -602,7 +602,7 @@ fn media_label(media: ImageMediaType) -> &'static str {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn rail_visible(&self, window: &Window) -> bool {
         if window.viewport_size().width < px(d::SIDEBAR_BREAKPOINT) {
             self.narrow_rail_open
@@ -1784,8 +1784,8 @@ impl AeroApp {
         }
         let origin = self.document_snapshot(cx);
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Open aero graph")
-            .add_filter("aero graph", &["json"]);
+            .set_title("Open Looseleaf graph")
+            .add_filter("Looseleaf graph", &["json"]);
         if let Some(dir) = self.default_graph_dir() {
             dialog = dialog.set_directory(dir);
         }
@@ -2018,7 +2018,7 @@ impl AeroApp {
         let suggested = suggested_file_name(&self.graph_doc.title);
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_title("Save graph as")
-            .add_filter("aero graph", &["json"])
+            .add_filter("Looseleaf graph", &["json"])
             .set_file_name(&suggested);
         if let Some(dir) = self.default_graph_dir() {
             dialog = dialog.set_directory(dir);

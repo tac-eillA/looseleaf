@@ -125,7 +125,7 @@ fn shortcut(key: &str, m: Modifiers) -> Option<Hub> {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn install_hub_keys(&self, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |event, w, cx| {
@@ -343,7 +343,7 @@ impl AeroApp {
             .bg(col(d::SHELL))
             .child(chrome::brand_mark())
             .when(!compact || page == Hub::Setup, |s| {
-                s.child(section_title("Aero"))
+                s.child(section_title("Looseleaf"))
             });
         if page != Hub::Setup {
             let divider = || {
@@ -627,7 +627,7 @@ fn choice(id: &'static str, label: &'static str, selected: bool) -> Stateful<Div
     .tab_index(0)
 }
 
-impl AeroApp {
+impl LooseleafApp {
     fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let panel = || {
             skin::panel()
@@ -747,7 +747,7 @@ impl AeroApp {
                     ))
                     .child(link(
                         UiIcon::Refresh,
-                        "Aero updates",
+                        "Looseleaf updates",
                         "Check for a stable release and read the changelog.",
                         HubAction::Updates,
                     ))
@@ -832,7 +832,7 @@ impl AeroApp {
         content_page(
             "activity-page",
             "Activity",
-            "Aero clears these messages when you close the window.",
+            "Looseleaf clears these messages when you close the window.",
             div()
                 .flex()
                 .flex_col()

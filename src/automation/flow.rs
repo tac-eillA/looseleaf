@@ -58,6 +58,7 @@ enum Step {
 
 #[derive(Default)]
 pub struct Review {
+    pub folder: &'static str,
     pub scopes: Vec<String>,
     pub credentials: BTreeSet<String>,
     pub limit: usize,
@@ -88,7 +89,7 @@ impl Operation {
 }
 
 impl Recipe {
-    pub fn parse(text: &str, graph: &Graph) -> Result<(Self, Review)> {
+    pub fn parse(text: &str, graph: &Graph, folder: &'static str) -> Result<(Self, Review)> {
         ensure!(text.len() <= MAX_TEXT, "Keep the recipe under 32 KiB.");
         // First enforce serde_json's depth limit independently of the recursive
         // enum decoder. Do not put any part of the user's input into errors.
@@ -102,7 +103,10 @@ impl Recipe {
         serde_json::from_str::<Value>(text).map_err(decode_error)?;
         let recipe: Self = serde_json::from_str(text).map_err(decode_error)?;
         recipe.trigger.validate()?;
-        let mut review = Review::default();
+        let mut review = Review {
+            folder,
+            ..Review::default()
+        };
         review.limit = review.check(&recipe.steps, graph, 0, false)?;
         if let Trigger::Webhook { credential, .. } = &recipe.trigger {
             ensure!(
@@ -165,7 +169,7 @@ impl Review {
                     if let Some(name) = op.credential() {
                         self.credentials.insert(name.to_owned());
                     }
-                    op.scope()
+                    op.scope(self.folder)
                 }
                 Step::Canvas { node, output } => {
                     let n = graph

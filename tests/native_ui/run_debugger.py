@@ -81,7 +81,7 @@ class DebuggerSmoke(SmokeRunner):
         self.build_fixture_env()
         self.start_xvfb()
         self.set_stage("prepare")
-        # Let Aero assign the workspace identity, then seed the graph only
+        # Let Looseleaf assign the workspace identity, then seed the graph only
         # while the window is closed. No live autosave authority is bypassed.
         self.launch_app("prepare", settle=False)
         self.wait_workspace_ready()
@@ -137,7 +137,7 @@ def main():
     parser.add_argument("--artifacts")
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
-        parser.error("set %s=1 to launch Aero on a private Xvfb" % OPT_IN_ENV)
+        parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
     for tool in ("magick", "import", "tesseract"):
         if not shutil.which(tool):
             parser.error("missing %s on PATH" % tool)

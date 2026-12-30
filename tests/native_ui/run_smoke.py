@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Opt-in native Linux GPUI smoke regression for aero.
+"""Opt-in native Linux GPUI smoke regression for Looseleaf.
 
-Launches an unmodified real aero binary on a private Xvfb with empty private
+Launches an unmodified real looseleaf binary on a private Xvfb with empty private
 HOME/XDG/TMP directories, a private temporary workspace, and an absolute fake
-AERO_PI_CLI fixture. It drives the installed UI with xdotool and asserts saved
+LOOSELEAF_PI_CLI fixture. It drives the installed UI with xdotool and asserts saved
 graph state plus the single captured PNG payload at the fake Pi boundary.
 
 Everything stays under one temporary sandbox. No user session, profile,
@@ -27,11 +27,11 @@ import time
 import traceback
 from pathlib import Path
 
-OPT_IN_ENV = "AERO_NATIVE_UI_SMOKE"
+OPT_IN_ENV = "LOOSELEAF_NATIVE_UI_SMOKE"
 SCREEN_SIZE = "1600x1000x24"
 WINDOW_SIZE = (1320, 860)
 SETTLE_SECONDS = 2.0
-FAKE_MODEL = "aero-fake/fake-vision"
+FAKE_MODEL = "looseleaf-fake/fake-vision"
 
 # Window-relative positions for the full-width canvas. Opening the sidebar
 # for the canvas and library tests shifts centered controls 111 px to the right.
@@ -109,7 +109,7 @@ def require_preflight(binary_arg):
     except FileNotFoundError:
         fail_with(
             "binary not found: %s\n"
-            "Build it first (for example: cargo build --locked) or pass --binary /path/to/aero."
+            "Build it first (for example: cargo build --locked) or pass --binary /path/to/looseleaf."
             % binary
         )
     if not binary.is_file():
@@ -129,12 +129,12 @@ def require_preflight(binary_arg):
         ctypes.CDLL("libX11.so.6")
     except OSError as error:
         fail_with("missing libX11.so.6 (needed to send WM_DELETE_WINDOW): %s" % error)
-    vk_icd = os.environ.get("AERO_NATIVE_UI_VK_ICD")
+    vk_icd = os.environ.get("LOOSELEAF_NATIVE_UI_VK_ICD")
     if vk_icd:
         vk_icd_path = Path(vk_icd)
         if not vk_icd_path.is_absolute() or not vk_icd_path.is_file():
             fail_with(
-                "AERO_NATIVE_UI_VK_ICD must be an absolute path to an existing Vulkan ICD JSON file: %s"
+                "LOOSELEAF_NATIVE_UI_VK_ICD must be an absolute path to an existing Vulkan ICD JSON file: %s"
                 % vk_icd
             )
     if not FAKE_PI_SOURCE.is_file():
@@ -201,7 +201,7 @@ def install_dummy_provider_launcher(bin_dir, name, marker_path):
         "        os.close(fd)\n"
         "except Exception:\n"
         "    pass\n"
-        "sys.stderr.write('aero native-ui smoke dummy provider %s: unexpected invocation refused (marker written)\\n')\n"
+        "sys.stderr.write('Looseleaf native-ui smoke dummy provider %s: unexpected invocation refused (marker written)\\n')\n"
         "sys.stderr.flush()\n"
         "sys.exit(97)\n"
     ) % (python, marker_literal, name_literal, name)
@@ -271,9 +271,9 @@ class SmokeRunner:
 
         os.umask(0o077)
         base_tmp = "/tmp" if Path("/tmp").is_dir() and os.access("/tmp", os.W_OK) else None
-        self.sandbox = Path(tempfile.mkdtemp(prefix="aero-native-ui-smoke-", dir=base_tmp)).resolve()
+        self.sandbox = Path(tempfile.mkdtemp(prefix="looseleaf-native-ui-smoke-", dir=base_tmp)).resolve()
         os.chmod(self.sandbox, 0o700)
-        for name in ("home", "config", "data/aero", "cache", "state", "tmp", "runtime", "work/Workspace", "bin"):
+        for name in ("home", "config", "data/looseleaf", "cache", "state", "tmp", "runtime", "work/Workspace", "bin"):
             (self.sandbox / name).mkdir(parents=True, exist_ok=True)
         for name in ("home", "tmp", "runtime"):
             os.chmod(self.sandbox / name, 0o700)
@@ -337,7 +337,7 @@ class SmokeRunner:
         if self.app is not None and self.app.poll() is not None:
             status = self.app.returncode
             self.fail(
-                "aero exited unexpectedly with status %s\n--- app stderr ---\n%s"
+                "Looseleaf exited unexpectedly with status %s\n--- app stderr ---\n%s"
                 % (status, self.tail(self.app_err_path))
             )
 
@@ -396,10 +396,10 @@ class SmokeRunner:
             self.bin_dir, "claude", self.unexpected_provider_log
         )
         self.provider_overrides = {
-            "AERO_PI_CLI": str(self.fake_pi),
-            "AERO_OPENCODE_CLI": str(self.dummy_opencode),
-            "AERO_CODEX_CLI": str(self.dummy_codex),
-            "AERO_CLAUDE_CLI": str(self.dummy_claude),
+            "LOOSELEAF_PI_CLI": str(self.fake_pi),
+            "LOOSELEAF_OPENCODE_CLI": str(self.dummy_opencode),
+            "LOOSELEAF_CODEX_CLI": str(self.dummy_codex),
+            "LOOSELEAF_CLAUDE_CLI": str(self.dummy_claude),
         }
         for label, path in self.provider_overrides.items():
             require_private_executable(path, self.sandbox, label)
@@ -412,7 +412,7 @@ class SmokeRunner:
             "model": FAKE_MODEL,
             "base_url": "http://127.0.0.1:11434/v1",
         }
-        (self.xdg_data / "aero" / "settings.json").write_text(
+        (self.xdg_data / "looseleaf" / "settings.json").write_text(
             json.dumps(settings, indent=2) + "\n"
         )
 
@@ -440,14 +440,14 @@ class SmokeRunner:
             "RUST_BACKTRACE": "1",
             "LIBGL_ALWAYS_SOFTWARE": "1",
             **self.provider_overrides,
-            "AERO_FAKE_PI_LOG": str(self.fake_log),
-            "AERO_FAKE_PI_IMAGES": str(self.fake_images),
+            "LOOSELEAF_FAKE_PI_LOG": str(self.fake_log),
+            "LOOSELEAF_FAKE_PI_IMAGES": str(self.fake_images),
         }
         for key in self.provider_overrides:
             if not app_env.get(key):
                 fail_with("provider override missing from app env: %s" % key)
             require_private_executable(app_env[key], self.sandbox, key)
-        vk_icd = os.environ.get("AERO_NATIVE_UI_VK_ICD")
+        vk_icd = os.environ.get("LOOSELEAF_NATIVE_UI_VK_ICD")
         if vk_icd:
             app_env["VK_DRIVER_FILES"] = vk_icd
             app_env["VK_ICD_FILENAMES"] = vk_icd
@@ -616,7 +616,7 @@ class SmokeRunner:
         self.app_out_path = self.artifacts / ("app-%s.out" % tag)
         self.app_err_path = self.artifacts / ("app-%s.err" % tag)
         if self.display == os.environ.get("DISPLAY"):
-            self.fail("refusing to launch aero on the ambient DISPLAY %s" % self.display)
+            self.fail("refusing to launch Looseleaf on the ambient DISPLAY %s" % self.display)
         self.app_env["DISPLAY"] = self.display
         self.app_env["XAUTHORITY"] = str(self.xauth)
         out_handle = open(self.app_out_path, "wb")
@@ -634,7 +634,7 @@ class SmokeRunner:
         finally:
             out_handle.close()
             err_handle.close()
-        self.log("[launch] aero pid %d (env isolated, cwd sandbox/work)" % self.app.pid)
+        self.log("[launch] Looseleaf pid %d (env isolated, cwd sandbox/work)" % self.app.pid)
         self.find_window(timeout=20.0)
         if settle:
             time.sleep(SETTLE_SECONDS)
@@ -681,7 +681,7 @@ class SmokeRunner:
                 expected_w, expected_h = WINDOW_SIZE
                 if (parsed["width"], parsed["height"]) != WINDOW_SIZE:
                     self.fail(
-                        "aero window is %dx%d, expected the standard %dx%d used by these coordinates"
+                        "Looseleaf window is %dx%d, expected the standard %dx%d used by these coordinates"
                         % (parsed["width"], parsed["height"], expected_w, expected_h)
                     )
                 self.log(
@@ -692,7 +692,7 @@ class SmokeRunner:
             last = "xdotool saw no viewable toplevel yet"
             time.sleep(0.1)
         self.fail(
-            "timed out after %.1fs waiting for the aero window; %s\n--- app stderr ---\n%s"
+            "timed out after %.1fs waiting for the Looseleaf window; %s\n--- app stderr ---\n%s"
             % (timeout, last, self.tail(self.app_err_path))
         )
 
@@ -703,14 +703,14 @@ class SmokeRunner:
             if status is not None:
                 if status != 0:
                     self.fail(
-                        "aero exited with status %s instead of 0\n--- app stderr ---\n%s"
+                        "Looseleaf exited with status %s instead of 0\n--- app stderr ---\n%s"
                         % (status, self.tail(self.app_err_path))
                     )
-                self.log("[close] aero exited cleanly with status 0")
+                self.log("[close] Looseleaf exited cleanly with status 0")
                 return
             time.sleep(0.1)
         self.fail(
-            "aero did not exit within %.1fs after WM_DELETE_WINDOW\n--- app stderr ---\n%s"
+            "Looseleaf did not exit within %.1fs after WM_DELETE_WINDOW\n--- app stderr ---\n%s"
             % (timeout, self.tail(self.app_err_path))
         )
 
@@ -870,7 +870,7 @@ class SmokeRunner:
     # -- saved-state inspection ---------------------------------------------
 
     def find_workspace_dir(self):
-        base = self.xdg_data / "aero" / "workspaces"
+        base = self.xdg_data / "looseleaf" / "workspaces"
         if not base.is_dir():
             return None
         dirs = sorted(path for path in base.iterdir() if path.is_dir())
@@ -1173,10 +1173,10 @@ class SmokeRunner:
         )
         self.check(
             "--provider" in argv
-            and argv[argv.index("--provider") + 1] == "aero-fake"
+            and argv[argv.index("--provider") + 1] == "looseleaf-fake"
             and "--model" in argv
             and argv[argv.index("--model") + 1] == "fake-vision",
-            "proposal did not target the fake vision model aero-fake/fake-vision",
+            "proposal did not target the fake vision model looseleaf-fake/fake-vision",
         )
 
         prompt = record.get("prompt", "")
@@ -1240,8 +1240,8 @@ class SmokeRunner:
             "CODEX_HOME",
             "CLAUDE_CONFIG_DIR",
             "PI_CODING_AGENT_DIR",
-            "AERO_WHISPER_MODEL",
-            "AERO_WHISPER_CLI",
+            "LOOSELEAF_WHISPER_MODEL",
+            "LOOSELEAF_WHISPER_CLI",
             "DBUS_SESSION_BUS_ADDRESS",
             "WAYLAND_DISPLAY",
             "SSH_AUTH_SOCK",
@@ -1326,10 +1326,15 @@ class SmokeRunner:
         root.mkdir(mode=0o700)
         previous = self.app_env["XDG_DATA_HOME"]
         self.app_env["XDG_DATA_HOME"] = str(root)
-        prefs = root / "aero" / "setup.json"
-        draft = root / "aero" / "draft-graph.json"
+        prefs = root / "looseleaf" / "setup.json"
+        draft = root / "looseleaf" / "draft-graph.json"
         try:
             self.launch_app("welcome", settle=False)
+            self.check(self.xdo("getwindowname", self.win).stdout.strip() == "Looseleaf",
+                       "window title does not match the app name")
+            matching_windows = self.xdo("search", "--class", "^looseleaf$", check=False)
+            self.check(self.win in matching_windows.stdout.split(),
+                       "window class does not match the desktop launcher")
             self.wait_for("new profile to start setup",
                           lambda: (self.read_json(prefs)["complete"] is False, str(prefs)), 5)
             time.sleep(0.6)
@@ -1389,10 +1394,10 @@ class SmokeRunner:
         """Use a separate draft. The public-feed example is placed and never run."""
         self.set_stage("editor-selection")
         root = self.sandbox / "editor-data"
-        (root / "aero").mkdir(parents=True)
+        (root / "looseleaf").mkdir(parents=True)
         previous = self.app_env["XDG_DATA_HOME"]
         self.app_env["XDG_DATA_HOME"] = str(root)
-        self.graph_path = root / "aero" / "draft-graph.json"
+        self.graph_path = root / "looseleaf" / "draft-graph.json"
         # A draft without any changes opens the starter graph on startup.
         self.graph_path.write_text(json.dumps({
             "version": 1, "nodes": [], "edges": [], "images": [],
@@ -1585,7 +1590,7 @@ class SmokeRunner:
         # The menu starts at New graph. Wrap backwards through the appearance
         # choices to exercise keyboard navigation and persisted preferences.
         self.set_stage("appearance")
-        appearance = self.xdg_data / "aero" / "appearance.json"
+        appearance = self.xdg_data / "looseleaf" / "appearance.json"
         for steps, mode in enumerate(("dark", "light", "system"), start=1):
             self.click(*COORD["more"])
             for _ in range(steps):
@@ -1948,7 +1953,7 @@ class SmokeRunner:
         self.click(*COORD["draft_library"])
         self.click(*COORD["daily_reader"], settle=0.6)
         self.click(*COORD["save_function"], settle=0.5)
-        functions = self.xdg_data / "aero" / "functions.json"
+        functions = self.xdg_data / "looseleaf" / "functions.json"
         self.wait_for(
             "a saved multi-node function",
             lambda: (functions.is_file(), "missing function library"),
@@ -2007,7 +2012,7 @@ class SmokeRunner:
         self.check("--no-tools" in call["argv"], "node generation allowed tools")
         self.check("Add a and b." in call["prompt"], "missing plain-language specification")
         self.check('"outputs":["sum"]' in call["prompt"], "missing original pin")
-        library = self.xdg_data / "aero" / "nodes.json"
+        library = self.xdg_data / "looseleaf" / "nodes.json"
         self.check(not library.exists(), "generation saved an unreviewed proposal")
         self.click(807, 734, settle=0.6)  # Test locally, in the detached review.
         self.check(not library.exists() and self.read_json(second_graph_path) == second_graph,
@@ -2199,20 +2204,22 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description=(
             "Opt-in native Linux GPUI smoke regression: drives an unmodified real "
-            "aero binary on a private Xvfb with a fake AERO_PI_CLI fixture."
+            "looseleaf binary on a private Xvfb with a fake LOOSELEAF_PI_CLI fixture."
         ),
         epilog=(
             "Opt-in: set %s=1 to run. Coordinate constants target the standard "
-            "1320x860 window. Requires Xvfb, xauth, xdotool, and libX11 on PATH/system."
+            "1320x860 window. Requires Xvfb, xauth, xdotool, libX11 and Mesa lavapipe. "
+            "Set LOOSELEAF_NATIVE_UI_VK_ICD to the absolute path of the lavapipe ICD JSON "
+            "if automatic detection fails."
             % OPT_IN_ENV
         ),
     )
     parser.add_argument(
         "--binary",
-        default=os.environ.get("AERO_NATIVE_UI_BIN")
-        or str(REPO_ROOT / "target" / "debug" / "aero"),
-        help="path to the unmodified built/installed aero binary "
-        "(default: <repo>/target/debug/aero; or AERO_NATIVE_UI_BIN)",
+        default=os.environ.get("LOOSELEAF_NATIVE_UI_BIN")
+        or str(REPO_ROOT / "target" / "debug" / "looseleaf"),
+        help="path to the unmodified built/installed looseleaf binary "
+        "(default: <repo>/target/debug/looseleaf; or LOOSELEAF_NATIVE_UI_BIN)",
     )
     parser.add_argument(
         "--artifacts",
@@ -2237,12 +2244,11 @@ def main():
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
         sys.stderr.write(
-            "This is an opt-in native GUI smoke regression: it launches the real aero binary on a\n"
-            "private Xvfb with synthetic input and an absolute fake AERO_PI_CLI fixture.\n"
-            "Re-run with %s=1, for example:\n"
-            "  %s=1 python3 tests/native_ui/run_smoke.py --binary target/debug/aero\n"
-            "See tests/native_ui/README.md for requirements and options.\n"
-            % (OPT_IN_ENV, OPT_IN_ENV)
+            "This test launches Looseleaf on a private Xvfb display with synthetic input "
+            "and a fake Pi CLI.\n"
+            "  %s=1 python3 tests/native_ui/run_smoke.py --binary target/debug/looseleaf\n"
+            "Run with --help for requirements and options.\n"
+            % OPT_IN_ENV
         )
         return 2
     binary = require_preflight(args.binary)

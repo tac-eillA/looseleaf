@@ -5,7 +5,7 @@
 //!   `ffmpeg` into a disposable sandbox (no audio is committed to the
 //!   repository), or an existing canonical WAV can be supplied instead;
 //! * `speech::transcribe` runs the locally resolved `whisper-cli` against a
-//!   read-only Whisper model (`AERO_WHISPER_MODEL` or the default per-user
+//!   read-only Whisper model (`LOOSELEAF_WHISPER_MODEL` or the default per-user
 //!   app-data model discovered before the isolated child environment is built);
 //! * `proposal::prompt`, `proposal::start`, `proposal::parse_response`,
 //!   `proposal::merge`, and `graph::Graph` JSON persistence are the genuine
@@ -14,7 +14,7 @@
 //! What is deterministic and mocked:
 //! * the Pi CLI executable is a fixture (`tests/speech_graph/fake_pi.py`)
 //!   installed in `<sandbox>/bin` and selected through both `PATH` and the
-//!   absolute `AERO_PI_CLI` override. It never reads user configuration, never
+//!   absolute `LOOSELEAF_PI_CLI` override. It never reads user configuration, never
 //!   touches the network, and records the exact argv/stdin/cwd/environment it
 //!   received before emitting scripted Pi JSONL events (valid, malformed,
 //!   failed, or suspended for cancellation). The captured argv is also checked
@@ -22,17 +22,17 @@
 //!   `--exclude-tools *`, `--no-context-files`) from `agent::start_proposal`.
 //!
 //! Tool/model resolution (all overrides must be absolute paths):
-//! * `AERO_WHISPER_MODEL` – local GGML/GGUF model file, read only. When unset,
-//!   the default app-data model (`<local app data>/aero/models/<pinned file>`)
+//! * `LOOSELEAF_WHISPER_MODEL` – local GGML/GGUF model file, read only. When unset,
+//!   the default app-data model (`<local app data>/looseleaf/models/<pinned file>`)
 //!   is discovered from the parent environment before isolating the child.
-//! * `AERO_WHISPER_CLI` – `whisper-cli` executable. If unset, the Nix build
-//!   variable `AERO_WHISPER_CLI_BUILD` is used when valid, otherwise
+//! * `LOOSELEAF_WHISPER_CLI` – `whisper-cli` executable. If unset, the Nix build
+//!   variable `LOOSELEAF_WHISPER_CLI_BUILD` is used when valid, otherwise
 //!   `whisper-cli` is detected from absolute `PATH` entries only.
-//! * `AERO_TEST_ESPEAK_NG` – `espeak-ng` executable (default: absolute `PATH`).
-//! * `AERO_TEST_FFMPEG` – `ffmpeg` executable (default: absolute `PATH`).
-//! * `AERO_TEST_PYTHON3` – Python 3 executable used only for the fake Pi
+//! * `LOOSELEAF_TEST_ESPEAK_NG` – `espeak-ng` executable (default: absolute `PATH`).
+//! * `LOOSELEAF_TEST_FFMPEG` – `ffmpeg` executable (default: absolute `PATH`).
+//! * `LOOSELEAF_TEST_PYTHON3` – Python 3 executable used only for the fake Pi
 //!   fixture (default: `python3` from absolute `PATH`).
-//! * `AERO_SPEECH_GRAPH_WAV` – optional existing canonical 16 kHz mono PCM16
+//! * `LOOSELEAF_SPEECH_GRAPH_WAV` – optional existing canonical 16 kHz mono PCM16
 //!   WAV of the phrase below; skips `espeak-ng`/`ffmpeg` synthesis entirely.
 //!   Without it, the model still transcribes the real synthetic phrase and
 //!   the test asserts the key words were recognized.
@@ -40,14 +40,14 @@
 //! Reproduction (from the repository root):
 //!
 //! ```text
-//! AERO_SPEECH_GRAPH_E2E=1 nix-shell --run \
+//! LOOSELEAF_SPEECH_GRAPH_E2E=1 nix-shell --run \
 //!   'cargo test --locked --test speech_graph -- --ignored --nocapture'
 //! ```
 //!
-//! `shell.nix` adds the opt-in test tools only when `AERO_SPEECH_GRAPH_E2E`
+//! `shell.nix` adds the opt-in test tools only when `LOOSELEAF_SPEECH_GRAPH_E2E`
 //! is set. Outside Nix, put `whisper-cli`, `espeak-ng`, `ffmpeg`, and `python3`
 //! on `PATH` (or set the absolute overrides above) and provide the Whisper
-//! model via app-data or `AERO_WHISPER_MODEL`.
+//! model via app-data or `LOOSELEAF_WHISPER_MODEL`.
 //!
 //! The test does not mutate its own process environment. The outer test starts
 //! an isolated child copy of the test binary with a cleared environment that
@@ -56,7 +56,7 @@
 //! HOME/Pi/XDG settings, providers, auth, and hardware capture are never
 //! touched.
 
-use aero::{agent, graph, proposal, speech};
+use looseleaf::{agent, graph, proposal, speech};
 
 use std::collections::HashMap;
 use std::env;
@@ -70,18 +70,18 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const OPT_IN_ENV: &str = "AERO_SPEECH_GRAPH_E2E";
-const CHILD_SANDBOX_ENV: &str = "AERO_SPEECH_GRAPH_CHILD_SANDBOX";
-const CHILD_WAV_ENV: &str = "AERO_SPEECH_GRAPH_CHILD_WAV";
-const CONTROL_ENV: &str = "AERO_FAKE_PI_CONTROL";
-const ENV_WHISPER_MODEL: &str = "AERO_WHISPER_MODEL";
-const ENV_WHISPER_CLI: &str = "AERO_WHISPER_CLI";
-const ENV_WHISPER_CLI_BUILD: &str = "AERO_WHISPER_CLI_BUILD";
-const ENV_ESPEAK_NG: &str = "AERO_TEST_ESPEAK_NG";
-const ENV_FFMPEG: &str = "AERO_TEST_FFMPEG";
-const ENV_PYTHON3: &str = "AERO_TEST_PYTHON3";
-const ENV_TEST_WAV: &str = "AERO_SPEECH_GRAPH_WAV";
-const ENV_PI_CLI: &str = "AERO_PI_CLI";
+const OPT_IN_ENV: &str = "LOOSELEAF_SPEECH_GRAPH_E2E";
+const CHILD_SANDBOX_ENV: &str = "LOOSELEAF_SPEECH_GRAPH_CHILD_SANDBOX";
+const CHILD_WAV_ENV: &str = "LOOSELEAF_SPEECH_GRAPH_CHILD_WAV";
+const CONTROL_ENV: &str = "LOOSELEAF_FAKE_PI_CONTROL";
+const ENV_WHISPER_MODEL: &str = "LOOSELEAF_WHISPER_MODEL";
+const ENV_WHISPER_CLI: &str = "LOOSELEAF_WHISPER_CLI";
+const ENV_WHISPER_CLI_BUILD: &str = "LOOSELEAF_WHISPER_CLI_BUILD";
+const ENV_ESPEAK_NG: &str = "LOOSELEAF_TEST_ESPEAK_NG";
+const ENV_FFMPEG: &str = "LOOSELEAF_TEST_FFMPEG";
+const ENV_PYTHON3: &str = "LOOSELEAF_TEST_PYTHON3";
+const ENV_TEST_WAV: &str = "LOOSELEAF_SPEECH_GRAPH_WAV";
+const ENV_PI_CLI: &str = "LOOSELEAF_PI_CLI";
 const CANARY_CREDENTIAL: &str = "CANARY_CREDENTIAL_SPEECH_GRAPH_E2E_DO_NOT_SEND";
 const PHRASE: &str = "Create a simple note taking workflow. First add a note editor. Then save notes to local files. Finally add a search box to find saved notes.";
 const CANARY_ENV_KEYS: &[&str] = &[
@@ -101,7 +101,7 @@ const CANARY_ENV_KEYS: &[&str] = &[
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "opt-in real local Whisper + isolated fake Pi end-to-end test; set AERO_SPEECH_GRAPH_E2E=1"]
+#[ignore = "opt-in real local Whisper + isolated fake Pi end-to-end test; set LOOSELEAF_SPEECH_GRAPH_E2E=1"]
 fn speech_graph_e2e() {
     if env::var_os(CHILD_SANDBOX_ENV).is_some() {
         run_isolated_scenario();
@@ -116,7 +116,7 @@ fn speech_graph_e2e() {
 
 fn run_parent() {
     let sandbox = tempfile::Builder::new()
-        .prefix("aero-speech-graph-e2e-")
+        .prefix("looseleaf-speech-graph-e2e-")
         .tempdir()
         .expect("create sandbox directory");
     let root = sandbox.path().to_path_buf();
@@ -149,7 +149,7 @@ fn run_parent() {
     let wav_path = prepare_audio(&root);
 
     eprintln!(
-        "aero speech-graph e2e: model={} whisper-cli={} python3={} fake-pi={} wav={}",
+        "looseleaf speech-graph e2e: model={} whisper-cli={} python3={} fake-pi={} wav={}",
         model.display(),
         whisper_cli.display(),
         python3.display(),
@@ -175,7 +175,7 @@ fn run_parent() {
     command.env("XDG_CACHE_HOME", root.join("xdg/cache"));
     command.env("XDG_STATE_HOME", root.join("xdg/state"));
     // The fixture directory is the entire PATH; the absolute override is set
-    // too so production's AERO_PI_CLI precedence can never fall through to an
+    // too so production's LOOSELEAF_PI_CLI precedence can never fall through to an
     // installed real Pi or user account configuration.
     command.env("PATH", root.join("bin"));
     command.env(ENV_WHISPER_MODEL, &model);
@@ -212,7 +212,7 @@ fn run_parent() {
     }
     eprintln!("{stdout}");
     eprintln!("{stderr}");
-    eprintln!("aero speech-graph e2e: all child assertions passed");
+    eprintln!("looseleaf speech-graph e2e: all child assertions passed");
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +325,7 @@ fn resolve_whisper_cli() -> PathBuf {
         match validate_absolute_executable(ENV_WHISPER_CLI_BUILD, &raw) {
             Ok(path) => return path,
             Err(error) => eprintln!(
-                "aero speech-graph e2e: ignoring {ENV_WHISPER_CLI_BUILD} from the current environment: {error}"
+                "looseleaf speech-graph e2e: ignoring {ENV_WHISPER_CLI_BUILD} from the current environment: {error}"
             ),
         }
     }
@@ -363,17 +363,10 @@ fn resolve_model_for_test() -> PathBuf {
         return path;
     }
 
-    let data_dir = dirs::data_local_dir().unwrap_or_else(|| {
-        panic!(
-            "local app-data directory is unavailable; set {ENV_WHISPER_MODEL} to an existing local Whisper model file"
-        )
+    let data_dir = looseleaf::store::default_root().unwrap_or_else(|error| {
+        panic!("Cannot locate speech models ({error}). Set {ENV_WHISPER_MODEL} to an existing local Whisper model file")
     });
-    let path = absolutize(
-        &data_dir
-            .join("aero")
-            .join("models")
-            .join(speech::DEFAULT_MODEL_FILE),
-    );
+    let path = absolutize(&data_dir.join("models").join(speech::DEFAULT_MODEL_FILE));
     let metadata = fs::metadata(&path).unwrap_or_else(|error| {
         panic!(
             "no Whisper model found at the default app-data path {} ({error}). Install the model or set {ENV_WHISPER_MODEL} to an existing local model file (read only)",
@@ -421,7 +414,7 @@ fn prepare_audio(root: &Path) -> PathBuf {
         });
         assert_canonical_wav(&wav_path);
         eprintln!(
-            "aero speech-graph e2e: using existing canonical test WAV {} (skipping espeak-ng/ffmpeg)",
+            "looseleaf speech-graph e2e: using existing canonical test WAV {} (skipping espeak-ng/ffmpeg)",
             source.display()
         );
         return wav_path;
@@ -488,7 +481,7 @@ fn prepare_audio(root: &Path) -> PathBuf {
     );
     assert_canonical_wav(&wav_path);
     eprintln!(
-        "aero speech-graph e2e: synthesized canonical WAV with {} and {}",
+        "looseleaf speech-graph e2e: synthesized canonical WAV with {} and {}",
         espeak.display(),
         ffmpeg.display()
     );
@@ -627,7 +620,7 @@ fn run_isolated_scenario() {
         .expect("real local whisper-cli transcription must succeed");
     let elapsed = started.elapsed();
     eprintln!(
-        "aero speech-graph e2e: real Whisper transcript ({} ms): {raw_transcript}",
+        "looseleaf speech-graph e2e: real Whisper transcript ({} ms): {raw_transcript}",
         elapsed.as_millis()
     );
     let raw_lower = raw_transcript.to_ascii_lowercase();
@@ -991,7 +984,7 @@ fn run_isolated_scenario() {
         "cancellation took too long: {cancel_elapsed:?}"
     );
     eprintln!(
-        "aero speech-graph e2e: cancellation settled in {} ms",
+        "looseleaf speech-graph e2e: cancellation settled in {} ms",
         cancel_elapsed.as_millis()
     );
     drop(proposal_run);
@@ -1025,7 +1018,7 @@ fn run_isolated_scenario() {
     #[cfg(not(target_os = "linux"))]
     {
         eprintln!(
-            "aero speech-graph e2e: NOTICE: /proc is only available on Linux; process cleanup for fake pi pid {} was not independently validated on this platform",
+            "looseleaf speech-graph e2e: NOTICE: /proc is only available on Linux; process cleanup for fake pi pid {} was not independently validated on this platform",
             cancel_capture.pid
         );
     }
@@ -1087,7 +1080,7 @@ fn run_isolated_scenario() {
     assert_eq!(persisted_again, merged);
     assert_eq!(persisted_again.strokes(), existing_strokes.as_slice());
     eprintln!(
-        "aero speech-graph e2e: transcript reviewed, exact request captured, graph merged, persisted strokes preserved, failure/cancel paths verified"
+        "looseleaf speech-graph e2e: transcript reviewed, exact request captured, graph merged, persisted strokes preserved, failure/cancel paths verified"
     );
 }
 
@@ -1279,7 +1272,7 @@ fn assert_exact_request(
             .get(ENV_PI_CLI)
             .and_then(|value| value.as_deref()),
         Some(expected_fake_pi.as_str()),
-        "{label}: fake pi must be selected through the absolute AERO_PI_CLI override"
+        "{label}: fake pi must be selected through the absolute LOOSELEAF_PI_CLI override"
     );
     let captured_path = record
         .env
@@ -1306,9 +1299,9 @@ fn assert_exact_request(
         "HOME",
         "TMPDIR",
         "PATH",
-        "AERO_PI_CLI",
-        "AERO_WHISPER_CLI",
-        "AERO_WHISPER_MODEL",
+        "LOOSELEAF_PI_CLI",
+        "LOOSELEAF_WHISPER_CLI",
+        "LOOSELEAF_WHISPER_MODEL",
         "PI_CODING_AGENT_DIR",
     ] {
         assert!(
@@ -1319,8 +1312,8 @@ fn assert_exact_request(
     for forbidden_key in [
         "SSH_AUTH_SOCK",
         "GIT_ASKPASS",
-        "AERO_OPENCODE_CLI",
-        "AERO_CODEX_CLI",
+        "LOOSELEAF_OPENCODE_CLI",
+        "LOOSELEAF_CODEX_CLI",
     ] {
         assert!(
             !record.env_keys.iter().any(|key| key == forbidden_key),

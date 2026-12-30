@@ -70,8 +70,8 @@ pub struct SpeechSettings {
 impl SpeechSettings {
     /// Keep existing CLI installations and custom model overrides usable on upgrade.
     pub fn initial() -> Self {
-        let model = if env_nonempty(ENV_MODEL).is_some()
-            || env_nonempty(ENV_CLI).is_some()
+        let model = if tool_override(ENV_MODEL).is_some()
+            || tool_override(ENV_CLI).is_some()
             || status().is_ok()
         {
             SpeechModel::WhisperCli
@@ -117,7 +117,7 @@ impl SpeechSettings {
         )
     }
 
-    /// Remove only a verified Aero download. Custom paths, packaged files,
+    /// Remove only a verified Looseleaf download. Custom paths, packaged files,
     /// symlinks and unexpected contents never become deletion candidates.
     pub fn remove_download(self, cancel: &AtomicBool) -> Result<()> {
         let _guard = ProvisionGuard::acquire()?;
@@ -126,7 +126,7 @@ impl SpeechSettings {
             Some(asset) => asset,
             None => {
                 ensure!(
-                    env_nonempty(ENV_MODEL).is_none(),
+                    tool_override(ENV_MODEL).is_none(),
                     "Custom models cannot be removed here."
                 );
                 Artifact {
@@ -320,7 +320,7 @@ fn lock_cache(cancel: &AtomicBool) -> Result<MutexGuard<'static, Option<Engine>>
         check_cancel(cancel, "speech recognition")?;
         match CACHE.try_lock() {
             Ok(cache) => return Ok(cache),
-            Err(TryLockError::Poisoned(_)) => bail!("Restart Aero to reset the speech engine"),
+            Err(TryLockError::Poisoned(_)) => bail!("Restart Looseleaf to reset the speech engine"),
             Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
         }
     }
@@ -645,19 +645,19 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a local model and AERO_NATIVE_SPEECH_WAV"]
+    #[ignore = "requires a local model and LOOSELEAF_NATIVE_SPEECH_WAV"]
     fn native_model_recognizes_local_speech() {
-        let path = PathBuf::from(env::var_os("AERO_NATIVE_SPEECH_WAV").unwrap());
+        let path = PathBuf::from(env::var_os("LOOSELEAF_NATIVE_SPEECH_WAV").unwrap());
         let settings = SpeechSettings {
-            model: if env::var_os("AERO_TEST_GGUF_WHISPER").is_some() {
+            model: if env::var_os("LOOSELEAF_TEST_GGUF_WHISPER").is_some() {
                 SpeechModel::Whisper
             } else {
                 SpeechModel::Parakeet
             },
-            cpu_only: env::var_os("AERO_TEST_STT_CPU").is_some(),
+            cpu_only: env::var_os("LOOSELEAF_TEST_STT_CPU").is_some(),
         };
         let cancel = AtomicBool::new(false);
-        if env::var_os("AERO_TEST_INSTALL_SPEECH").is_some() {
+        if env::var_os("LOOSELEAF_TEST_INSTALL_SPEECH").is_some() {
             settings.install(&cancel).unwrap();
         }
         eprintln!("{}", settings.prepare(&cancel).unwrap());

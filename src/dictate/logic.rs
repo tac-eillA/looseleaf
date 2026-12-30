@@ -8,8 +8,8 @@ use std::time::Duration;
 use crate::agent::{Model, Source};
 use crate::graph::{Graph, NodeKind};
 
-use aero::speech::SpeechModel;
-/// The WAV format aero records and imports.
+use looseleaf::speech::SpeechModel;
+/// The WAV format Looseleaf records and imports.
 pub const CANONICAL_FORMAT_LABEL: &str = "16 kHz · mono · 16-bit PCM";
 /// Hard cap on streamed model reply bytes. Matches `proposal`'s own response
 /// limit; the worker stops a runaway run the moment this is exceeded.
@@ -103,7 +103,7 @@ fn lower_has(error: &str, needles: &[&str]) -> bool {
 pub enum SpeechIssue {
     /// `whisper-cli` itself is missing; the model download cannot fix this.
     EngineMissing,
-    /// An existing model file is damaged or the wrong size and aero refuses
+    /// An existing model file is damaged or the wrong size and Looseleaf refuses
     /// to overwrite it; downloading again would only repeat the same failure.
     ModelCorrupt,
     /// No speech model is installed yet; the one-time download will fix it.
@@ -116,7 +116,7 @@ pub enum SpeechIssue {
 /// explicit override is unusable. The model download cannot fix either case.
 pub fn speech_engine_missing(detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
-    lower.contains("whisper-cli was not found") || lower.contains("aero_whisper_cli is set to")
+    lower.contains("whisper-cli was not found") || lower.contains("looseleaf_whisper_cli is set to")
 }
 
 /// Whether an existing on-disk model is damaged or the wrong size. A corrupt
@@ -126,7 +126,7 @@ pub fn speech_model_corrupt(detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
     if lower.contains("temporary file discarded")
         || lower.contains("download")
-        || lower.contains("aero_whisper_model is set")
+        || lower.contains("looseleaf_whisper_model is set")
     {
         return false;
     }
@@ -198,7 +198,7 @@ pub fn explain_mic_error(detail: &str) -> Failure {
     ) {
         Failure::new(
             "No microphone recorder found",
-            "aero could not find a system audio recorder (PipeWire, PulseAudio, or ALSA). Install the recorder tools, or import a WAV below — you can also type the transcript.",
+            "Looseleaf could not find a system audio recorder (PipeWire, PulseAudio, or ALSA). Install the recorder tools, or import a WAV below — you can also type the transcript.",
             Some(detail.to_string()),
         )
     } else if lower_has(
@@ -214,7 +214,7 @@ pub fn explain_mic_error(detail: &str) -> Failure {
     ) {
         Failure::new(
             "Microphone unavailable",
-            "Check that a microphone is connected, allowed for aero, and not in use by another app. Then try again — or import a WAV, or type the transcript below.",
+            "Check that a microphone is connected, allowed for Looseleaf, and not in use by another app. Then try again — or import a WAV, or type the transcript below.",
             Some(detail.to_string()),
         )
     } else {
@@ -256,7 +256,7 @@ pub fn explain_recording_error(detail: &str) -> Failure {
 pub fn explain_wav_error(detail: &str) -> Failure {
     Failure::new(
         "This WAV can't be used",
-        "Import a 16 kHz, mono, 16-bit PCM WAV file (the format aero records). Re-export or convert the audio and try again, or type the transcript below.",
+        "Import a 16 kHz, mono, 16-bit PCM WAV file (the format Looseleaf records). Re-export or convert the audio and try again, or type the transcript below.",
         Some(detail.to_string()),
     )
 }
@@ -264,7 +264,7 @@ pub fn explain_wav_error(detail: &str) -> Failure {
 fn engine_missing_failure(detail: &str) -> Failure {
     Failure::new(
         "Local speech engine not found",
-        "aero could not find whisper.cpp's `whisper-cli` tool. Install whisper.cpp (or build with the project's Nix shell), then press Recheck — or type the transcript below.",
+        "Looseleaf could not find whisper.cpp's `whisper-cli` tool. Install whisper.cpp (or build with the project's Nix shell), then press Recheck — or type the transcript below.",
         Some(detail.to_string()),
     )
 }
@@ -272,7 +272,7 @@ fn engine_missing_failure(detail: &str) -> Failure {
 fn model_corrupt_failure(detail: &str) -> Failure {
     Failure::new(
         "Speech model needs repair",
-        "The speech model on this device is damaged or the wrong size, so aero won't overwrite it. Delete the file and press Recheck to download a fresh copy, or select another speech model. You can also type the transcript below.",
+        "The speech model on this device is damaged or the wrong size, so Looseleaf won't overwrite it. Delete the file and press Recheck to download a fresh copy, or select another speech model. You can also type the transcript below.",
         Some(detail.to_string()),
     )
 }
@@ -338,7 +338,7 @@ pub fn explain_transcribe_error(error: &str, model: SpeechModel) -> Failure {
     ) {
         Failure::new(
             "This WAV can't be transcribed",
-            "Use a 16 kHz, mono, 16-bit PCM WAV file (the format aero records and imports). Re-export or convert the audio, then try again — or type the transcript below.",
+            "Use a 16 kHz, mono, 16-bit PCM WAV file (the format Looseleaf records and imports). Re-export or convert the audio, then try again — or type the transcript below.",
             Some(error.to_string()),
         )
     } else if lower_has(
@@ -882,7 +882,7 @@ mod tests {
     #[test]
     fn speech_issues_distinguish_engine_missing_corrupt_model_and_missing_model() {
         // Real messages from the speech module.
-        let cli_only = "Speech-to-text is not ready: whisper-cli was not found. Place whisper-cli next to the aero executable";
+        let cli_only = "Speech-to-text is not ready: whisper-cli was not found. Place whisper-cli next to the looseleaf executable";
         assert_eq!(speech_issue(cli_only), SpeechIssue::EngineMissing);
         assert!(!speech_requires_download(cli_only));
         assert!(!speech_requires_download(
@@ -895,9 +895,9 @@ mod tests {
         assert!(engine.title.contains("engine not found"));
         assert!(engine.message.contains("Recheck"));
 
-        // An invalid AERO_WHISPER_CLI override is an engine problem too: a
+        // An invalid LOOSELEAF_WHISPER_CLI override is an engine problem too: a
         // model download cannot fix it, so never offer one.
-        let bad_override = "Speech-to-text is not ready: AERO_WHISPER_CLI is set to /missing/whisper-cli but that is not an executable file";
+        let bad_override = "Speech-to-text is not ready: LOOSELEAF_WHISPER_CLI is set to /missing/whisper-cli but that is not an executable file";
         assert_eq!(speech_issue(bad_override), SpeechIssue::EngineMissing);
         assert!(!speech_requires_download(bad_override));
         let bad_override_engine = speech_not_ready_failure(bad_override, SpeechModel::WhisperCli);
@@ -915,9 +915,9 @@ mod tests {
                 .contains(SpeechModel::WhisperCli.size())
         );
 
-        // Wrong-sized existing model: aero refuses to overwrite it, so a
+        // Wrong-sized existing model: Looseleaf refuses to overwrite it, so a
         // download retry cannot succeed and must not be offered.
-        let wrong_size = "Speech-to-text is not ready: speech model at /home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin has 100 bytes, expected 574041195 bytes for Whisper large-v3-turbo Q5_0; refusing to overwrite it. Remove the file manually or set AERO_WHISPER_MODEL";
+        let wrong_size = "Speech-to-text is not ready: speech model at /home/u/.local/share/looseleaf/models/ggml-large-v3-turbo-q5_0.bin has 100 bytes, expected 574041195 bytes for Whisper large-v3-turbo Q5_0; refusing to overwrite it. Remove the file manually or set LOOSELEAF_WHISPER_MODEL";
         assert_eq!(speech_issue(wrong_size), SpeechIssue::ModelCorrupt);
         assert!(!speech_requires_download(wrong_size));
         let repair = speech_not_ready_failure(wrong_size, SpeechModel::WhisperCli);
@@ -926,7 +926,7 @@ mod tests {
         assert!(repair.message.contains("Remove") || repair.message.contains("Delete"));
 
         // Same-size corrupt model passes status but fails integrity in transcribe.
-        let bad_hash = "speech model at /home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin is corrupt or failed integrity verification (/home/u/.local/share/aero/models/ggml-large-v3-turbo-q5_0.bin failed SHA-256 verification (expected 3942..., got 0000...)); refusing to overwrite it. Remove the corrupt file manually and reinstall the model with provision(), or set AERO_WHISPER_MODEL to a valid local model";
+        let bad_hash = "speech model at /home/u/.local/share/looseleaf/models/ggml-large-v3-turbo-q5_0.bin is corrupt or failed integrity verification (/home/u/.local/share/looseleaf/models/ggml-large-v3-turbo-q5_0.bin failed SHA-256 verification (expected 3942..., got 0000...)); refusing to overwrite it. Remove the corrupt file manually and reinstall the model with provision(), or set LOOSELEAF_WHISPER_MODEL to a valid local model";
         assert_eq!(speech_issue(bad_hash), SpeechIssue::ModelCorrupt);
         assert!(!looks_like_missing_model(bad_hash));
         let bad_hash_failure = explain_transcribe_error(bad_hash, SpeechModel::WhisperCli);

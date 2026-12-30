@@ -15,7 +15,7 @@ use crate::graph::{
     Edge, Graph, ImageId, MAX_IMAGE_BYTES, Node, NodeEdit, NodeId, NodeKind, StoredImage,
     ValidatedImage,
 };
-use aero::design as d;
+use looseleaf::design as d;
 
 /// Maximum edge (in pixels) of decoded inspector/card thumbnails.
 const THUMBNAIL_MAX_EDGE: u32 = 256;
@@ -3069,13 +3069,13 @@ mod tests {
                 .into_iter()
                 .find_map(|base| {
                     tempfile::Builder::new()
-                        .prefix("aero-sun-")
+                        .prefix("looseleaf-sun-")
                         .tempdir_in(base)
                         .ok()
                 })
                 .unwrap_or_else(|| {
                     tempfile::Builder::new()
-                        .prefix("aero-sun-")
+                        .prefix("looseleaf-sun-")
                         .tempdir()
                         .expect("short socket temp dir")
                 });

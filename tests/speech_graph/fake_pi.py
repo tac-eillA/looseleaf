@@ -21,14 +21,14 @@ def emit(value):
 def main():
     argv = sys.argv[1:]
     if "--version" in argv:
-        print("9.9.9-aero-fake-pi")
+        print("9.9.9-looseleaf-fake-pi")
         return 0
     if "--list-models" in argv:
         print("provider model context max-out thinking images")
-        print("aero-fake isolated-mock-model 32768 4096 no no")
+        print("looseleaf-fake isolated-mock-model 32768 4096 no no")
         return 0
 
-    control = os.environ["AERO_FAKE_PI_CONTROL"]
+    control = os.environ["LOOSELEAF_FAKE_PI_CONTROL"]
     scenario_path = os.path.join(control, "scenario.txt")
     response_path = os.path.join(control, "response.txt")
     error_path = os.path.join(control, "error.txt")
@@ -59,9 +59,9 @@ def main():
                 "HOME",
                 "TMPDIR",
                 "PATH",
-                "AERO_PI_CLI",
-                "AERO_WHISPER_CLI",
-                "AERO_WHISPER_MODEL",
+                "LOOSELEAF_PI_CLI",
+                "LOOSELEAF_WHISPER_CLI",
+                "LOOSELEAF_WHISPER_MODEL",
                 "PI_CODING_AGENT_DIR",
                 "XDG_CONFIG_HOME",
                 "XDG_DATA_HOME",

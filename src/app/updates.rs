@@ -1,10 +1,10 @@
 use super::*;
 use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
-use aero::updates::{self as releases, Release, Verified};
 use chrome::{button, col};
 use hub::{caption, section_panel, section_title};
-use ui::AeroStyled as _;
+use looseleaf::updates::{self as releases, Release, Verified};
+use ui::LooseleafStyled as _;
 
 #[derive(Default)]
 pub(super) struct Updates {
@@ -15,7 +15,7 @@ pub(super) struct Updates {
     error: Option<&'static str>,
 }
 
-impl AeroApp {
+impl LooseleafApp {
     fn check_releases(&mut self, cx: &mut Context<Self>) {
         if self.updates.busy.is_some() || self.updates.scheduled || self.updates.verified.is_some()
         {
@@ -70,15 +70,15 @@ impl AeroApp {
         let download = state.release.as_ref().and_then(Release::download_info);
         let mut controls = div().flex().flex_wrap().items_center().gap(px(8.));
         let mut info = section_panel()
-            .child(section_title(format!("Installed  ·  Aero {}", releases::CURRENT)))
-            .child(caption("Check the latest stable release from tac-eillA/aero on GitHub. Aero sends no project data, credentials or model settings."));
+            .child(section_title(format!("Installed  ·  Looseleaf {}", releases::CURRENT)))
+            .child(caption("Check the latest stable release from tac-eillA/looseleaf on GitHub. Looseleaf sends no project data, credentials or model settings."));
         if let Some(error) = state.error {
             info = info.child(caption(error).text_color(col(d::DANGER)));
         }
         if state.scheduled {
-            info = info.child(caption("Installation is scheduled. Quit normally to replace ~/.local/bin/aero, then reopen Aero yourself.").text_color(col(d::SUCCESS)));
+            info = info.child(caption("Installation is scheduled. Quit normally to replace ~/.local/bin/looseleaf, then reopen Looseleaf yourself.").text_color(col(d::SUCCESS)));
         } else if state.verified.is_some() {
-            info = info.child(caption("SHA-256 and architecture verified. Install on quit replaces ~/.local/bin/aero after Aero closes. Only the executable changes.").text_color(col(d::SUCCESS)));
+            info = info.child(caption("SHA-256 and architecture verified. Install on quit replaces ~/.local/bin/looseleaf after Looseleaf closes. Only the executable changes.").text_color(col(d::SUCCESS)));
             controls = controls.child(
                 skin::button("install-update", "Install on quit", Tone::Primary)
                     .tab_index(0)
@@ -136,7 +136,7 @@ impl AeroApp {
             if let Some((size, digest)) = download {
                 info = info
                     .child(caption(format!(
-                        "Aero {}  ·  {:.1} MiB  ·  Linux {}  ·  GitHub SHA-256",
+                        "Looseleaf {}  ·  {:.1} MiB  ·  Linux {}  ·  GitHub SHA-256",
                         release.version(),
                         size as f64 / 1048576.,
                         std::env::consts::ARCH,
@@ -173,7 +173,7 @@ impl AeroApp {
             body = body.child(
                 section_panel()
                     .child(section_title(format!(
-                        "Latest stable  ·  Aero {}",
+                        "Latest stable  ·  Looseleaf {}",
                         release.version()
                     )))
                     .child(caption(release.notes().to_string()).w_full()),

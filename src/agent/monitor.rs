@@ -129,7 +129,7 @@ pub fn clear_completed() {
 pub fn safe_log() -> String {
     use std::fmt::Write as _;
     let mut log = format!(
-        "Aero {} · agent events (latest first)\n",
+        "Looseleaf {} · agent events (latest first)\n",
         env!("CARGO_PKG_VERSION")
     );
     for s in recent() {

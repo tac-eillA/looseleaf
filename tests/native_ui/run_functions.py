@@ -35,7 +35,7 @@ class FunctionSmoke(SmokeRunner):
         self.build_fixture_env()
         self.start_xvfb()
         self.set_stage("draft")
-        path = self.xdg_data / "aero" / "functions.json"
+        path = self.xdg_data / "looseleaf" / "functions.json"
         item = function_record()
         path.write_text(json.dumps([item]))
         self.launch_app("functions")
@@ -112,7 +112,7 @@ def main():
     parser.add_argument("--artifacts")
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
-        parser.error("set %s=1 to launch Aero on a private Xvfb" % OPT_IN_ENV)
+        parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
     runner = FunctionSmoke(require_preflight(args.binary), args.artifacts, False)
     try:
         runner.run_functions()

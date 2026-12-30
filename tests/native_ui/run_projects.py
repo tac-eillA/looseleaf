@@ -70,7 +70,7 @@ class ProjectSmoke(SmokeRunner):
         self.wait_for("publish", lambda: (len(list(folder.glob("*.json"))) == 1,
                                           "missing manual backup"), 5)
         archive = self.read_json(next(folder.glob("*.json")))
-        self.check(set(archive) == {"aero_project", "canvases"} and
+        self.check(set(archive) == {"looseleaf_project", "canvases"} and
                    len(archive["canvases"]) == 2 and
                    archive["canvases"][1]["graph"] == self.read_json(point),
                    "unexpected backup contents")
@@ -100,7 +100,7 @@ def main():
     parser.add_argument("--artifacts")
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
-        parser.error("set %s=1 to launch Aero on a private Xvfb" % OPT_IN_ENV)
+        parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
     runner = ProjectSmoke(require_preflight(args.binary), args.artifacts, False)
     try:
         runner.run_projects()

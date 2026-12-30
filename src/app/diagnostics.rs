@@ -3,9 +3,9 @@
 use super::*;
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
-use aero::speech::{SpeechModel, SpeechSettings};
 use chrome::{button, col};
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
+use looseleaf::speech::{SpeechModel, SpeechSettings};
 use std::path::Path;
 
 #[derive(Default)]
@@ -56,7 +56,7 @@ impl Snapshot {
             .into_iter()
             .map(|source| (source, agent::cli_available(source)))
             .collect(),
-            recorder: aero::recording::recorder_label(),
+            recorder: looseleaf::recording::recorder_label(),
             speech,
             model_present: speech.and_then(|s| s.model_present().ok()),
             workspace: workspace.map(Path::is_dir),
@@ -70,7 +70,7 @@ impl Snapshot {
             Storage::Available => Check::ok(
                 "App data",
                 "Found",
-                "Aero’s local storage folder is present.",
+                "Looseleaf’s local storage folder is present.",
             ),
             Storage::ReadOnly => Check::warn(
                 "App data",
@@ -80,14 +80,14 @@ impl Snapshot {
             Storage::Unavailable => Check::warn(
                 "App data",
                 "Unavailable",
-                "Check the app data folder and permissions, then restart Aero.",
+                "Check the app data folder and permissions, then restart Looseleaf.",
             ),
         };
         let workspace = match self.workspace {
             Some(true) => Check::ok(
                 "Workspace",
                 "Open",
-                "Aero can locate the current project folder.",
+                "Looseleaf can locate the current project folder.",
             ),
             Some(false) => Check::warn(
                 "Workspace",
@@ -138,13 +138,18 @@ impl Snapshot {
         }];
         for &(source, found) in &self.providers {
             let (var, detail) = match source {
-                Source::Pi | Source::Local => ("AERO_PI_CLI", "Used by Pi and local endpoints."),
+                Source::Pi | Source::Local => {
+                    ("LOOSELEAF_PI_CLI", "Used by Pi and local endpoints.")
+                }
                 Source::Codex => (
-                    "AERO_CODEX_CLI",
+                    "LOOSELEAF_CODEX_CLI",
                     "Requires a ChatGPT login in the Codex CLI.",
                 ),
-                Source::ClaudeCode => ("AERO_CLAUDE_CLI", "Uses your Claude Code CLI login."),
-                Source::OpenCode => ("AERO_OPENCODE_CLI", "Aero requires OpenCode 2.5.0."),
+                Source::ClaudeCode => ("LOOSELEAF_CLAUDE_CLI", "Uses your Claude Code CLI login."),
+                Source::OpenCode => (
+                    "LOOSELEAF_OPENCODE_CLI",
+                    "Looseleaf requires OpenCode 2.5.0.",
+                ),
             };
             let name = source.title();
             let selected = self.active.is_some_and(|active| {
@@ -301,7 +306,7 @@ impl Check {
 
 fn build_info() -> String {
     format!(
-        "Aero {} · {} · {}",
+        "Looseleaf {} · {} · {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -379,7 +384,7 @@ fn section(
         .children(checks.into_iter().map(Check::row))
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn refresh_diagnostics(&mut self, cx: &mut Context<Self>) {
         let workspace = self.workspace.as_ref().map(|w| w.path.clone());
         let active = (!self.model.id.trim().is_empty()).then_some(self.model.source);

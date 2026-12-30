@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use chrome::{button, col, with_focus};
 use serde::{Deserialize, Serialize};
 use std::io::Read as _;
-use ui::AeroStyled as _;
+use ui::LooseleafStyled as _;
 
 const FILE: &str = "setup.json";
 const MAX_BYTES: u64 = 4096;
@@ -61,8 +61,8 @@ pub(super) struct Setup {
 
 const PAGES: [(&str, &str); 4] = [
     (
-        "Welcome to Aero",
-        "Connect functions, sketch a plan or work with a coding agent. You can start offline without an account.",
+        "Welcome to Looseleaf",
+        "Sketch an idea, plan a project or work with an agent on one canvas. You can start offline without an account.",
     ),
     (
         "What stays on your device",
@@ -78,7 +78,7 @@ const PAGES: [(&str, &str); 4] = [
     ),
 ];
 
-impl AeroApp {
+impl LooseleafApp {
     /// The window already installed the stored theme via skin::install_appearance.
     /// Keep that single source of truth when replaying this wizard.
     pub(super) fn load_setup(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -9,60 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "aero"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "block2",
- "cap-fs-ext",
- "cap-std",
- "chrono",
- "cpal",
- "csv",
- "dirs 7.0.0",
- "dunce",
- "fontdb 0.23.0",
- "gpui",
- "gpui-component",
- "gpui-component-assets",
- "image",
- "libc",
- "mlua",
- "notify-rust",
- "objc2",
- "objc2-app-kit",
- "open",
- "raw-window-handle",
- "rfd",
- "roxmltree 0.21.3",
- "rubato",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tempfile",
- "tiny-skia",
- "transcribe-cpp",
- "tray-icon",
- "ttf-parser 0.25.1",
- "ureq",
- "url",
- "uuid",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols 0.31.2",
- "windows 0.61.3",
- "windows-sys 0.61.2",
- "x11rb",
- "xattr",
- "zbus",
- "zeroize",
-]
-
-[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4040,6 +3986,60 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "looseleaf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "block2",
+ "cap-fs-ext",
+ "cap-std",
+ "chrono",
+ "cpal",
+ "csv",
+ "dirs 7.0.0",
+ "dunce",
+ "fontdb 0.23.0",
+ "gpui",
+ "gpui-component",
+ "gpui-component-assets",
+ "image",
+ "libc",
+ "mlua",
+ "notify-rust",
+ "objc2",
+ "objc2-app-kit",
+ "open",
+ "raw-window-handle",
+ "rfd",
+ "roxmltree 0.21.3",
+ "rubato",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "tiny-skia",
+ "transcribe-cpp",
+ "tray-icon",
+ "ttf-parser 0.25.1",
+ "ureq",
+ "url",
+ "uuid",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols 0.31.2",
+ "windows 0.61.3",
+ "windows-sys 0.61.2",
+ "x11rb",
+ "xattr",
+ "zbus",
+ "zeroize",
 ]
 
 [[package]]

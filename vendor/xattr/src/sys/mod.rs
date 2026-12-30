@@ -9,8 +9,8 @@ macro_rules! platforms {
             pub use self::$module::*;
 
             #[cfg(any($(target_os = $platform),*))]
-            // Patched for aero: libc 0.2.190+ removed the deprecated Linux alias
-            // `ENOATTR`; Linux/Android use `ENODATA` (same value). See vendor/xattr/README.aero.md.
+            // Patched for Looseleaf: libc 0.2.190+ removed the deprecated Linux alias
+            // `ENOATTR`; Linux/Android use `ENODATA` (same value).
             #[cfg(any(target_os = "linux", target_os = "android"))]
             pub const ENOATTR: ::libc::c_int = ::libc::ENODATA;
             #[cfg(not(any(target_os = "linux", target_os = "android")))]

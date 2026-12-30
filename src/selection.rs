@@ -33,11 +33,11 @@ use gpui_component::{
     v_flex,
 };
 
-use aero::agent::{self, Access, Attachment, LocalConfig, Model, Source};
-use aero::design::{self as d, rgb};
-use aero::gesture::Region;
-use aero::graph::{Graph, Node, NodeId};
-use aero::proposal;
+use looseleaf::agent::{self, Access, Attachment, LocalConfig, Model, Source};
+use looseleaf::design::{self as d, rgb};
+use looseleaf::gesture::Region;
+use looseleaf::graph::{Graph, Node, NodeId};
+use looseleaf::proposal;
 
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
@@ -207,9 +207,9 @@ fn drain_queued_job_events(
     finished
 }
 
-fn new_job_workspace() -> anyhow::Result<aero::private_temp::OwnedTempDir> {
+fn new_job_workspace() -> anyhow::Result<looseleaf::private_temp::OwnedTempDir> {
     use anyhow::Context as _;
-    aero::private_temp::private_owned_tempdir("aero-selection-")
+    looseleaf::private_temp::private_owned_tempdir("looseleaf-selection-")
         .context("Couldn't create an empty temporary workspace for the captured region")
 }
 
@@ -251,7 +251,7 @@ fn prepare_capture_cancellable(
     cancelled: impl Fn() -> bool + Send + Sync + 'static,
 ) -> anyhow::Result<Option<CaptureImage>> {
     use anyhow::Context as _;
-    let rendered = aero::capture::render_capture(graph, region, zoom, cancelled)
+    let rendered = looseleaf::capture::render_capture(graph, region, zoom, cancelled)
         .context("Couldn't render the captured region as a PNG")?;
     let Some(rendered) = rendered else {
         return Ok(None);
@@ -366,7 +366,7 @@ impl<J: Send + 'static, T: Send + 'static> LatestScheduler<J, T> {
         });
         let worker = Arc::clone(&inner);
         let handle = thread::Builder::new()
-            .name("aero-capture-render".to_string())
+            .name("looseleaf-capture-render".to_string())
             .spawn(move || worker.run(run))
             .expect("failed to start the capture render worker thread");
         Self {
@@ -2618,8 +2618,8 @@ mod tests {
     use super::{LatestScheduler, Scheduled};
     use crate::agent::{Access, LocalConfig, Model, Source};
     use crate::graph::{Graph, NodeKind};
-    use aero::gesture::Region;
-    use aero::proposal;
+    use looseleaf::gesture::Region;
+    use looseleaf::proposal;
     use std::fs;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -2701,7 +2701,7 @@ mod tests {
         assert_eq!(request.access, Access::Ask);
         assert_eq!(request.workspace, job_workspace.path());
         assert_ne!(request.workspace, real_workspace.path());
-        assert!(!request.workspace.ends_with("aero"));
+        assert!(!request.workspace.ends_with("looseleaf"));
         assert_eq!(request.images.len(), 1);
         let attachment = &request.images[0];
         assert_eq!(attachment.name, CAPTURE_ATTACHMENT_NAME);
@@ -2849,7 +2849,7 @@ mod tests {
         // zoom-aware entry point so the crop matches what the user saw.
         let zoom = 2.0;
         let region = Region::from_corners(10.0, 5.0, 220.0, 180.0, zoom).unwrap();
-        let expected = aero::capture::render_region_at_zoom(&graph, region, zoom).unwrap();
+        let expected = looseleaf::capture::render_region_at_zoom(&graph, region, zoom).unwrap();
         let prepared = prepare_capture(&graph, region, zoom).unwrap();
         assert_eq!(
             prepared.png, expected,
@@ -2857,7 +2857,7 @@ mod tests {
         );
         // The zoom-aware renderer is genuinely wired: the same region at 1×
         // produces a different (smaller) raster than at the editor's 2× zoom.
-        let at_one = aero::capture::render_region(&graph, region).unwrap();
+        let at_one = looseleaf::capture::render_region(&graph, region).unwrap();
         assert_ne!(
             at_one, prepared.png,
             "capture must use the zoom captured with the region"
@@ -3118,11 +3118,11 @@ mod tests {
             assert_eq!(prepared.width, decoded.width());
             assert_eq!(prepared.height, decoded.height());
             let preview_source =
-                if decoded.width().max(decoded.height()) > aero::capture::MAX_PREVIEW_EDGE {
+                if decoded.width().max(decoded.height()) > looseleaf::capture::MAX_PREVIEW_EDGE {
                     saw_downsampled_preview = true;
                     decoded.thumbnail(
-                        aero::capture::MAX_PREVIEW_EDGE,
-                        aero::capture::MAX_PREVIEW_EDGE,
+                        looseleaf::capture::MAX_PREVIEW_EDGE,
+                        looseleaf::capture::MAX_PREVIEW_EDGE,
                     )
                 } else {
                     decoded

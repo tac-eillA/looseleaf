@@ -11,14 +11,14 @@ use std::rc::Rc;
 
 use gpui::{Path, PathBuilder, Pixels, point, px};
 
-use aero::design as d;
+use looseleaf::design as d;
 
 use crate::editor::geometry::Viewport;
 use crate::graph::{InkPoint, Stroke};
 
 /// Selectable pen colours (opaque RGB hex, label) shown as swatches.
 ///
-/// The canonical table lives in [`aero::design::INK_SWATCHES`];
+/// The canonical table lives in [`looseleaf::design::INK_SWATCHES`];
 /// these values choose the colour of *future* strokes only. Strokes already
 /// saved in a graph keep their persisted colour bytes untouched.
 pub const SWATCHES: [(u32, &str); 5] = d::INK_SWATCHES;

@@ -1,7 +1,7 @@
 //! Host-platform helpers shared by the agent adapters (and speech).
 //!
 //! This module centralises:
-//! - Executable lookup for the external CLIs: `AERO_*_CLI` overrides,
+//! - Executable lookup for the external CLIs: `LOOSELEAF_*_CLI` overrides,
 //!   absolute `PATH` entries only, and well-known user/system install dirs
 //!   (Homebrew/local/bin and standard JavaScript version managers on macOS,
 //!   npm/pnpm/Volta/nodejs locations on Windows, Nix profiles on Unix).
@@ -33,9 +33,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Result, bail};
 
-pub(crate) const PI_CLI_ENV: &str = "AERO_PI_CLI";
-pub(crate) const OPENCODE_CLI_ENV: &str = "AERO_OPENCODE_CLI";
-pub(crate) const CODEX_CLI_ENV: &str = "AERO_CODEX_CLI";
+pub(crate) const PI_CLI_ENV: &str = "LOOSELEAF_PI_CLI";
+pub(crate) const OPENCODE_CLI_ENV: &str = "LOOSELEAF_OPENCODE_CLI";
+pub(crate) const CODEX_CLI_ENV: &str = "LOOSELEAF_CODEX_CLI";
 
 /// Platform selector for pure resolution/PATH tests. `Unix` covers Linux and
 /// other non-macOS Unix platforms.
@@ -94,12 +94,18 @@ impl FallbackEnv {
     }
 }
 
+/// Runtime tool paths from existing launchers still work. An explicitly
+/// empty new variable disables the override, even when the old one is set.
+pub(crate) fn tool_override(key: &str) -> Option<OsString> {
+    env::var_os(key)
+        .or_else(|| env::var_os(format!("AERO_{}", key.strip_prefix("LOOSELEAF_")?)))
+        .filter(|value| !value.is_empty())
+}
+
 /// Resolve an external CLI executable for production.
 pub(crate) fn resolve_cli(env_var: &str, command_name: &str) -> Result<PathBuf> {
     let platform = Platform::current();
-    let override_path = env::var_os(env_var)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
+    let override_path = tool_override(env_var).map(PathBuf::from);
     let path_env = env::var_os("PATH");
     let home = dirs::home_dir();
     let fallback_env = FallbackEnv::current();
@@ -739,7 +745,7 @@ fn contains_nul(value: &OsStr) -> bool {
 /// `"%~1"` ... `"%~9"`. Scripts with custom argument parsing (for example
 /// unquoted `%~1`) cannot preserve arbitrary argv from outside; use the
 /// package's native `.exe`, or a `%*`/quoted-positional `.cmd` shim, via the
-/// corresponding `AERO_*_CLI` override instead. Arguments and paths containing
+/// corresponding `LOOSELEAF_*_CLI` override instead. Arguments and paths containing
 /// control characters (including CR/LF/NUL), quotes in the path, `%`, or
 /// non-Unicode data are rejected; `%` would expand inside cmd even when quoted.
 #[cfg(any(windows, test))]
@@ -1923,7 +1929,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let bin = tmp.path().join("bin");
         fs::create_dir(&bin).unwrap();
-        let unique = "aero-test-only-cli-7f3a";
+        let unique = "looseleaf-test-only-cli-7f3a";
         write_executable(&bin, unique);
         let mut path_list = vec![OsString::from("")];
         let cwd_relative = tmp.path().join("relative-bin");
@@ -2040,10 +2046,10 @@ mod tests {
         for dir in [&npm_bin, &nvm_bin, &bun_bin] {
             fs::create_dir_all(dir).unwrap();
         }
-        let pi_name = "aero-fake-pi-cli";
+        let pi_name = "looseleaf-fake-pi-cli";
         let pi = write_executable(&npm_bin, pi_name);
-        let node_cli = write_executable(&nvm_bin, "aero-fake-node-cli");
-        let bun_cli = write_executable(&bun_bin, "aero-fake-bun-cli");
+        let node_cli = write_executable(&nvm_bin, "looseleaf-fake-node-cli");
+        let bun_cli = write_executable(&bun_bin, "looseleaf-fake-bun-cli");
 
         let fallback_env = FallbackEnv::default();
         // Use real absolute temp directories as pre-existing PATH entries so
@@ -2070,7 +2076,7 @@ mod tests {
             Platform::Macos,
             PI_CLI_ENV,
             None,
-            "aero-fake-node-cli",
+            "looseleaf-fake-node-cli",
             Some(path_env),
             Some(&home),
             &fallback_env,
@@ -2082,7 +2088,7 @@ mod tests {
             Platform::Macos,
             PI_CLI_ENV,
             None,
-            "aero-fake-bun-cli",
+            "looseleaf-fake-bun-cli",
             Some(path_env),
             Some(&home),
             &fallback_env,
@@ -2630,11 +2636,11 @@ mod windows_tests {
     use std::time::{Duration, Instant};
     use tempfile::tempdir;
 
-    const RECORD_ENV: &str = "AERO_WINDOWS_BATCH_ARGV_RECORD";
-    const IMMEDIATE_PARENT_ENV: &str = "AERO_WINDOWS_IMMEDIATE_PARENT_MARKER";
-    const IMMEDIATE_PARENT_DONE_ENV: &str = "AERO_WINDOWS_IMMEDIATE_PARENT_DONE";
-    const IMMEDIATE_CHILD_ENV: &str = "AERO_WINDOWS_IMMEDIATE_CHILD_MARKER";
-    const IMMEDIATE_CHILD_MODE_ENV: &str = "AERO_WINDOWS_IMMEDIATE_CHILD_MODE";
+    const RECORD_ENV: &str = "LOOSELEAF_WINDOWS_BATCH_ARGV_RECORD";
+    const IMMEDIATE_PARENT_ENV: &str = "LOOSELEAF_WINDOWS_IMMEDIATE_PARENT_MARKER";
+    const IMMEDIATE_PARENT_DONE_ENV: &str = "LOOSELEAF_WINDOWS_IMMEDIATE_PARENT_DONE";
+    const IMMEDIATE_CHILD_ENV: &str = "LOOSELEAF_WINDOWS_IMMEDIATE_CHILD_MARKER";
+    const IMMEDIATE_CHILD_MODE_ENV: &str = "LOOSELEAF_WINDOWS_IMMEDIATE_CHILD_MODE";
 
     fn wait_for(path: &Path, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;

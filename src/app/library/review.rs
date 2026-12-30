@@ -54,7 +54,7 @@ impl Review {
         candidate: Blueprint,
         generated: bool,
         window: &mut Window,
-        cx: &mut Context<AeroApp>,
+        cx: &mut Context<LooseleafApp>,
     ) -> Self {
         let values: BTreeMap<_, _> = candidate.inputs.iter().map(|name| (name, 0)).collect();
         let sample = cx.new(|cx| {
@@ -85,7 +85,7 @@ impl Review {
         }
     }
 
-    pub(super) fn focus(&self, app: &AeroApp, busy: bool, cx: &App) -> Vec<FocusHandle> {
+    pub(super) fn focus(&self, app: &LooseleafApp, busy: bool, cx: &App) -> Vec<FocusHandle> {
         let mut handles = vec![app.focus_modal_cancel.clone()];
         if !busy {
             handles.push(self.sample.focus_handle(cx));
@@ -104,7 +104,7 @@ impl Review {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn review_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Modal::Library(lib)) = self.modal.as_mut() else {
             return;

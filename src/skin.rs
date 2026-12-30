@@ -1,14 +1,14 @@
-//! Shared controls and window appearance for Aero.
+//! Shared controls and window appearance for Looseleaf.
 //!
 //! Every surface and control here is flat: solid fills, 1px hairlines, crisp
 //! typography, and explicit rest/hover/pressed/selected/disabled states. There
 //! are no gradients, bevels, glow halos, hardware drawings, or faux keycaps.
-//! Palette values come from [`aero::design`]; this module only turns them into
+//! Palette values come from [`looseleaf::design`]; this module only turns them into
 //! GPUI elements.
 //!
 //! Layout contract: [`shell`], [`panel`], and [`well`] set no width, height,
 //! padding, or margin — the caller owns layout. They do set a default text
-//! colour ([`TEXT`](aero::design::TEXT)) so plain `.child("text")` remains
+//! colour ([`TEXT`](looseleaf::design::TEXT)) so plain `.child("text")` remains
 //! readable.
 
 use std::cell::Cell;
@@ -21,9 +21,9 @@ use gpui::{
 
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 
-use aero::design::{self as d, rgb};
-pub use aero::store::Appearance;
-use aero::store::Store;
+use looseleaf::design::{self as d, rgb};
+pub use looseleaf::store::Appearance;
+use looseleaf::store::Store;
 
 thread_local! {
     static APPEARANCE: Cell<Appearance> = const { Cell::new(Appearance::System) };
@@ -54,7 +54,7 @@ pub fn install_appearance(window: &mut Window, cx: &mut App) {
     let mode = Store::open()
         .and_then(|store| store.load_appearance())
         .unwrap_or_else(|error| {
-            eprintln!("aero: could not load appearance, following system: {error:#}");
+            eprintln!("looseleaf: could not load appearance, following system: {error:#}");
             Appearance::System
         });
     apply_appearance(mode, window, cx);
@@ -483,9 +483,9 @@ pub fn led(color: u32) -> Div {
 mod tests {
     use super::{Tone, focus_ring, tone_spec};
 
-    use aero::design as d;
-    use aero::design::contrast_ratio;
     use gpui::{FontWeight, point, px};
+    use looseleaf::design as d;
+    use looseleaf::design::contrast_ratio;
 
     #[test]
     fn system_tracks_window_appearance_and_explicit_preferences_override_it() {

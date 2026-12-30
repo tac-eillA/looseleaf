@@ -114,7 +114,11 @@ fn authorized(bytes: &[u8], host: &str, digest: &[u8; 32]) -> bool {
         return false;
     };
     let mut lines = header.split("\r\n");
-    if lines.next() != Some("POST /aero HTTP/1.1") {
+    // Keep existing local integrations working under the same authorization.
+    if !matches!(
+        lines.next(),
+        Some("POST /looseleaf HTTP/1.1" | "POST /aero HTTP/1.1")
+    ) {
         return false;
     }
     let (mut has_host, mut has_length, mut token) = (false, false, None);
@@ -154,7 +158,7 @@ mod tests {
 
     fn request(host: &str) -> String {
         format!(
-            "POST /aero HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n\r\n"
+            "POST /looseleaf HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n\r\n"
         )
     }
 
@@ -164,11 +168,15 @@ mod tests {
         let digest = Sha256::digest(TOKEN).into();
         let good = request(host);
         assert!(authorized(good.as_bytes(), host, &digest));
+        let legacy = good.replace("/looseleaf", "/aero");
+        assert!(authorized(legacy.as_bytes(), host, &digest));
         for bad in [
+            legacy.replace(TOKEN, "invalid"),
+            legacy.replace("/aero", "/aero?secret=foo"),
             good.replace(TOKEN, "invalid"),
             good.replace(host, "attacker"),
             good.replace("POST", "GET"),
-            good.replace("/aero", "/aero?secret=foo"),
+            good.replace("/looseleaf", "/looseleaf?secret=foo"),
             good.replace("Length: 0", "Length: 1"),
             good.replace("Host:", "Origin: http://example.test\r\nHost:"),
             good.replace("Host:", "Transfer-Encoding: chunked\r\nHost:"),

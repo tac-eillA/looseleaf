@@ -1,7 +1,7 @@
 //! Transient tool wheel. Pointer presses keep their ordinary pan or ink
 //! gesture until a stationary hold or a clean secondary click wins.
 use super::*;
-use aero::design::rgb;
+use looseleaf::design::rgb;
 fn stationary(x0: f32, y0: f32, x: f32, y: f32) -> bool {
     (x - x0).hypot(y - y0) <= 5.
 }

@@ -1,17 +1,17 @@
-aero third-party notices
-========================
+Looseleaf third-party notices
+=============================
 
-aero's own source and Cargo.toml do not assert a license; nothing in this file
-grants or imposes a license on aero or on your own project. These notices and
-license texts apply to third-party components linked into aero and to optional
+Looseleaf's own source and Cargo.toml do not assert a license; nothing in this file
+grants or imposes a license on Looseleaf or on your own project. These notices and
+license texts apply to third-party components linked into Looseleaf and to optional
 components that the packaging scripts may copy into a package.
 
 gpui 0.2.2 (linked UI framework)
 --------------------------------
-aero links gpui 0.2.2. The repository uses a vendored copy with a
+Looseleaf links gpui 0.2.2. The repository uses a vendored copy with a
 DispatchEventResult visibility fix, an X11 input observation hook and explicit
-f32 grid helper literals; provenance and the exact patches are documented in
-vendor/gpui/README.aero.md.
+f32 grid helper literals. The vendored manifest omits example and test targets.
+The crate documentation is inline in src/gpui.rs.
 
   Source: crates.io https://crates.io/crates/gpui/0.2.2
   Archive: https://static.crates.io/crates/gpui/gpui-0.2.2.crate
@@ -244,7 +244,7 @@ Apache License
 
 GPUI-component 0.5.1 (gpui-component and gpui-component-assets; linked UI components and assets)
 ----------------------------------------------------------------------------------------------
-aero links gpui-component 0.5.1 and gpui-component-assets 0.5.1 from the same
+Looseleaf links gpui-component 0.5.1 and gpui-component-assets 0.5.1 from the same
 upstream project. Both crates declare Apache-2.0. The bundled SVG assets include
 Lucide icon geometry; see the Lucide and Feather icon notices below.
 
@@ -447,10 +447,10 @@ END OF TERMS AND CONDITIONS
 
 Lucide and Feather icons (bundled gpui-component-assets SVGs and local variants)
 -----------------------------------------------------------------------------------
-aero embeds gpui-component-assets 0.5.1 SVGs, including the 24 bundled Lucide
+Looseleaf embeds gpui-component-assets 0.5.1 SVGs, including the 25 bundled Lucide
 icons referenced by UiIcon:
 
-  icons/folder.svg, icons/folder-open.svg, icons/bot.svg,
+  icons/folder.svg, icons/folder-open.svg, icons/bot.svg, icons/square-terminal.svg,
   icons/chevron-down.svg, icons/chevron-right.svg, icons/chevron-left.svg,
   icons/panel-left.svg, icons/panel-right.svg, icons/plus.svg,
   icons/minus.svg, icons/close.svg, icons/check.svg, icons/ellipsis.svg,
@@ -464,49 +464,51 @@ Other Lucide-derived SVGs embedded by gpui-component-assets are covered by
 these same notices. The crate code remains under Apache-2.0, whose license
 text appears in the GPUI-component section above.
 
-To avoid under-attributing the local icon set, all SVG glyphs under
-assets/icons/ are covered by these notices as a conservative set:
+The Looseleaf brand mark (assets/icons/looseleaf-mark.svg) is original artwork.
+To avoid under-attributing the other local glyphs, these notices cover the
+following set:
 
-  assets/icons/aero-box.svg, assets/icons/aero-capture.svg,
-  assets/icons/aero-chat.svg, assets/icons/aero-code.svg,
-  assets/icons/aero-download.svg, assets/icons/aero-eraser.svg,
-  assets/icons/aero-file-plus.svg, assets/icons/aero-fit.svg,
-  assets/icons/aero-graph.svg, assets/icons/aero-history.svg,
-  assets/icons/aero-image.svg, assets/icons/aero-keyboard.svg,
-  assets/icons/aero-link.svg, assets/icons/aero-lock.svg,
-  assets/icons/aero-mic.svg, assets/icons/aero-note.svg,
-  assets/icons/aero-paperclip.svg, assets/icons/aero-pen.svg,
-  assets/icons/aero-pencil.svg, assets/icons/aero-pin.svg,
-  assets/icons/aero-play.svg, assets/icons/aero-refresh.svg,
-  assets/icons/aero-save.svg, assets/icons/aero-select.svg,
-  assets/icons/aero-send.svg, assets/icons/aero-sparkles.svg,
-  assets/icons/aero-stop.svg, assets/icons/aero-trash.svg,
-  assets/icons/aero-unlink.svg, assets/icons/aero-unpin.svg
+  assets/icons/looseleaf-box.svg, assets/icons/looseleaf-capture.svg,
+  assets/icons/looseleaf-chat.svg, assets/icons/looseleaf-code.svg,
+  assets/icons/looseleaf-download.svg, assets/icons/looseleaf-eraser.svg,
+  assets/icons/looseleaf-file-plus.svg, assets/icons/looseleaf-fit.svg,
+  assets/icons/looseleaf-graph.svg, assets/icons/looseleaf-history.svg,
+  assets/icons/looseleaf-home.svg,
+  assets/icons/looseleaf-image.svg, assets/icons/looseleaf-keyboard.svg,
+  assets/icons/looseleaf-link.svg, assets/icons/looseleaf-lock.svg,
+  assets/icons/looseleaf-mic.svg, assets/icons/looseleaf-note.svg,
+  assets/icons/looseleaf-paperclip.svg, assets/icons/looseleaf-pen.svg,
+  assets/icons/looseleaf-pencil.svg, assets/icons/looseleaf-pin.svg,
+  assets/icons/looseleaf-play.svg, assets/icons/looseleaf-refresh.svg,
+  assets/icons/looseleaf-save.svg, assets/icons/looseleaf-select.svg,
+  assets/icons/looseleaf-send.svg, assets/icons/looseleaf-sparkles.svg,
+  assets/icons/looseleaf-stop.svg, assets/icons/looseleaf-trash.svg,
+  assets/icons/looseleaf-unlink.svg, assets/icons/looseleaf-unpin.svg
 
 Within that conservative coverage, the following local glyphs reproduce or
-adapt Feather/Lucide geometry (including aero-keyboard.svg as adapted Lucide
+adapt Feather/Lucide geometry (including looseleaf-keyboard.svg as adapted Lucide
 geometry):
 
   Reproduce Feather geometry:
-    assets/icons/aero-link.svg (link)
-    assets/icons/aero-paperclip.svg (paperclip)
+    assets/icons/looseleaf-link.svg (link)
+    assets/icons/looseleaf-paperclip.svg (paperclip)
 
   Adapt or reproduce Feather/Lucide geometry:
-    assets/icons/aero-download.svg (download)
-    assets/icons/aero-image.svg (image)
-    assets/icons/aero-lock.svg (lock)
-    assets/icons/aero-mic.svg (mic)
-    assets/icons/aero-save.svg (save)
-    assets/icons/aero-trash.svg (trash)
+    assets/icons/looseleaf-download.svg (download)
+    assets/icons/looseleaf-image.svg (image)
+    assets/icons/looseleaf-lock.svg (lock)
+    assets/icons/looseleaf-mic.svg (mic)
+    assets/icons/looseleaf-save.svg (save)
+    assets/icons/looseleaf-trash.svg (trash)
 
   Adapt or reproduce Lucide geometry:
-    assets/icons/aero-eraser.svg (eraser)
-    assets/icons/aero-file-plus.svg (file-plus)
-    assets/icons/aero-history.svg (history)
-    assets/icons/aero-keyboard.svg (keyboard)
+    assets/icons/looseleaf-eraser.svg (eraser)
+    assets/icons/looseleaf-file-plus.svg (file-plus)
+    assets/icons/looseleaf-history.svg (history)
+    assets/icons/looseleaf-keyboard.svg (keyboard)
 
 These local files may include modifications to stroke geometry, proportions,
-or subpaths to fit Aero's 24x24 monoline grid. The applicable notices are:
+or subpaths to fit Looseleaf's 24x24 monoline grid. The applicable notices are:
 
   Lucide:
     Source: https://github.com/lucide-icons/lucide
@@ -592,11 +594,11 @@ SOFTWARE.
 
 xattr 0.2.3 (vendored transitive dependency)
 -------------------------------------------
-aero uses a vendored copy of xattr 0.2.3 with a Linux/Android ENOATTR
-compatibility fix; provenance and the exact patch are documented in
-vendor/xattr/README.aero.md.
+Looseleaf uses a vendored copy of xattr 0.2.3 with a Linux/Android ENOATTR
+compatibility fix. On these platforms the patch uses libc::ENODATA.
 
   Source: crates.io https://crates.io/crates/xattr/0.2.3
+  SHA-256: 6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc
   Upstream: https://github.com/Stebalien/xattr
   Author: Steven Allen
   License: MIT OR Apache-2.0

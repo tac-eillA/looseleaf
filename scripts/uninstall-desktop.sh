@@ -11,12 +11,12 @@ usage() {
   cat <<EOF
 Usage: $PROG
 
-Remove aero's user-local desktop integration:
-  BINDIR/aero
-  DATADIR/applications/aero.desktop
-  DATADIR/icons/hicolor/scalable/apps/aero.svg
-  DATADIR/icons/hicolor/256x256/apps/aero.png
-  PREFIX/share/doc/aero/THIRD_PARTY_NOTICES.txt
+Remove Looseleaf's user-local desktop integration:
+  BINDIR/looseleaf
+  DATADIR/applications/looseleaf.desktop
+  DATADIR/icons/hicolor/scalable/apps/looseleaf.svg
+  DATADIR/icons/hicolor/256x256/apps/looseleaf.png
+  PREFIX/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt
 
 Environment (use the same values as install-desktop.sh):
   PREFIX          Install prefix (default: \$HOME/.local)
@@ -156,12 +156,12 @@ else
   DATA_DIR="$DEFAULT_DATA"
 fi
 DESTDIR_CLEAN=$(clean_destdir "${DESTDIR:-}")
-BIN_REL="${BIN_DIR#/}/aero"
-SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/aero.svg"
-PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/aero.png"
-DESKTOP_REL="${DATA_DIR#/}/applications/aero.desktop"
-NOTICES_REL="${PREFIX_DIR#/}/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-DOCS_REL="${PREFIX_DIR#/}/share/doc/aero"
+BIN_REL="${BIN_DIR#/}/looseleaf"
+SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/looseleaf.svg"
+PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/looseleaf.png"
+DESKTOP_REL="${DATA_DIR#/}/applications/looseleaf.desktop"
+NOTICES_REL="${PREFIX_DIR#/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+DOCS_REL="${PREFIX_DIR#/}/share/doc/looseleaf"
 
 DESTDIR_ROOT=""
 if [ -n "$DESTDIR_CLEAN" ]; then
@@ -174,11 +174,11 @@ if [ -n "$DESTDIR_CLEAN" ]; then
   fi
 fi
 
-BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/aero"
-SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/aero.svg"
-PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/aero.png"
-DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/aero.desktop"
-NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/looseleaf"
+SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/looseleaf.svg"
+PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/looseleaf.png"
+DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/looseleaf.desktop"
+NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 remove_file() {
   path=$1
@@ -221,7 +221,7 @@ if [ -n "$DESTDIR_ROOT" ]; then
   check_staged_path "share/doc directory" "${PREFIX_DIR#/}/share/doc"
 fi
 
-printf 'Removing aero desktop integration:\n'
+printf 'Removing Looseleaf desktop integration:\n'
 remove_file "$BIN_DEST"
 remove_file "$SVG_DEST"
 remove_file "$PNG_DEST"
@@ -235,7 +235,7 @@ prune_empty_dir "${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable"
 prune_empty_dir "${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps"
 prune_empty_dir "${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256"
 prune_empty_dir "${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor"
-prune_empty_dir "${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/aero"
+prune_empty_dir "${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf"
 prune_empty_dir "${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc"
 
 printf 'Uninstall complete.\n'

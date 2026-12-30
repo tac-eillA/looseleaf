@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-pub const ARG: &str = "--aero-operation-worker";
+pub const ARG: &str = "--looseleaf-operation-worker";
 const MAX_REQUEST: usize = 192 * 1024;
 const MAX_REPLY: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
@@ -58,7 +58,7 @@ pub fn invoke(
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Result<Value> {
-    let dir = aero::private_temp::private_tempdir("aero-operation-")?;
+    let dir = looseleaf::private_temp::private_tempdir("looseleaf-operation-")?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(ARG)

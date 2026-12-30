@@ -1,4 +1,4 @@
-//! Plain data types shared by the aero application shell.
+//! Plain data types shared by the Looseleaf application shell.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use crate::store::{
     ConversationSummary, Store, TranscriptEntry, transcript_entry_storage_upper_bound,
     transcript_text_storage_upper_bound,
 };
-use aero::canvases::GraphRevision;
+use looseleaf::canvases::GraphRevision;
 
 /// Clear acknowledgement appended when a live reply is stopped early because
 /// this chat's storage budget is full. The partial reply above is kept intact.

@@ -6,10 +6,10 @@ use crate::editor::{EditorCommand, Shortcuts};
 use crate::graph::NodeKind;
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
-use aero::design::rgb;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use gpui_component::{h_flex, v_flex};
-use ui::AeroStyled as _;
+use looseleaf::design::rgb;
+use ui::LooseleafStyled as _;
 
 #[derive(Default)]
 pub(super) struct Commands {
@@ -156,7 +156,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
             A::Updates,
             I::Refresh,
             "App",
-            "Aero updates",
+            "Looseleaf updates",
             "release changelog version download install",
             "",
         ),
@@ -211,7 +211,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Settings,
             I::Settings,
-            "Aero",
+            "Looseleaf",
             "Settings",
             "preferences appearance theme light dark",
             "Mod+,",
@@ -219,7 +219,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Activity,
             I::History,
-            "Aero",
+            "Looseleaf",
             "Activity",
             "notifications messages errors",
             "",
@@ -227,7 +227,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Diagnostics,
             I::Info,
-            "Aero",
+            "Looseleaf",
             "Diagnostics",
             "troubleshoot check system device",
             "",
@@ -235,7 +235,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Setup,
             I::Sparkles,
-            "Aero",
+            "Looseleaf",
             "Replay setup",
             "welcome onboarding first run",
             "",
@@ -243,7 +243,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Shortcuts,
             I::Keyboard,
-            "Aero",
+            "Looseleaf",
             "Edit canvas shortcuts",
             "remap key bindings customize keyboard",
             "",
@@ -251,7 +251,7 @@ fn catalog(graph: &Graph, book: Option<&CanvasBook>, bindings: &Shortcuts) -> Ve
         Entry::new(
             A::Help,
             I::Info,
-            "Aero",
+            "Looseleaf",
             "Help and shortcuts",
             "keys keyboard guide",
             "F1",
@@ -426,7 +426,7 @@ fn surface(content: Div) -> AnyElement {
         .into_any_element()
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn prepare_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -725,7 +725,7 @@ impl AeroApp {
             .min_w(px(0.))
             .gap(px(15.))
             .child(keyboard_group(
-                "In Aero",
+                "In Looseleaf",
                 &[
                     ("Commands", "Mod+K"),
                     ("Settings", "Mod+,"),

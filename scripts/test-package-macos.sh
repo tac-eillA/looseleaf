@@ -13,7 +13,7 @@ PACKAGER="$REPO_ROOT/scripts/package-macos.sh"
 
 BASE_PATH=${PATH:-/usr/bin:/bin}
 REAL_MV=$(command -v mv) || { echo "mv not found" >&2; exit 1; }
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/aero-package-macos-test.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/looseleaf-package-macos-test.XXXXXX")
 cleanup() {
   rm -rf "$WORK"
 }
@@ -23,11 +23,11 @@ MOCK_BIN="$WORK/mock tools"
 mkdir -p "$MOCK_BIN"
 SIGN_LOG="$WORK/codesign.log"
 FAKE_HOME="$WORK/home"
-FAKE_AERO="$WORK/Fake Aero/bin/aero"
+FAKE_LOOSELEAF="$WORK/Fake Looseleaf/bin/looseleaf"
 FAKE_ICNS="$WORK/fake icon.icns"
-mkdir -p "$FAKE_HOME" "$(dirname -- "$FAKE_AERO")"
-printf '#!/bin/sh\nexit 0\n' > "$FAKE_AERO"
-chmod 0755 "$FAKE_AERO"
+mkdir -p "$FAKE_HOME" "$(dirname -- "$FAKE_LOOSELEAF")"
+printf '#!/bin/sh\nexit 0\n' > "$FAKE_LOOSELEAF"
+chmod 0755 "$FAKE_LOOSELEAF"
 printf 'fake icns\n' > "$FAKE_ICNS"
 
 cat > "$MOCK_BIN/uname" <<'MOCK'
@@ -240,8 +240,8 @@ run_pkg() {
     HOME="$FAKE_HOME" \
     TMPDIR="$WORK" \
     DIST_DIR="$dist" \
-    AERO_BIN="$FAKE_AERO" \
-    AERO_ICNS="$FAKE_ICNS" \
+    LOOSELEAF_BIN="$FAKE_LOOSELEAF" \
+    LOOSELEAF_ICNS="$FAKE_ICNS" \
     "$@" \
     "$pkg" > "$log" 2>&1
 }
@@ -342,15 +342,15 @@ EOF
 }
 
 check_signing() {
-  expected_entitlements=${1:-"$REPO_ROOT/packaging/macos/aero.entitlements"}
+  expected_entitlements=${1:-"$REPO_ROOT/packaging/macos/looseleaf.entitlements"}
   grep -q '^VERIFY|.*|deep=1$' "$SIGN_LOG" || fail "expected final deep codesign verification"
   last_sign=$(grep '^SIGN|' "$SIGN_LOG" | tail -n 1)
   case "$last_sign" in
-    *"/aero.app|identity=-|options=runtime|entitlements=$expected_entitlements")
+    *"/Looseleaf.app|identity=-|options=runtime|entitlements=$expected_entitlements")
       ;;
     *) fail "unexpected final app signing record: $last_sign" ;;
   esac
-  app_line=$(grep -nF "/aero.app|identity=" "$SIGN_LOG" | tail -n 1 | cut -d: -f1)
+  app_line=$(grep -nF "/Looseleaf.app|identity=" "$SIGN_LOG" | tail -n 1 | cut -d: -f1)
   [ -n "$app_line" ] || fail "missing app sign record"
   nested_after=$( { grep -n '^SIGN|.*Contents/Helpers/.*|' "$SIGN_LOG" || true; } | awk -F: -v app="$app_line" '$1 >= app { print }')
   [ -z "$nested_after" ] || fail "nested helper/library was not signed before the app"
@@ -358,7 +358,7 @@ check_signing() {
 
 check_no_swap_leftovers() {
   dist=$1
-  for leftover in "$dist"/.aero-app*; do
+  for leftover in "$dist"/.looseleaf-app*; do
     if [ -e "$leftover" ] || [ -L "$leftover" ]; then
       fail "unexpected staging or backup path left behind: $leftover"
     fi
@@ -382,7 +382,7 @@ make_model_fixture_packager() {
   mkdir -p "$dest/scripts" "$dest/packaging/macos"
   cp "$PACKAGER" "$dest/scripts/package-macos.sh"
   cp "$REPO_ROOT/packaging/macos/Info.plist" "$dest/packaging/macos/Info.plist"
-  cp "$REPO_ROOT/packaging/macos/aero.entitlements" "$dest/packaging/macos/aero.entitlements"
+  cp "$REPO_ROOT/packaging/macos/looseleaf.entitlements" "$dest/packaging/macos/looseleaf.entitlements"
   cp "$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt" "$dest/packaging/THIRD_PARTY_NOTICES.txt"
   awk -v bytes="$model_bytes" -v sha="$model_sha" '
     $0 == "MODEL_BYTES=574041195" {
@@ -407,8 +407,8 @@ make_model_fixture_packager() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. AERO_BUNDLE_WHISPER=0 skips Whisper completely, even with a bogus
-#    AERO_WHISPER_CLI and a broken whisper-cli on PATH.
+# 1. LOOSELEAF_BUNDLE_WHISPER=0 skips Whisper completely, even with a bogus
+#    LOOSELEAF_WHISPER_CLI and a broken whisper-cli on PATH.
 # ---------------------------------------------------------------------------
 case0="$WORK/case 1 unbundled"
 mkdir -p "$case0/broken bin"
@@ -416,16 +416,24 @@ printf '#!/bin/sh\nexit 99\n' > "$case0/broken bin/whisper-cli"
 chmod 0755 "$case0/broken bin/whisper-cli"
 dist0="$case0/Output Dir"
 run_pkg "$case0.log" "$dist0" \
-  AERO_BUNDLE_WHISPER=0 \
-  AERO_WHISPER_CLI="$case0/broken bin/whisper-cli" \
+  LOOSELEAF_BUNDLE_WHISPER=0 \
+  AERO_BUNDLE_WHISPER=1 \
+  AERO_VERSION=1.2.3 \
+  LOOSELEAF_WHISPER_CLI="$case0/broken bin/whisper-cli" \
   "PATH=$case0/broken bin:$MOCK_BIN:$BASE_PATH" \
   || fail "unbundled packaging failed: $(cat "$case0.log")"
-[ -x "$dist0/aero.app/Contents/MacOS/aero" ] || fail "unbundled app missing"
-[ ! -e "$dist0/aero.app/Contents/Helpers/whisper-cli" ] || fail "unbundled package unexpectedly contains whisper-cli"
+[ -x "$dist0/Looseleaf.app/Contents/MacOS/looseleaf" ] || fail "unbundled app missing"
+plist0="$dist0/Looseleaf.app/Contents/Info.plist"
+assert_contains "$plist0" "<string>Looseleaf</string>"
+assert_contains "$plist0" "<string>dev.looseleaf.app</string>"
+assert_contains "$plist0" "<string>looseleaf</string>"
+assert_contains "$plist0" "<string>looseleaf.icns</string>"
+assert_contains "$plist0" "<string>1.2.3</string>"
+[ ! -e "$dist0/Looseleaf.app/Contents/Helpers/whisper-cli" ] || fail "unbundled package unexpectedly contains whisper-cli"
 assert_contains "$case0.log" "whisper-cli not bundled"
 assert_not_contains "$SIGN_LOG" "whisper-cli"
-notices0="$dist0/aero.app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
-assert_contains "$notices0" "aero's own source and Cargo.toml do not assert a license"
+notices0="$dist0/Looseleaf.app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+assert_contains "$notices0" "Looseleaf's own source and Cargo.toml do not assert a license"
 assert_contains "$notices0" "gpui 0.2.2 (linked UI framework)"
 assert_contains "$notices0" "Copyright 2022 - 2025 Zed Industries, Inc."
 assert_contains "$notices0" "https://static.crates.io/crates/gpui/gpui-0.2.2.crate"
@@ -437,7 +445,7 @@ assert_contains "$notices0" "Copyright (c) 2015 Steven Allen"
 assert_contains "$notices0" "Apache License"
 assert_contains "$notices0" "whisper.cpp (whisper-cli and shared libraries)"
 check_signing
-echo "ok 1: AERO_BUNDLE_WHISPER=0 skips Whisper and still signs the app"
+echo "ok 1: LOOSELEAF_BUNDLE_WHISPER=0 skips Whisper and still signs the app"
 
 # ---------------------------------------------------------------------------
 # 2. Dynamic ggml backends (Homebrew-style GGML_BACKEND_DL), paths with spaces,
@@ -494,10 +502,10 @@ add_lib_id "$vendor1/libextra.dylib" "@rpath/libextra.dylib"
 
 dist1="$case1/Output Dir"
 run_pkg "$case1.log" "$dist1" \
-  AERO_BUNDLE_WHISPER=1 \
-  AERO_WHISPER_CLI="$cli1" \
+  LOOSELEAF_BUNDLE_WHISPER=1 \
+  LOOSELEAF_WHISPER_CLI="$cli1" \
   || fail "dynamic Whisper packaging failed: $(cat "$case1.log")"
-app1="$dist1/aero.app"
+app1="$dist1/Looseleaf.app"
 for name in whisper-cli libwhisper.1.dylib libggml.0.dylib libggml-base.0.dylib \
     libggml-cpu-demo.so libggml-metal.so libggml-blas.dylib libextra.dylib; do
   [ -f "$app1/Contents/Helpers/$name" ] || fail "missing bundled file: $name"
@@ -530,10 +538,10 @@ cli2="$case2/bin dir/whisper-cli"
 make_helper "$cli2" normal "/usr/lib/libSystem.B.dylib" "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 dist2="$case2/Output Dir"
 run_pkg "$case2.log" "$dist2" \
-  AERO_BUNDLE_WHISPER=1 \
-  AERO_WHISPER_CLI="$cli2" \
+  LOOSELEAF_BUNDLE_WHISPER=1 \
+  LOOSELEAF_WHISPER_CLI="$cli2" \
   || fail "static Whisper packaging failed: $(cat "$case2.log")"
-app2="$dist2/aero.app"
+app2="$dist2/Looseleaf.app"
 [ -f "$app2/Contents/Helpers/whisper-cli" ] || fail "static helper missing"
 [ "$(find "$app2/Contents/Helpers" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] || fail "static helper unexpectedly bundled extra files"
 check_bundle_metadata "$app2"
@@ -548,12 +556,12 @@ case3="$WORK/case 4 missing"
 cli3="$case3/bin/whisper-cli"
 make_helper "$cli3" normal "/usr/lib/libSystem.B.dylib" "$case3/missing dir/libmissing.dylib"
 dist3="$case3/Output Dir"
-if run_pkg "$case3.log" "$dist3" AERO_BUNDLE_WHISPER=1 AERO_WHISPER_CLI="$cli3"; then
+if run_pkg "$case3.log" "$dist3" LOOSELEAF_BUNDLE_WHISPER=1 LOOSELEAF_WHISPER_CLI="$cli3"; then
   fail "missing dependency unexpectedly succeeded"
 fi
 assert_contains "$case3.log" "missing non-system dependency"
 assert_contains "$case3.log" "libmissing.dylib"
-[ ! -e "$dist3/aero.app" ] || fail "failed package left aero.app behind"
+[ ! -e "$dist3/Looseleaf.app" ] || fail "failed package left Looseleaf.app behind"
 echo "ok 4: missing non-system dependency fails clearly"
 
 # ---------------------------------------------------------------------------
@@ -570,12 +578,12 @@ make_helper "$cli4" normal \
   "$case4/first dir/libdup.dylib" \
   "$case4/second dir/libdup.dylib"
 dist4="$case4/Output Dir"
-if run_pkg "$case4.log" "$dist4" AERO_BUNDLE_WHISPER=1 AERO_WHISPER_CLI="$cli4"; then
+if run_pkg "$case4.log" "$dist4" LOOSELEAF_BUNDLE_WHISPER=1 LOOSELEAF_WHISPER_CLI="$cli4"; then
   fail "basename collision unexpectedly succeeded"
 fi
 assert_contains "$case4.log" "basename collision"
 assert_contains "$case4.log" "libdup.dylib"
-[ ! -e "$dist4/aero.app" ] || fail "collision package left aero.app behind"
+[ ! -e "$dist4/Looseleaf.app" ] || fail "collision package left Looseleaf.app behind"
 echo "ok 5: dylib basename collision fails clearly"
 
 # ---------------------------------------------------------------------------
@@ -588,12 +596,12 @@ make_helper "$cli5" normal "$case5/lib/libggml.0.dylib" "/usr/lib/libSystem.B.dy
 make_lib "$case5/lib/libggml.0.dylib" "/usr/lib/libSystem.B.dylib"
 add_lib_id "$case5/lib/libggml.0.dylib" "@rpath/libggml.0.dylib"
 dist5="$case5/Output Dir"
-if run_pkg "$case5.log" "$dist5" AERO_BUNDLE_WHISPER=1 AERO_WHISPER_CLI="$cli5"; then
+if run_pkg "$case5.log" "$dist5" LOOSELEAF_BUNDLE_WHISPER=1 LOOSELEAF_WHISPER_CLI="$cli5"; then
   fail "dynamic build without modules unexpectedly succeeded"
 fi
 assert_contains "$case5.log" "runtime-loaded ggml backends"
 assert_contains "$case5.log" "no ggml backend module directory with a CPU module was found"
-[ ! -e "$dist5/aero.app" ] || fail "broken dynamic package left aero.app behind"
+[ ! -e "$dist5/Looseleaf.app" ] || fail "broken dynamic package left Looseleaf.app behind"
 echo "ok 6: dynamic ggml build without modules fails closed"
 
 # ---------------------------------------------------------------------------
@@ -619,11 +627,11 @@ add_lib_id "$lib6/libggml-base.0.dylib" "@rpath/libggml-base.0.dylib"
 make_lib "$mod6/libggml-cpu-demo.so" "@rpath/libggml-base.0.dylib" "/usr/lib/libSystem.B.dylib"
 add_lib_rpath "$mod6/libggml-cpu-demo.so" "$lib6"
 dist6="$case6/Output Dir"
-if run_pkg "$case6.log" "$dist6" AERO_BUNDLE_WHISPER=1 AERO_WHISPER_CLI="$cli6"; then
+if run_pkg "$case6.log" "$dist6" LOOSELEAF_BUNDLE_WHISPER=1 LOOSELEAF_WHISPER_CLI="$cli6"; then
   fail "helper failing the CPU capability probe unexpectedly succeeded"
 fi
 assert_contains "$case6.log" "capability probe did not load a bundled ggml CPU backend module"
-[ ! -e "$dist6/aero.app" ] || fail "capability failure left aero.app behind"
+[ ! -e "$dist6/Looseleaf.app" ] || fail "capability failure left Looseleaf.app behind"
 echo "ok 7: capability probe rejects a helper that does not load bundled CPU"
 
 # ---------------------------------------------------------------------------
@@ -633,30 +641,30 @@ case7="$WORK/case 8 help failure"
 cli7="$case7/bin/whisper-cli"
 make_helper "$cli7" help_fail "/usr/lib/libSystem.B.dylib"
 dist7="$case7/Output Dir"
-if run_pkg "$case7.log" "$dist7" AERO_BUNDLE_WHISPER=1 AERO_WHISPER_CLI="$cli7"; then
+if run_pkg "$case7.log" "$dist7" LOOSELEAF_BUNDLE_WHISPER=1 LOOSELEAF_WHISPER_CLI="$cli7"; then
   fail "helper failing --help unexpectedly succeeded"
 fi
 assert_contains "$case7.log" "capability check (--help exited non-zero)"
-[ ! -e "$dist7/aero.app" ] || fail "help failure left aero.app behind"
+[ ! -e "$dist7/Looseleaf.app" ] || fail "help failure left Looseleaf.app behind"
 echo "ok 8: --help capability validation failure is reported"
 
 # ---------------------------------------------------------------------------
-# 9. Replacing an existing aero.app preserves unrelated DIST_DIR folders,
+# 9. Replacing an existing Looseleaf.app preserves unrelated DIST_DIR folders,
 #    files and symlinks and leaves no hidden staging or backup directories.
 # ---------------------------------------------------------------------------
 case8="$WORK/case 9 preserve unrelated"
 dist8="$case8/Output Dir"
-mkdir -p "$dist8/aero.app/Contents" "$dist8/keep folder" "$case8/outside"
-printf 'old bundle\n' > "$dist8/aero.app/Contents/old.txt"
-ln -s "$case8/outside" "$dist8/aero.app/Contents/old-link"
+mkdir -p "$dist8/Looseleaf.app/Contents" "$dist8/keep folder" "$case8/outside"
+printf 'old bundle\n' > "$dist8/Looseleaf.app/Contents/old.txt"
+ln -s "$case8/outside" "$dist8/Looseleaf.app/Contents/old-link"
 printf 'keep file\n' > "$dist8/keep folder/note.txt"
 printf 'outside target\n' > "$case8/outside/target.txt"
 ln -s "$case8/outside" "$dist8/unrelated-link"
 ln -s "$case8/outside/target.txt" "$dist8/keep folder/file-link"
-run_pkg "$case8.log" "$dist8" AERO_BUNDLE_WHISPER=0 \
+run_pkg "$case8.log" "$dist8" LOOSELEAF_BUNDLE_WHISPER=0 \
   || fail "replacing package failed: $(cat "$case8.log")"
-app8="$dist8/aero.app"
-[ -x "$app8/Contents/MacOS/aero" ] || fail "replacement app missing executable"
+app8="$dist8/Looseleaf.app"
+[ -x "$app8/Contents/MacOS/looseleaf" ] || fail "replacement app missing executable"
 [ ! -e "$app8/Contents/old.txt" ] || fail "old bundle content was not replaced"
 [ "$(cat "$dist8/keep folder/note.txt")" = "keep file" ] || fail "unrelated folder content changed"
 [ "$(cat "$case8/outside/target.txt")" = "outside target" ] || fail "outside target changed"
@@ -674,22 +682,22 @@ echo "ok 9: replacement preserves unrelated entries and symlinks"
 # ---------------------------------------------------------------------------
 case9="$WORK/case 10 rollback"
 dist9="$case9/Output Dir"
-mkdir -p "$dist9/aero.app/Contents" "$dist9/keep folder" "$case9/outside"
-printf 'previous bundle\n' > "$dist9/aero.app/Contents/marker.txt"
+mkdir -p "$dist9/Looseleaf.app/Contents" "$dist9/keep folder" "$case9/outside"
+printf 'previous bundle\n' > "$dist9/Looseleaf.app/Contents/marker.txt"
 printf 'keep\n' > "$dist9/keep folder/note.txt"
 printf 'outside\n' > "$case9/outside/target.txt"
 ln -s "$case9/outside" "$dist9/unrelated-link"
-if run_pkg "$case9.log" "$dist9" AERO_BUNDLE_WHISPER=0 \
-    MOCK_FAIL_MV_DEST="$dist9/aero.app" \
+if run_pkg "$case9.log" "$dist9" LOOSELEAF_BUNDLE_WHISPER=0 \
+    MOCK_FAIL_MV_DEST="$dist9/Looseleaf.app" \
     MOCK_FAIL_MV_ONCE=1 \
     MOCK_FAIL_MV_MARKER="$case9/mv-failed"; then
   fail "injected final move failure unexpectedly succeeded"
 fi
 [ -e "$case9/mv-failed" ] || fail "injected final move failure was not triggered"
 assert_contains "$case9.log" "failed to install the packaged bundle"
-[ -f "$dist9/aero.app/Contents/marker.txt" ] || fail "rollback did not restore previous bundle"
-[ "$(cat "$dist9/aero.app/Contents/marker.txt")" = "previous bundle" ] || fail "restored bundle content changed"
-[ ! -e "$dist9/aero.app/Contents/MacOS/aero" ] || fail "failed move left new bundle in place"
+[ -f "$dist9/Looseleaf.app/Contents/marker.txt" ] || fail "rollback did not restore previous bundle"
+[ "$(cat "$dist9/Looseleaf.app/Contents/marker.txt")" = "previous bundle" ] || fail "restored bundle content changed"
+[ ! -e "$dist9/Looseleaf.app/Contents/MacOS/looseleaf" ] || fail "failed move left new bundle in place"
 [ "$(cat "$dist9/keep folder/note.txt")" = "keep" ] || fail "unrelated folder changed after rollback"
 [ -L "$dist9/unrelated-link" ] || fail "unrelated symlink changed after rollback"
 [ "$(readlink "$dist9/unrelated-link")" = "$case9/outside" ] || fail "unrelated symlink target changed after rollback"
@@ -703,50 +711,50 @@ echo "ok 10: failed final move rolls back the previous bundle"
 # ---------------------------------------------------------------------------
 case10="$WORK/case 11 backup failure"
 dist10="$case10/Output Dir"
-mkdir -p "$dist10/aero.app/Contents" "$dist10/keep"
-printf 'still here\n' > "$dist10/aero.app/Contents/marker.txt"
+mkdir -p "$dist10/Looseleaf.app/Contents" "$dist10/keep"
+printf 'still here\n' > "$dist10/Looseleaf.app/Contents/marker.txt"
 printf 'keep\n' > "$dist10/keep/note.txt"
 ln -s "$case10/keep" "$dist10/unrelated-link"
-if run_pkg "$case10.log" "$dist10" AERO_BUNDLE_WHISPER=0 \
-    MOCK_FAIL_MV_SRC="$dist10/aero.app"; then
+if run_pkg "$case10.log" "$dist10" LOOSELEAF_BUNDLE_WHISPER=0 \
+    MOCK_FAIL_MV_SRC="$dist10/Looseleaf.app"; then
   fail "injected backup move failure unexpectedly succeeded"
 fi
 assert_contains "$case10.log" "failed to move the previous bundle aside"
-[ "$(cat "$dist10/aero.app/Contents/marker.txt")" = "still here" ] || fail "backup failure damaged previous bundle"
-[ ! -e "$dist10/aero.app/Contents/MacOS/aero" ] || fail "backup failure installed new bundle"
+[ "$(cat "$dist10/Looseleaf.app/Contents/marker.txt")" = "still here" ] || fail "backup failure damaged previous bundle"
+[ ! -e "$dist10/Looseleaf.app/Contents/MacOS/looseleaf" ] || fail "backup failure installed new bundle"
 [ "$(cat "$dist10/keep/note.txt")" = "keep" ] || fail "backup failure changed unrelated folder"
 [ -L "$dist10/unrelated-link" ] || fail "backup failure changed unrelated symlink"
 check_no_swap_leftovers "$dist10"
 echo "ok 11: failed backup move leaves the previous bundle intact"
 
 # ---------------------------------------------------------------------------
-# 12. An existing aero.app symlink is rolled back on failure and replaced on
+# 12. An existing Looseleaf.app symlink is rolled back on failure and replaced on
 #     success without touching its target.
 # ---------------------------------------------------------------------------
 case11="$WORK/case 12 symlink destination"
 dist11="$case11/Output Dir"
 mkdir -p "$dist11" "$case11/old target"
 printf 'target data\n' > "$case11/old target/data.txt"
-ln -s "$case11/old target" "$dist11/aero.app"
-if run_pkg "$case11.log" "$dist11" AERO_BUNDLE_WHISPER=0 \
-    MOCK_FAIL_MV_DEST="$dist11/aero.app" \
+ln -s "$case11/old target" "$dist11/Looseleaf.app"
+if run_pkg "$case11.log" "$dist11" LOOSELEAF_BUNDLE_WHISPER=0 \
+    MOCK_FAIL_MV_DEST="$dist11/Looseleaf.app" \
     MOCK_FAIL_MV_ONCE=1 \
     MOCK_FAIL_MV_MARKER="$case11/mv-failed"; then
   fail "injected symlink replacement failure unexpectedly succeeded"
 fi
-[ -L "$dist11/aero.app" ] || fail "rollback did not restore aero.app symlink"
-[ "$(readlink "$dist11/aero.app")" = "$case11/old target" ] || fail "restored symlink target changed"
+[ -L "$dist11/Looseleaf.app" ] || fail "rollback did not restore Looseleaf.app symlink"
+[ "$(readlink "$dist11/Looseleaf.app")" = "$case11/old target" ] || fail "restored symlink target changed"
 [ "$(cat "$case11/old target/data.txt")" = "target data" ] || fail "symlink target changed on rollback"
 check_no_swap_leftovers "$dist11"
-run_pkg "$case11.log" "$dist11" AERO_BUNDLE_WHISPER=0 \
+run_pkg "$case11.log" "$dist11" LOOSELEAF_BUNDLE_WHISPER=0 \
   || fail "symlink replacement package failed: $(cat "$case11.log")"
-if [ -L "$dist11/aero.app" ] || [ ! -d "$dist11/aero.app" ]; then
-  fail "successful package did not replace aero.app symlink with a directory"
+if [ -L "$dist11/Looseleaf.app" ] || [ ! -d "$dist11/Looseleaf.app" ]; then
+  fail "successful package did not replace Looseleaf.app symlink with a directory"
 fi
-[ -x "$dist11/aero.app/Contents/MacOS/aero" ] || fail "symlink replacement app missing executable"
+[ -x "$dist11/Looseleaf.app/Contents/MacOS/looseleaf" ] || fail "symlink replacement app missing executable"
 [ "$(cat "$case11/old target/data.txt")" = "target data" ] || fail "symlink target was modified or removed"
 check_no_swap_leftovers "$dist11"
-echo "ok 12: aero.app symlink target is preserved across rollback and replacement"
+echo "ok 12: Looseleaf.app symlink target is preserved across rollback and replacement"
 
 # ---------------------------------------------------------------------------
 # 13. If restoring the previous bundle also fails, its hidden backup is kept
@@ -754,25 +762,25 @@ echo "ok 12: aero.app symlink target is preserved across rollback and replacemen
 # ---------------------------------------------------------------------------
 case12="$WORK/case 13 rollback failure"
 dist12="$case12/Output Dir"
-mkdir -p "$dist12/aero.app/Contents" "$dist12/keep"
-printf 'must survive\n' > "$dist12/aero.app/Contents/marker.txt"
+mkdir -p "$dist12/Looseleaf.app/Contents" "$dist12/keep"
+printf 'must survive\n' > "$dist12/Looseleaf.app/Contents/marker.txt"
 printf 'keep\n' > "$dist12/keep/note.txt"
-if run_pkg "$case12.log" "$dist12" AERO_BUNDLE_WHISPER=0 \
-    MOCK_FAIL_MV_DEST="$dist12/aero.app"; then
+if run_pkg "$case12.log" "$dist12" LOOSELEAF_BUNDLE_WHISPER=0 \
+    MOCK_FAIL_MV_DEST="$dist12/Looseleaf.app"; then
   fail "injected swap and rollback failures unexpectedly succeeded"
 fi
 assert_contains "$case12.log" "previous bundle preserved at"
-[ ! -e "$dist12/aero.app" ] || fail "failed rollback unexpectedly left aero.app in place"
+[ ! -e "$dist12/Looseleaf.app" ] || fail "failed rollback unexpectedly left Looseleaf.app in place"
 backup_found=0
-for backup_dir in "$dist12"/.aero-app-backup.*; do
-  if [ ! -d "$backup_dir/aero.app/Contents" ]; then continue; fi
-  [ "$(cat "$backup_dir/aero.app/Contents/marker.txt")" = "must survive" ] \
+for backup_dir in "$dist12"/.looseleaf-app-backup.*; do
+  if [ ! -d "$backup_dir/Looseleaf.app/Contents" ]; then continue; fi
+  [ "$(cat "$backup_dir/Looseleaf.app/Contents/marker.txt")" = "must survive" ] \
     || fail "preserved backup bundle content changed"
   backup_found=$((backup_found + 1))
 done
 [ "$backup_found" = "1" ] || fail "failed rollback did not preserve exactly one backup bundle"
 [ "$(cat "$dist12/keep/note.txt")" = "keep" ] || fail "rollback failure changed unrelated folder"
-for leftover in "$dist12"/.aero-app.*; do
+for leftover in "$dist12"/.looseleaf-app.*; do
   if [ -e "$leftover" ] || [ -L "$leftover" ]; then
     fail "failed rollback left staging path behind: $leftover"
   fi
@@ -780,7 +788,7 @@ done
 echo "ok 13: failed rollback preserves and reports the previous bundle backup"
 
 # ---------------------------------------------------------------------------
-# 14. AERO_BUNDLE_MODEL fails closed when neither shasum nor sha256sum exists
+# 14. LOOSELEAF_BUNDLE_MODEL fails closed when neither shasum nor sha256sum exists
 #     instead of skipping SHA-256 verification.
 # ---------------------------------------------------------------------------
 case13="$WORK/case 14 model without sha tools"
@@ -797,14 +805,14 @@ done
 [ ! -e "$no_sha_bin/shasum" ] && [ ! -e "$no_sha_bin/sha256sum" ] \
   || fail "no-sha PATH unexpectedly contains a SHA-256 tool"
 dist13="$case13/Output Dir"
-if run_pkg "$case13.log" "$dist13" AERO_BUNDLE_WHISPER=0 \
-    AERO_BUNDLE_MODEL="$model13" \
+if run_pkg "$case13.log" "$dist13" LOOSELEAF_BUNDLE_WHISPER=0 \
+    LOOSELEAF_BUNDLE_MODEL="$model13" \
     "PATH=$MOCK_BIN:$no_sha_bin"; then
   fail "model packaging without shasum/sha256sum unexpectedly succeeded"
 fi
 assert_contains "$case13.log" "no shasum or sha256sum found"
-assert_contains "$case13.log" "cannot verify SHA-256 of AERO_BUNDLE_MODEL"
-[ ! -e "$dist13/aero.app" ] || fail "model verification failure left aero.app behind"
+assert_contains "$case13.log" "cannot verify SHA-256 of LOOSELEAF_BUNDLE_MODEL"
+[ ! -e "$dist13/Looseleaf.app" ] || fail "model verification failure left Looseleaf.app behind"
 check_no_swap_leftovers "$dist13"
 echo "ok 14: model SHA-256 verification fails closed without shasum or sha256sum"
 
@@ -815,7 +823,7 @@ echo "ok 14: model SHA-256 verification fails closed without shasum or sha256sum
 case14="$WORK/case 15 model success fixture"
 mkdir -p "$case14"
 model14="$case14/model.bin"
-printf 'tiny aero model fixture 0001\n' > "$model14"
+printf 'tiny looseleaf model fixture 0001\n' > "$model14"
 model14_size=$(wc -c < "$model14" | tr -d '[:space:]')
 model14_sha=$(file_sha256 "$model14")
 prod_sha_before=$(file_sha256 "$PACKAGER")
@@ -832,15 +840,15 @@ grep -Fxq 'MODEL_SHA256="394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5
 dist14="$case14/Output Dir"
 TEST_PACKAGER="$case14/package copy/scripts/package-macos.sh" \
   run_pkg "$case14.log" "$dist14" \
-    AERO_BUNDLE_WHISPER=0 \
-    AERO_BUNDLE_MODEL="$model14" \
-    AERO_VERSION=1.2.3 \
+    LOOSELEAF_BUNDLE_WHISPER=0 \
+    LOOSELEAF_BUNDLE_MODEL="$model14" \
+    LOOSELEAF_VERSION=1.2.3 \
   || fail "tiny fixture model packaging failed: $(cat "$case14.log")"
-bundled_model14="$dist14/aero.app/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"
+bundled_model14="$dist14/Looseleaf.app/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"
 [ -f "$bundled_model14" ] || fail "tiny fixture model was not bundled"
 [ "$(file_sha256 "$bundled_model14")" = "$model14_sha" ] || fail "bundled tiny fixture model hash changed"
 assert_contains "$case14.log" "model    ggml-large-v3-turbo-q5_0.bin bundled in Contents/Resources/models"
-check_signing "$case14/package copy/packaging/macos/aero.entitlements"
+check_signing "$case14/package copy/packaging/macos/looseleaf.entitlements"
 check_no_swap_leftovers "$dist14"
 echo "ok 15: tiny pinned-model fixture bundles and signs successfully"
 
@@ -852,8 +860,8 @@ case15="$WORK/case 16 model mismatch fixture"
 mkdir -p "$case15"
 model15_good="$case15/good.bin"
 model15_bad="$case15/bad.bin"
-printf 'tiny aero model fixture 0001\n' > "$model15_good"
-printf 'tiny aero model fixture 0002\n' > "$model15_bad"
+printf 'tiny looseleaf model fixture 0001\n' > "$model15_good"
+printf 'tiny looseleaf model fixture 0002\n' > "$model15_bad"
 [ "$(wc -c < "$model15_good" | tr -d '[:space:]')" = "$(wc -c < "$model15_bad" | tr -d '[:space:]')" ] \
   || fail "model mismatch fixtures must have equal length"
 model15_size=$(wc -c < "$model15_good" | tr -d '[:space:]')
@@ -863,15 +871,15 @@ make_model_fixture_packager "$case15/package copy" "$model15_size" "$model15_goo
 dist15="$case15/Output Dir"
 if TEST_PACKAGER="$case15/package copy/scripts/package-macos.sh" \
     run_pkg "$case15.log" "$dist15" \
-      AERO_BUNDLE_WHISPER=0 \
-      AERO_BUNDLE_MODEL="$model15_bad" \
-      AERO_VERSION=1.2.3; then
+      LOOSELEAF_BUNDLE_WHISPER=0 \
+      LOOSELEAF_BUNDLE_MODEL="$model15_bad" \
+      LOOSELEAF_VERSION=1.2.3; then
   fail "tiny fixture model SHA-256 mismatch unexpectedly succeeded"
 fi
-assert_contains "$case15.log" "AERO_BUNDLE_MODEL failed SHA-256 verification"
+assert_contains "$case15.log" "LOOSELEAF_BUNDLE_MODEL failed SHA-256 verification"
 assert_contains "$case15.log" "expected $model15_good_sha"
 assert_contains "$case15.log" "got $model15_bad_sha"
-[ ! -e "$dist15/aero.app" ] || fail "model mismatch failure left aero.app behind"
+[ ! -e "$dist15/Looseleaf.app" ] || fail "model mismatch failure left Looseleaf.app behind"
 check_no_swap_leftovers "$dist15"
 [ "$(file_sha256 "$PACKAGER")" = "$prod_sha_before" ] || fail "model fixture tests changed production packager"
 grep -Fxq 'MODEL_BYTES=574041195' "$PACKAGER" || fail "production MODEL_BYTES constant changed during fixture tests"

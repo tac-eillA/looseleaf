@@ -1,4 +1,4 @@
-//! Opt-in end-to-end test of aero's core graph -> brief -> Pi workflow.
+//! Opt-in end-to-end test of looseleaf's core graph -> brief -> Pi workflow.
 //!
 //! What this proves, entirely on the local machine:
 //! * a real `Graph` with nodes, edges, and an attached PNG compiles to a brief;
@@ -13,7 +13,7 @@
 //!   the mock HTTP thread, Pi processes, and temporary directories are cleaned up.
 //!
 //! Requirements: Linux, the Pi CLI (`pi`, verified with 1.10.0) discoverable
-//! from an absolute `AERO_PI_CLI` override or an executable in an absolute
+//! from an absolute `LOOSELEAF_PI_CLI` override or an executable in an absolute
 //! `PATH` entry, and the repository's existing Cargo dependencies. The test
 //! re-executes its test binary in an isolated allowlisted child; the parent
 //! only resolves the executable, and Pi launches only inside the child with
@@ -23,13 +23,13 @@
 //! Run explicitly (the test is `#[ignore]` so ordinary `cargo test` stays offline):
 //!
 //! ```text
-//! AERO_PI_E2E=1 nix-shell --run 'cargo test --test pi_graph -- --ignored --nocapture'
+//! LOOSELEAF_PI_E2E=1 nix-shell --run 'cargo test --test pi_graph -- --ignored --nocapture'
 //! ```
 //!
 //! Outside NixOS:
 //!
 //! ```text
-//! AERO_PI_E2E=1 cargo test --test pi_graph -- --ignored --nocapture
+//! LOOSELEAF_PI_E2E=1 cargo test --test pi_graph -- --ignored --nocapture
 //! ```
 //!
 //! The production library crate is imported directly so the test exercises the
@@ -37,7 +37,7 @@
 //! without recompiling production modules (or their unit tests) into the test
 //! binary.
 
-use aero::{agent, graph};
+use looseleaf::{agent, graph};
 
 mod common;
 use common::*;
@@ -48,8 +48,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-const BUILD_INSTRUCTION: &str =
-    "Apply the brief to this workspace and write the renderer checklist to aero-e2e-output.txt.";
+const BUILD_INSTRUCTION: &str = "Apply the brief to this workspace and write the renderer checklist to looseleaf-e2e-output.txt.";
 const SYSTEM_TITLE: &str = "Workspace boundary";
 const SYSTEM_TITLE_LINE: &str = "[System] Workspace boundary";
 const SYSTEM_BODY: &str = "SYSTEM_MARKER Keep every write inside the selected workspace.";
@@ -61,16 +60,16 @@ const NOTE_TITLE: &str = "Verification note";
 const NOTE_TITLE_LINE: &str = "[Note] Verification note";
 const NOTE_BODY: &str = "NOTE_MARKER Confirm the output file exists before finishing.";
 
-const BUILD_OUTPUT_FILE: &str = "aero-e2e-output.txt";
-const BUILD_OUTPUT_CONTENT: &str = "aero e2e build output\nsecond line\n";
-const BUILD_FINAL_TEXT: &str = "Created aero-e2e-output.txt from the compiled graph brief.";
-const BUILD_TOOL_CALL_ID: &str = "call_aero_e2e_write";
+const BUILD_OUTPUT_FILE: &str = "looseleaf-e2e-output.txt";
+const BUILD_OUTPUT_CONTENT: &str = "looseleaf e2e build output\nsecond line\n";
+const BUILD_FINAL_TEXT: &str = "Created looseleaf-e2e-output.txt from the compiled graph brief.";
+const BUILD_TOOL_CALL_ID: &str = "call_looseleaf_e2e_write";
 
 const ASK_TARGET_FILE: &str = "keep.txt";
 const ASK_OVERWRITE_ATTEMPT: &str = "OVERWRITTEN BY THE MOCK MODEL\n";
 const ASK_ORIGINAL_CONTENT: &str = "original contents that Ask must not change\n";
 const ASK_FINAL_TEXT: &str = "Write refused: keep.txt was left unchanged.";
-const ASK_TOOL_CALL_ID: &str = "call_aero_e2e_forbidden_write";
+const ASK_TOOL_CALL_ID: &str = "call_looseleaf_e2e_forbidden_write";
 
 const INK_RED: u32 = 0x00E6_3946;
 const INK_CYAN: u32 = 0x002E_C4F1;
@@ -80,11 +79,11 @@ const INK_CYAN: u32 = 0x002E_C4F1;
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "requires the real Pi CLI and explicit opt-in with AERO_PI_E2E=1"]
+#[ignore = "requires the real Pi CLI and explicit opt-in with LOOSELEAF_PI_E2E=1"]
 fn graph_brief_runs_through_real_pi_against_loopback_mock() {
     let Some(isolated) = opt_in_test(
         "graph_brief_runs_through_real_pi_against_loopback_mock",
-        "aero-pi-e2e-",
+        "looseleaf-pi-e2e-",
     ) else {
         return;
     };
@@ -109,11 +108,11 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
     let unused_agent_dir = sandbox_root.join("unused-agent-dir");
 
     let run_id = uuid::Uuid::new_v4().simple().to_string();
-    let build_model_id = format!("aero-e2e-build-{run_id}");
-    let ask_model_id = format!("aero-e2e-ask-{run_id}");
+    let build_model_id = format!("looseleaf-e2e-build-{run_id}");
+    let ask_model_id = format!("looseleaf-e2e-ask-{run_id}");
 
     let pi_version = pi_version();
-    eprintln!("aero pi e2e: using installed Pi CLI ({pi_version})");
+    eprintln!("looseleaf pi e2e: using installed Pi CLI ({pi_version})");
 
     // -- Build the real graph, image, ink, brief, and attachments ------------
     let (brief, png, drawing_png) = compile_test_brief();
@@ -150,7 +149,7 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
         model: agent::Model {
             source: agent::Source::Local,
             id: build_model_id.clone(),
-            label: "Aero E2E Mock Model".to_string(),
+            label: "Looseleaf E2E Mock Model".to_string(),
         },
         workspace: build_workspace.clone(),
         prompt: brief.markdown.clone(),
@@ -181,7 +180,7 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
     assert_eq!(
         models_request_count(&build_recorded),
         1,
-        "aero should probe GET /models once for an image-bearing local run"
+        "looseleaf should probe GET /models once for an image-bearing local run"
     );
 
     let first_build = build_chat[0];
@@ -219,7 +218,7 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
         vec![BUILD_OUTPUT_FILE.to_string()],
         "Build should create exactly the one requested file in the temp workspace"
     );
-    assert_no_aero_temp_leftovers(&sandbox_root.join("tmp"));
+    assert_no_looseleaf_temp_leftovers(&sandbox_root.join("tmp"));
     build_server.stop_and_join();
 
     // -- Ask scenario: read-only, a forced write must not touch the workspace -
@@ -238,7 +237,7 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
         model: agent::Model {
             source: agent::Source::Local,
             id: ask_model_id.clone(),
-            label: "Aero E2E Mock Model".to_string(),
+            label: "Looseleaf E2E Mock Model".to_string(),
         },
         workspace: ask_workspace.clone(),
         prompt: brief.markdown.clone(),
@@ -298,7 +297,7 @@ fn graph_brief_runs_through_real_pi_against_loopback_mock() {
         vec![ASK_TARGET_FILE.to_string()],
         "Ask must not create or remove files in the workspace"
     );
-    assert_no_aero_temp_leftovers(&sandbox_root.join("tmp"));
+    assert_no_looseleaf_temp_leftovers(&sandbox_root.join("tmp"));
     ask_server.stop_and_join();
 
     // -- Isolation and cleanup checks ----------------------------------------
@@ -487,8 +486,8 @@ fn assert_common_request(request: &RecordedRequest, model_id: &str) {
         "unexpected Pi system prompt: {system_text}"
     );
     assert!(
-        system_text.contains("aero-local") && system_text.contains(model_id),
-        "Pi should route through the session-only `aero-local` provider and selected model `{model_id}`; got: {system_text}"
+        system_text.contains("looseleaf-local") && system_text.contains(model_id),
+        "Pi should route through the session-only `looseleaf-local` provider and selected model `{model_id}`; got: {system_text}"
     );
 }
 

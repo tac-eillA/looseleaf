@@ -5,7 +5,7 @@
 //! unit tested in isolation.
 
 /// Width of a node card in world units.
-pub use aero::design::card::NODE_W;
+pub use looseleaf::design::card::NODE_W;
 /// Card heights per visual kind (world units).
 pub const FUNCTION_H: f32 = 118.0;
 pub const SYSTEM_H: f32 = 108.0;

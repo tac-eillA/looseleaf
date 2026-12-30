@@ -50,7 +50,7 @@ pub(crate) fn generate(
         "Choose a model to generate code."
     );
     let prompt = prompt(node)?;
-    let workspace = aero::private_temp::private_owned_tempdir("aero-proposal-node-")
+    let workspace = looseleaf::private_temp::private_owned_tempdir("looseleaf-proposal-node-")
         .context("Could not create an empty temporary folder for generation")?;
     let request = agent::Request {
         model,
@@ -301,14 +301,14 @@ mod tests {
     #[test]
     fn generation_uses_an_empty_workspace_and_tool_free_pi() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-        const CHILD: &str = "AERO_TEST_GENERATION_PI";
+        const CHILD: &str = "LOOSELEAF_TEST_GENERATION_PI";
         const SCRIPT: &str = r#"#!/bin/sh
 set -eu
 if [ "$1" = "--version" ]; then echo 1.10.0; exit; fi
 for flag in --no-tools --no-context-files --no-session --no-mcp; do
     case " $* " in *" $flag "*) ;; *) exit 1 ;; esac
 done
-case "$PWD" in */aero-proposal-node-*) ;; *) exit 1 ;; esac
+case "$PWD" in */looseleaf-proposal-node-*) ;; *) exit 1 ;; esac
 set -- ./*
 [ "$1" = './*' ]
 read -r first
@@ -317,7 +317,7 @@ while read -r line; do :; done
 echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"return function(input) return {total = input.a + input.b} end"}],"stopReason":"stop"}}'
 "#;
         if let Some(fixture) = std::env::var_os(CHILD) {
-            assert_eq!(std::env::var_os("AERO_PI_CLI"), Some(fixture.clone()));
+            assert_eq!(std::env::var_os("LOOSELEAF_PI_CLI"), Some(fixture.clone()));
             assert_eq!(fs::read_to_string(fixture).unwrap(), SCRIPT);
             let result = generate(
                 Model {
@@ -340,7 +340,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
             return;
         }
 
-        let root = aero::private_temp::private_tempdir("aero-test-node-").unwrap();
+        let root = looseleaf::private_temp::private_tempdir("looseleaf-test-node-").unwrap();
         let fixture = root.path().join("pi");
         fs::write(&fixture, SCRIPT).unwrap();
         fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
@@ -348,7 +348,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
             .arg("generation_uses_an_empty_workspace_and_tool_free_pi")
             .env_clear()
             .env(CHILD, &fixture)
-            .env("AERO_PI_CLI", &fixture)
+            .env("LOOSELEAF_PI_CLI", &fixture)
             .env("HOME", root.path())
             .env("TMPDIR", root.path())
             .status()

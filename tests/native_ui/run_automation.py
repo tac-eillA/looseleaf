@@ -50,7 +50,7 @@ class AutomationSmoke(DebuggerSmoke):
         self.graph, self.recipe = workflow()
         self.graph_path.write_text(json.dumps(self.graph))
         self.journal = self.ws_dir / ("automation-%s.json" % self.read_canvases()["active"])
-        self.folder = self.workspace / "Aero Data"
+        self.folder = self.workspace / "Looseleaf Data"
         self.folder.mkdir()
         self.source = self.folder / "sessions.csv"
         self.source.write_text("name,minutes\nReading,15\n")
@@ -176,7 +176,7 @@ def main():
     parser.add_argument("--artifacts")
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
-        parser.error("set %s=1 to launch Aero on a private Xvfb" % OPT_IN_ENV)
+        parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
     for tool in ("magick", "import", "tesseract", "xclip"):
         if not shutil.which(tool):
             parser.error("missing %s on PATH" % tool)

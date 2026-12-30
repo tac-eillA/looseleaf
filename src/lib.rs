@@ -1,4 +1,4 @@
-//! Core library for aero.
+//! Core library for Looseleaf.
 //!
 //! The binary and integration tests share the production graph, store, and
 //! agent modules through this crate so tests do not compile them a second time.

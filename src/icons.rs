@@ -1,4 +1,4 @@
-//! Shared vector-icon foundation for Aero's UI.
+//! Shared vector-icon foundation for Looseleaf's UI.
 //!
 //! Icons are rendered with native [`gpui::svg`] elements using stable,
 //! compile-time asset paths. GPUI's SVG renderer and sprite atlas cache the
@@ -8,10 +8,10 @@
 //!
 //! The set is a single monoline family: 24x24 viewBox, unfilled, 2px stroke
 //! with round caps/joins, tinted by `currentColor`. Where an equivalent icon
-//! already exists in `gpui-component-assets` it is reused directly so Aero
+//! already exists in `gpui-component-assets` it is reused directly so Looseleaf
 //! stays visually consistent with gpui-component widgets. Local glyphs live
-//! in `assets/icons/aero-*.svg`, registered in [`OWN_ICONS`] and served by
-//! [`AeroAssets`] alongside the bundled set. Some local glyphs reproduce or
+//! in `assets/icons/looseleaf-*.svg`, registered in [`OWN_ICONS`] and served by
+//! [`LooseleafAssets`] alongside the bundled set. Some local glyphs reproduce or
 //! adapt Feather/Lucide geometry; see `packaging/THIRD_PARTY_NOTICES.txt` for
 //! the affected files and their license notices.
 //!
@@ -27,7 +27,7 @@
 //! ```
 //!
 //! Adding an icon: add a variant/path row to [`ui_icons!`]. If the glyph is
-//! not already bundled, add `assets/icons/aero-<name>.svg`, register it in
+//! not already bundled, add `assets/icons/looseleaf-<name>.svg`, register it in
 //! [`OWN_ICONS`], and record any third-party-derived artwork in
 //! `packaging/THIRD_PARTY_NOTICES.txt`. The unit tests enforce unique paths,
 //! full asset resolution, no collisions with bundled assets, and SVG validity.
@@ -41,7 +41,7 @@ use gpui::{
 
 macro_rules! ui_icons {
     ($($variant:ident => $path:literal),+ $(,)?) => {
-        /// Vector icons shared across Aero's UI.
+        /// Vector icons shared across Looseleaf's UI.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum UiIcon {
             $($variant),+
@@ -51,7 +51,7 @@ macro_rules! ui_icons {
             /// Every icon in the set, for exhaustive validation and pickers.
             pub const ALL: &'static [UiIcon] = &[$(UiIcon::$variant),+];
 
-            /// Stable asset path understood by [`AeroAssets`].
+            /// Stable asset path understood by [`LooseleafAssets`].
             pub const fn path(self) -> &'static str {
                 match self {
                     $(UiIcon::$variant => $path),+
@@ -62,10 +62,11 @@ macro_rules! ui_icons {
 }
 
 ui_icons! {
-    Home => "icons/aero-home.svg",
+    Brand => "icons/looseleaf-mark.svg",
+    Home => "icons/looseleaf-home.svg",
     Terminal => "icons/square-terminal.svg",
-    Graph => "icons/aero-graph.svg",
-    Chat => "icons/aero-chat.svg",
+    Graph => "icons/looseleaf-graph.svg",
+    Chat => "icons/looseleaf-chat.svg",
     Folder => "icons/folder.svg",
     FolderOpen => "icons/folder-open.svg",
     Model => "icons/bot.svg",
@@ -81,25 +82,25 @@ ui_icons! {
     More => "icons/ellipsis.svg",
     Settings => "icons/settings.svg",
     Search => "icons/search.svg",
-    Refresh => "icons/aero-refresh.svg",
-    Save => "icons/aero-save.svg",
-    FilePlus => "icons/aero-file-plus.svg",
+    Refresh => "icons/looseleaf-refresh.svg",
+    Save => "icons/looseleaf-save.svg",
+    FilePlus => "icons/looseleaf-file-plus.svg",
     Copy => "icons/copy.svg",
-    Trash => "icons/aero-trash.svg",
-    Pencil => "icons/aero-pencil.svg",
-    Pin => "icons/aero-pin.svg",
-    Unpin => "icons/aero-unpin.svg",
-    Play => "icons/aero-play.svg",
-    Stop => "icons/aero-stop.svg",
-    Send => "icons/aero-send.svg",
-    Mic => "icons/aero-mic.svg",
-    Image => "icons/aero-image.svg",
-    Paperclip => "icons/aero-paperclip.svg",
-    Pen => "icons/aero-pen.svg",
-    Eraser => "icons/aero-eraser.svg",
-    Select => "icons/aero-select.svg",
-    Capture => "icons/aero-capture.svg",
-    Fit => "icons/aero-fit.svg",
+    Trash => "icons/looseleaf-trash.svg",
+    Pencil => "icons/looseleaf-pencil.svg",
+    Pin => "icons/looseleaf-pin.svg",
+    Unpin => "icons/looseleaf-unpin.svg",
+    Play => "icons/looseleaf-play.svg",
+    Stop => "icons/looseleaf-stop.svg",
+    Send => "icons/looseleaf-send.svg",
+    Mic => "icons/looseleaf-mic.svg",
+    Image => "icons/looseleaf-image.svg",
+    Paperclip => "icons/looseleaf-paperclip.svg",
+    Pen => "icons/looseleaf-pen.svg",
+    Eraser => "icons/looseleaf-eraser.svg",
+    Select => "icons/looseleaf-select.svg",
+    Capture => "icons/looseleaf-capture.svg",
+    Fit => "icons/looseleaf-fit.svg",
     Undo => "icons/undo.svg",
     Redo => "icons/redo.svg",
     ArrowLeft => "icons/arrow-left.svg",
@@ -107,17 +108,17 @@ ui_icons! {
     ExternalLink => "icons/external-link.svg",
     Info => "icons/info.svg",
     Warning => "icons/triangle-alert.svg",
-    Lock => "icons/aero-lock.svg",
-    Code => "icons/aero-code.svg",
-    Box => "icons/aero-box.svg",
-    Note => "icons/aero-note.svg",
-    Sparkles => "icons/aero-sparkles.svg",
-    History => "icons/aero-history.svg",
-    Link => "icons/aero-link.svg",
-    Unlink => "icons/aero-unlink.svg",
-    Download => "icons/aero-download.svg",
+    Lock => "icons/looseleaf-lock.svg",
+    Code => "icons/looseleaf-code.svg",
+    Box => "icons/looseleaf-box.svg",
+    Note => "icons/looseleaf-note.svg",
+    Sparkles => "icons/looseleaf-sparkles.svg",
+    History => "icons/looseleaf-history.svg",
+    Link => "icons/looseleaf-link.svg",
+    Unlink => "icons/looseleaf-unlink.svg",
+    Download => "icons/looseleaf-download.svg",
     Eye => "icons/eye.svg",
-    Keyboard => "icons/aero-keyboard.svg",
+    Keyboard => "icons/looseleaf-keyboard.svg",
 }
 
 /// Build a monochrome vector icon element.
@@ -169,142 +170,146 @@ pub fn inherited_icon(icon: UiIcon, size_px: f32) -> Canvas<()> {
     .h(px(size_px))
 }
 
-/// Local Aero icon assets bundled into the binary. Paths are prefixed
-/// `icons/aero-` so they can never shadow a `gpui-component-assets` icon.
-/// Not all entries are original Aero artwork; see
+/// Local Looseleaf icon assets bundled into the binary. Paths are prefixed
+/// `icons/looseleaf-` so they can never shadow a `gpui-component-assets` icon.
+/// Not all entries are original Looseleaf artwork; see
 /// `packaging/THIRD_PARTY_NOTICES.txt` for Feather/Lucide provenance.
 pub const OWN_ICONS: &[(&str, &[u8])] = &[
     (
-        "icons/aero-home.svg",
-        include_bytes!("../assets/icons/aero-home.svg"),
+        "icons/looseleaf-mark.svg",
+        include_bytes!("../assets/icons/looseleaf-mark.svg"),
     ),
     (
-        "icons/aero-box.svg",
-        include_bytes!("../assets/icons/aero-box.svg"),
+        "icons/looseleaf-home.svg",
+        include_bytes!("../assets/icons/looseleaf-home.svg"),
     ),
     (
-        "icons/aero-capture.svg",
-        include_bytes!("../assets/icons/aero-capture.svg"),
+        "icons/looseleaf-box.svg",
+        include_bytes!("../assets/icons/looseleaf-box.svg"),
     ),
     (
-        "icons/aero-chat.svg",
-        include_bytes!("../assets/icons/aero-chat.svg"),
+        "icons/looseleaf-capture.svg",
+        include_bytes!("../assets/icons/looseleaf-capture.svg"),
     ),
     (
-        "icons/aero-code.svg",
-        include_bytes!("../assets/icons/aero-code.svg"),
+        "icons/looseleaf-chat.svg",
+        include_bytes!("../assets/icons/looseleaf-chat.svg"),
     ),
     (
-        "icons/aero-download.svg",
-        include_bytes!("../assets/icons/aero-download.svg"),
+        "icons/looseleaf-code.svg",
+        include_bytes!("../assets/icons/looseleaf-code.svg"),
     ),
     (
-        "icons/aero-eraser.svg",
-        include_bytes!("../assets/icons/aero-eraser.svg"),
+        "icons/looseleaf-download.svg",
+        include_bytes!("../assets/icons/looseleaf-download.svg"),
     ),
     (
-        "icons/aero-file-plus.svg",
-        include_bytes!("../assets/icons/aero-file-plus.svg"),
+        "icons/looseleaf-eraser.svg",
+        include_bytes!("../assets/icons/looseleaf-eraser.svg"),
     ),
     (
-        "icons/aero-fit.svg",
-        include_bytes!("../assets/icons/aero-fit.svg"),
+        "icons/looseleaf-file-plus.svg",
+        include_bytes!("../assets/icons/looseleaf-file-plus.svg"),
     ),
     (
-        "icons/aero-graph.svg",
-        include_bytes!("../assets/icons/aero-graph.svg"),
+        "icons/looseleaf-fit.svg",
+        include_bytes!("../assets/icons/looseleaf-fit.svg"),
     ),
     (
-        "icons/aero-history.svg",
-        include_bytes!("../assets/icons/aero-history.svg"),
+        "icons/looseleaf-graph.svg",
+        include_bytes!("../assets/icons/looseleaf-graph.svg"),
     ),
     (
-        "icons/aero-image.svg",
-        include_bytes!("../assets/icons/aero-image.svg"),
+        "icons/looseleaf-history.svg",
+        include_bytes!("../assets/icons/looseleaf-history.svg"),
     ),
     (
-        "icons/aero-keyboard.svg",
-        include_bytes!("../assets/icons/aero-keyboard.svg"),
+        "icons/looseleaf-image.svg",
+        include_bytes!("../assets/icons/looseleaf-image.svg"),
     ),
     (
-        "icons/aero-link.svg",
-        include_bytes!("../assets/icons/aero-link.svg"),
+        "icons/looseleaf-keyboard.svg",
+        include_bytes!("../assets/icons/looseleaf-keyboard.svg"),
     ),
     (
-        "icons/aero-lock.svg",
-        include_bytes!("../assets/icons/aero-lock.svg"),
+        "icons/looseleaf-link.svg",
+        include_bytes!("../assets/icons/looseleaf-link.svg"),
     ),
     (
-        "icons/aero-mic.svg",
-        include_bytes!("../assets/icons/aero-mic.svg"),
+        "icons/looseleaf-lock.svg",
+        include_bytes!("../assets/icons/looseleaf-lock.svg"),
     ),
     (
-        "icons/aero-note.svg",
-        include_bytes!("../assets/icons/aero-note.svg"),
+        "icons/looseleaf-mic.svg",
+        include_bytes!("../assets/icons/looseleaf-mic.svg"),
     ),
     (
-        "icons/aero-paperclip.svg",
-        include_bytes!("../assets/icons/aero-paperclip.svg"),
+        "icons/looseleaf-note.svg",
+        include_bytes!("../assets/icons/looseleaf-note.svg"),
     ),
     (
-        "icons/aero-pen.svg",
-        include_bytes!("../assets/icons/aero-pen.svg"),
+        "icons/looseleaf-paperclip.svg",
+        include_bytes!("../assets/icons/looseleaf-paperclip.svg"),
     ),
     (
-        "icons/aero-pencil.svg",
-        include_bytes!("../assets/icons/aero-pencil.svg"),
+        "icons/looseleaf-pen.svg",
+        include_bytes!("../assets/icons/looseleaf-pen.svg"),
     ),
     (
-        "icons/aero-pin.svg",
-        include_bytes!("../assets/icons/aero-pin.svg"),
+        "icons/looseleaf-pencil.svg",
+        include_bytes!("../assets/icons/looseleaf-pencil.svg"),
     ),
     (
-        "icons/aero-play.svg",
-        include_bytes!("../assets/icons/aero-play.svg"),
+        "icons/looseleaf-pin.svg",
+        include_bytes!("../assets/icons/looseleaf-pin.svg"),
     ),
     (
-        "icons/aero-refresh.svg",
-        include_bytes!("../assets/icons/aero-refresh.svg"),
+        "icons/looseleaf-play.svg",
+        include_bytes!("../assets/icons/looseleaf-play.svg"),
     ),
     (
-        "icons/aero-save.svg",
-        include_bytes!("../assets/icons/aero-save.svg"),
+        "icons/looseleaf-refresh.svg",
+        include_bytes!("../assets/icons/looseleaf-refresh.svg"),
     ),
     (
-        "icons/aero-select.svg",
-        include_bytes!("../assets/icons/aero-select.svg"),
+        "icons/looseleaf-save.svg",
+        include_bytes!("../assets/icons/looseleaf-save.svg"),
     ),
     (
-        "icons/aero-send.svg",
-        include_bytes!("../assets/icons/aero-send.svg"),
+        "icons/looseleaf-select.svg",
+        include_bytes!("../assets/icons/looseleaf-select.svg"),
     ),
     (
-        "icons/aero-sparkles.svg",
-        include_bytes!("../assets/icons/aero-sparkles.svg"),
+        "icons/looseleaf-send.svg",
+        include_bytes!("../assets/icons/looseleaf-send.svg"),
     ),
     (
-        "icons/aero-stop.svg",
-        include_bytes!("../assets/icons/aero-stop.svg"),
+        "icons/looseleaf-sparkles.svg",
+        include_bytes!("../assets/icons/looseleaf-sparkles.svg"),
     ),
     (
-        "icons/aero-trash.svg",
-        include_bytes!("../assets/icons/aero-trash.svg"),
+        "icons/looseleaf-stop.svg",
+        include_bytes!("../assets/icons/looseleaf-stop.svg"),
     ),
     (
-        "icons/aero-unlink.svg",
-        include_bytes!("../assets/icons/aero-unlink.svg"),
+        "icons/looseleaf-trash.svg",
+        include_bytes!("../assets/icons/looseleaf-trash.svg"),
     ),
     (
-        "icons/aero-unpin.svg",
-        include_bytes!("../assets/icons/aero-unpin.svg"),
+        "icons/looseleaf-unlink.svg",
+        include_bytes!("../assets/icons/looseleaf-unlink.svg"),
+    ),
+    (
+        "icons/looseleaf-unpin.svg",
+        include_bytes!("../assets/icons/looseleaf-unpin.svg"),
     ),
 ];
 
-/// Application asset source: Aero's local icons plus every bundled
+/// Application asset source: Looseleaf's local icons plus every bundled
 /// `gpui-component-assets` icon, served without shadowing either set.
-pub struct AeroAssets;
+pub struct LooseleafAssets;
 
-impl AssetSource for AeroAssets {
+impl AssetSource for LooseleafAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, bytes)) = OWN_ICONS.iter().find(|(owned, _)| *owned == path) {
             return Ok(Some(Cow::Borrowed(*bytes)));
@@ -355,7 +360,7 @@ mod tests {
     }
 
     fn load_bytes(path: &str) -> Vec<u8> {
-        AeroAssets
+        LooseleafAssets
             .load(path)
             .unwrap_or_else(|err| panic!("failed to load {path}: {err}"))
             .unwrap_or_else(|| panic!("asset {path} resolved to nothing"))
@@ -597,16 +602,16 @@ mod tests {
             );
         }
 
-        let listed: HashSet<String> = AeroAssets
+        let listed: HashSet<String> = LooseleafAssets
             .list("icons/")
-            .expect("list AeroAssets icons")
+            .expect("list LooseleafAssets icons")
             .into_iter()
             .map(|path| path.to_string())
             .collect();
         for bundled_path in &bundled {
             assert!(
                 listed.contains(bundled_path),
-                "AeroAssets dropped bundled asset {bundled_path}"
+                "LooseleafAssets dropped bundled asset {bundled_path}"
             );
         }
 
@@ -628,7 +633,7 @@ mod tests {
             }
             assert!(
                 listed.contains(path),
-                "{ui_icon:?}: {path} missing from AeroAssets::list"
+                "{ui_icon:?}: {path} missing from LooseleafAssets::list"
             );
             let bytes = load_bytes(path);
             assert!(!bytes.is_empty(), "{path}: asset is empty");
@@ -639,8 +644,8 @@ mod tests {
             "OWN_ICONS contains assets not referenced by any UiIcon"
         );
         assert!(
-            listed.contains("icons/aero-graph.svg"),
-            "AeroAssets::list must include Aero icons"
+            listed.contains("icons/looseleaf-graph.svg"),
+            "LooseleafAssets::list must include Looseleaf icons"
         );
     }
 
@@ -660,8 +665,8 @@ mod tests {
             }
             on_disk += 1;
             assert!(
-                file_name.starts_with("aero-"),
-                "{file_name}: local assets must use the aero- prefix"
+                file_name.starts_with("looseleaf-"),
+                "{file_name}: local assets must use the looseleaf- prefix"
             );
             let key = format!("icons/{file_name}");
             assert!(

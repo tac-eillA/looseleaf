@@ -155,14 +155,14 @@ impl Operation {
         Ok(())
     }
 
-    pub fn scope(&self) -> String {
+    pub fn scope(&self, folder: &str) -> String {
         if self.validate().is_err() {
             return "Invalid action".into();
         }
         let mut scope = match self {
-            Self::ReadFile { path } => format!("Read Aero Data/{path}"),
-            Self::CreateFile { path } => format!("Create Aero Data/{path}"),
-            Self::SqliteRows { path, table } => format!("Read table {table} in Aero Data/{path}"),
+            Self::ReadFile { path } => format!("Read {folder}/{path}"),
+            Self::CreateFile { path } => format!("Create {folder}/{path}"),
+            Self::SqliteRows { path, table } => format!("Read table {table} in {folder}/{path}"),
             Self::HttpGet { url, .. } => format!("GET {url}"),
             Self::HttpPost { url, .. } => format!("POST input to {url}"),
             Self::Rss { url } => format!("Read RSS/Atom from {url}"),
@@ -174,7 +174,7 @@ impl Operation {
                 format!("Read GitHub issues from {owner}/{repo}")
             }
             Self::MailDraft { to } => format!("Open mail draft with input to {to}"),
-            Self::CalendarEvent { path } => format!("Create event in Aero Data/{path}"),
+            Self::CalendarEvent { path } => format!("Create event in {folder}/{path}"),
             Self::OpenBrowser { url } => format!("Open in browser: {url}"),
         };
         if let Some(name) = self.credential() {

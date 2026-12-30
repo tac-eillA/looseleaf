@@ -1,4 +1,4 @@
-//! Pure gesture recognition for aero's signature interaction.
+//! Pure gesture recognition for Looseleaf's signature interaction.
 //!
 //! After drawing, the user surrounds a region with a freehand rectangle and
 //! double-taps a stylus inside it. This module owns the recognition rules for

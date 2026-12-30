@@ -92,7 +92,7 @@ fn rejects_hard_links_symlinks_and_special_files_at_every_level() -> Result<()> 
     use std::os::unix::{fs::symlink, net::UnixListener};
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
-    let data = root.join("Aero Data");
+    let data = root.join("Looseleaf Data");
     fs::create_dir(&data)?;
     fs::write(root.join("file.txt"), "private")?;
     symlink(&root, data.join("link"))?;
@@ -174,14 +174,14 @@ fn fixed_https_targets_do_not_accept_embedded_secrets_or_ambiguous_hosts() {
     ] {
         let op = Operation::OpenBrowser { url: url.into() };
         assert!(op.validate().is_err(), "{url}");
-        assert_eq!(op.scope(), "Invalid action");
+        assert_eq!(op.scope(crate::automation::DATA_FOLDER), "Invalid action");
     }
     let op = Operation::HttpPost {
         url: "https://service.test/submit".into(),
         credential: Some("test_token".into()),
     };
     assert!(
-        op.scope()
+        op.scope(crate::automation::DATA_FOLDER)
             .contains("POST input to https://service.test/submit (credential test_token)")
     );
     assert!(op.execute(&Value::Null, None, Path::new("")).is_err());

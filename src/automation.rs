@@ -23,7 +23,27 @@ use zeroize::Zeroizing;
 
 const MAX_RUNS: u32 = 100;
 const SESSION_LIMIT: Duration = Duration::from_secs(30 * 24 * 3600);
+pub const DATA_FOLDER: &str = "Looseleaf Data";
+const LEGACY_DATA_FOLDER: &str = "Aero Data";
 pub type Credentials = BTreeMap<String, Zeroizing<String>>;
+
+// Select the folder once for each review. A later change to either folder
+// must not redirect a running job to a path that wasn't approved.
+pub fn data_folder(workspace: &Path) -> &'static str {
+    if workspace
+        .join(DATA_FOLDER)
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && workspace
+            .join(LEGACY_DATA_FOLDER)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+    {
+        LEGACY_DATA_FOLDER
+    } else {
+        DATA_FOLDER
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,11 +129,12 @@ pub struct Pending {
 
 impl Pending {
     pub fn prepare(text: String, graph: &Graph, workspace: &Path) -> Result<Self> {
-        let (recipe, review) = Recipe::parse(&text, graph)?;
         ensure!(
             disk::canonicalize(workspace)? == workspace,
             "Reopen the workspace at its canonical path."
         );
+        let folder = data_folder(workspace);
+        let (recipe, review) = Recipe::parse(&text, graph, folder)?;
         let graph = if review.uses_graph {
             graph.clone()
         } else {
@@ -124,7 +145,7 @@ impl Pending {
             recipe,
             graph,
             text,
-            directory: workspace.join("Aero Data"),
+            directory: workspace.join(folder),
         })
     }
 
@@ -136,11 +157,13 @@ impl Pending {
         match self.trigger() {
             Trigger::Manual => "Run once".into(),
             Trigger::Schedule { seconds } => format!("Every {seconds} seconds"),
-            Trigger::File { path } => format!("On change to Aero Data/{}", path.display()),
-            Trigger::Webhook { port, credential } => {
-                format!("POST http://127.0.0.1:{port}/aero · bearer {credential}")
+            Trigger::File { path } => {
+                format!("On change to {}/{}", self.review.folder, path.display())
             }
-            Trigger::Shortcut => "When you press F9 in Aero".into(),
+            Trigger::Webhook { port, credential } => {
+                format!("POST http://127.0.0.1:{port}/looseleaf · bearer {credential}")
+            }
+            Trigger::Shortcut => "When you press F9 in Looseleaf".into(),
         }
     }
 
@@ -280,7 +303,7 @@ impl Pending {
                         .inspect_err(|_| {
                             control.problem(&format!(
                                 "Failed at {}. Check access, input and limits.",
-                                op.scope()
+                                op.scope(self.review.folder)
                             ))
                         })
                     });

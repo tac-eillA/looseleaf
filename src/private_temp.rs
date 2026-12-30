@@ -7,7 +7,7 @@
 //! Repo-managed temporary directories also get an adjacent owner/lock marker
 //! in their parent directory. The marker stays outside the workspace/work
 //! directory itself (so a fresh proposal/selection cwd remains empty), proves
-//! the directory is aero-managed, and stays advisory-locked while the owner is
+//! the directory is looseleaf-managed, and stays advisory-locked while the owner is
 //! alive. Startup crash recovery only removes stale, unlocked, app-owned roots
 //! for the explicit managed prefixes below.
 
@@ -22,18 +22,18 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as
 
 use tempfile::{Builder, NamedTempFile, TempDir};
 
-const OWNER_MAGIC: &str = "aero-private-temp-v1";
-const OWNER_SUFFIX: &str = ".aero-owner";
+const OWNER_MAGIC: &str = "looseleaf-private-temp-v1";
+const OWNER_SUFFIX: &str = ".looseleaf-owner";
 /// Temporary roots older than this (and unlocked + app-owned) may be reclaimed.
 const ABANDONED_TEMP_MIN_AGE: Duration = Duration::from_secs(60 * 60);
-/// Only directories created by aero for these temp workflows are ever eligible.
+/// Only directories created by Looseleaf for these temp workflows are ever eligible.
 const MANAGED_TEMP_PREFIXES: &[&str] = &[
-    "aero-proposal-",
-    "aero-selection-",
-    "aero-pi-",
-    "aero-opencode-config-",
-    "aero-opencode-",
-    "aero-codex-",
+    "looseleaf-proposal-",
+    "looseleaf-selection-",
+    "looseleaf-pi-",
+    "looseleaf-opencode-config-",
+    "looseleaf-opencode-",
+    "looseleaf-codex-",
 ];
 
 fn apply_dir_permissions(builder: &mut Builder) {
@@ -168,7 +168,7 @@ fn older_than(modified: io::Result<SystemTime>, now: SystemTime, min_age: Durati
     now.duration_since(modified).is_ok_and(|age| age >= min_age)
 }
 
-/// Adjacent marker path for a temp root: `.<dir-name>.aero-owner` in the same
+/// Adjacent marker path for a temp root: `.<dir-name>.looseleaf-owner` in the same
 /// parent directory. Never placed inside the directory itself.
 fn owner_marker_path(dir_path: &Path) -> Option<PathBuf> {
     let parent = dir_path.parent()?;
@@ -554,17 +554,17 @@ mod tests {
 
     #[test]
     fn private_temp_helpers_create_restricted_modes_atomically() {
-        let dir = private_tempdir("aero-private-test-").unwrap();
+        let dir = private_tempdir("looseleaf-private-test-").unwrap();
         assert_eq!(
             dir.path().metadata().unwrap().permissions().mode() & 0o777,
             0o700
         );
-        let nested = private_tempdir_in(dir.path(), "aero-private-nested-").unwrap();
+        let nested = private_tempdir_in(dir.path(), "looseleaf-private-nested-").unwrap();
         assert_eq!(
             nested.path().metadata().unwrap().permissions().mode() & 0o777,
             0o700
         );
-        let file = private_tempfile_in(nested.path(), "aero-private-file-", ".txt").unwrap();
+        let file = private_tempfile_in(nested.path(), "looseleaf-private-file-", ".txt").unwrap();
         assert_eq!(
             file.path().metadata().unwrap().permissions().mode() & 0o777,
             0o600
@@ -574,14 +574,14 @@ mod tests {
     #[test]
     fn owned_tempdir_keeps_cwd_empty_and_marker_adjacent_private() {
         let parent = tempfile::tempdir().unwrap();
-        let dir = private_owned_tempdir_in(parent.path(), "aero-proposal-").unwrap();
+        let dir = private_owned_tempdir_in(parent.path(), "looseleaf-proposal-").unwrap();
         let path = dir.path().to_path_buf();
         assert!(
             path.file_name()
                 .unwrap()
                 .to_str()
                 .unwrap()
-                .starts_with("aero-proposal-")
+                .starts_with("looseleaf-proposal-")
         );
         assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
         assert_eq!(
@@ -609,13 +609,13 @@ mod tests {
 
         // Every managed prefix, with nested data, is reclaimed once stale.
         let prefixes = [
-            "aero-proposal-",
-            "aero-selection-",
-            "aero-pi-",
-            "aero-pi-images-",
-            "aero-opencode-",
-            "aero-opencode-config-",
-            "aero-codex-",
+            "looseleaf-proposal-",
+            "looseleaf-selection-",
+            "looseleaf-pi-",
+            "looseleaf-pi-images-",
+            "looseleaf-opencode-",
+            "looseleaf-opencode-config-",
+            "looseleaf-codex-",
         ];
         let mut abandoned = Vec::new();
         for prefix in prefixes {
@@ -629,22 +629,22 @@ mod tests {
         }
 
         // Recent abandoned root: kept by age guard.
-        let recent = private_owned_tempdir_in(root.path(), "aero-proposal-").unwrap();
+        let recent = private_owned_tempdir_in(root.path(), "looseleaf-proposal-").unwrap();
         let recent_marker = recent.marker_path().unwrap();
         let recent_path = recent.abandon_for_test();
 
         // Live locked root with old marker mtime: kept by advisory lock.
-        let live = private_owned_tempdir_in(root.path(), "aero-proposal-").unwrap();
+        let live = private_owned_tempdir_in(root.path(), "looseleaf-proposal-").unwrap();
         let live_marker = live.marker_path().unwrap();
         let live_path = live.path().to_path_buf();
         set_old_mtime(&live_marker, old_age);
 
         // Unmarked dir with managed prefix: never touched.
-        let unmarked = private_tempdir_in(root.path(), "aero-selection-").unwrap();
+        let unmarked = private_tempdir_in(root.path(), "looseleaf-selection-").unwrap();
         let unmarked_path = unmarked.keep();
 
         // Wrong magic marker: never touched.
-        let wrong = private_tempdir_in(root.path(), "aero-pi-").unwrap();
+        let wrong = private_tempdir_in(root.path(), "looseleaf-pi-").unwrap();
         let wrong_path = wrong.path().to_path_buf();
         let wrong_marker_path = owner_marker_path(&wrong_path).unwrap();
         OwnedMarker::create(&wrong_marker_path, "some-other-app")
@@ -654,7 +654,7 @@ mod tests {
         let wrong_path = wrong.keep();
 
         // Unknown prefix even with a valid old marker: never touched.
-        let unknown = private_tempdir_in(root.path(), "aero-unknown-").unwrap();
+        let unknown = private_tempdir_in(root.path(), "looseleaf-unknown-").unwrap();
         let unknown_path = unknown.path().to_path_buf();
         let unknown_marker_path = owner_marker_path(&unknown_path).unwrap();
         OwnedMarker::create(&unknown_marker_path, OWNER_MAGIC)
@@ -667,13 +667,13 @@ mod tests {
         let target = root.path().join("symlink-target");
         fs::create_dir(&target).unwrap();
         fs::write(target.join("keep.txt"), b"keep").unwrap();
-        let symlink_root = root.path().join("aero-proposal-symlink");
+        let symlink_root = root.path().join("looseleaf-proposal-symlink");
         std::os::unix::fs::symlink(&target, &symlink_root).unwrap();
 
         // Valid stale root containing a symlink: suspicious, left fully intact.
         let inside_target = root.path().join("inside-target");
         fs::write(&inside_target, b"outside").unwrap();
-        let suspicious_dir = private_owned_tempdir_in(root.path(), "aero-codex-").unwrap();
+        let suspicious_dir = private_owned_tempdir_in(root.path(), "looseleaf-codex-").unwrap();
         let suspicious_marker = suspicious_dir.marker_path().unwrap();
         let suspicious_path = suspicious_dir.path().to_path_buf();
         std::os::unix::fs::symlink(&inside_target, suspicious_path.join("link")).unwrap();
@@ -683,14 +683,14 @@ mod tests {
         // Marker that is a symlink rather than a regular file: skipped.
         let marker_link_target = root.path().join("marker-target");
         fs::write(&marker_link_target, format!("{OWNER_MAGIC}\n")).unwrap();
-        let marker_link_dir = private_tempdir_in(root.path(), "aero-codex-").unwrap();
+        let marker_link_dir = private_tempdir_in(root.path(), "looseleaf-codex-").unwrap();
         let marker_link_root = marker_link_dir.path().to_path_buf();
         let marker_link_path = owner_marker_path(&marker_link_root).unwrap();
         std::os::unix::fs::symlink(&marker_link_target, &marker_link_path).unwrap();
         drop(marker_link_dir);
 
         // Orphan old marker for a managed dir that no longer exists: removed.
-        let orphan_base = root.path().join("aero-pi-orphan");
+        let orphan_base = root.path().join("looseleaf-pi-orphan");
         let orphan_marker = owner_marker_path(&orphan_base).unwrap();
         OwnedMarker::create(&orphan_marker, OWNER_MAGIC)
             .unwrap()

@@ -2,7 +2,7 @@
 //! requests a destination on its own, even if it is a recognized command.
 use super::*;
 use crate::graph::{NodeEdit, NodeId};
-use aero::speech::VoicePreferences;
+use looseleaf::speech::VoicePreferences;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
@@ -108,7 +108,7 @@ impl VoiceTools {
             vocabulary: cx.new(|cx| {
                 InputState::new(window, cx)
                     .auto_grow(3, 3)
-                    .placeholder("arrow = Aero\nloo ah = Lua")
+                    .placeholder("loose leaf = Looseleaf\nloo ah = Lua")
             }),
             suppress_noise: false,
             stop_on_silence: false,
@@ -190,7 +190,7 @@ impl Dictate {
         let store = self.store.clone();
         let settings = self.settings;
         let text = (kind == VoiceJob::Read).then(|| self.transcript(cx));
-        let job = jobs::spawn_job("aero-voice", move |cancel| {
+        let job = jobs::spawn_job("looseleaf-voice", move |cancel| {
             match kind {
                 VoiceJob::Load => {
                     return store
@@ -205,7 +205,7 @@ impl Dictate {
                     store.save_voice_preferences(&options)?;
                 }
                 VoiceJob::Read => {
-                    aero::speech::speak(text.as_deref().unwrap_or_default(), &cancel)?
+                    looseleaf::speech::speak(text.as_deref().unwrap_or_default(), &cancel)?
                 }
                 VoiceJob::Remove => settings.remove_download(&cancel)?,
             }

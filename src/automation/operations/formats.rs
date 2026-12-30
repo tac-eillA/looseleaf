@@ -145,7 +145,7 @@ pub(super) fn calendar(input: &Value) -> Result<String> {
     );
     let timestamp = |date: DateTime<Utc>| date.format("%Y%m%dT%H%M%SZ").to_string();
     let mut result = format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Aero//Workflow//EN\r\nBEGIN:VEVENT\r\nUID:{}@aero.local\r\nDTSTAMP:{}\r\nDTSTART:{}\r\nDTEND:{}\r\n",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Looseleaf//Workflow//EN\r\nBEGIN:VEVENT\r\nUID:{}@looseleaf.local\r\nDTSTAMP:{}\r\nDTSTART:{}\r\nDTEND:{}\r\n",
         Uuid::new_v4(),
         timestamp(Utc::now()),
         timestamp(start),

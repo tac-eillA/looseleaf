@@ -11,14 +11,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use aero::design::{self as d, rgb};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::Scrollbar;
+use looseleaf::design::{self as d, rgb};
 
 use super::{
-    AeroApp,
+    LooseleafApp,
     chrome::{self, button, modal_footer, modal_frame, modal_header, with_focus},
     state::*,
 };
@@ -92,7 +92,7 @@ impl Form {
         saved: bool,
         target: Option<NodeId>,
         window: &mut Window,
-        cx: &mut Context<AeroApp>,
+        cx: &mut Context<LooseleafApp>,
     ) -> Self {
         let mut input = |placeholder: &'static str, value: String, multi: bool| {
             cx.new(|cx| {
@@ -180,7 +180,7 @@ impl Drop for Library {
 }
 
 impl Library {
-    fn set_nodes(&mut self, nodes: Vec<NodeTemplate>, cx: &mut Context<AeroApp>) {
+    fn set_nodes(&mut self, nodes: Vec<NodeTemplate>, cx: &mut Context<LooseleafApp>) {
         self.show_example = !nodes.contains(&example());
         self.row_focus = (0..nodes.len() + usize::from(self.show_example))
             .map(|_| cx.focus_handle().tab_stop(true))
@@ -188,7 +188,7 @@ impl Library {
         self.saved = nodes;
         self.scroll = ScrollHandle::new();
     }
-    pub(super) fn focus(&self, app: &AeroApp, cx: &App) -> Vec<FocusHandle> {
+    pub(super) fn focus(&self, app: &LooseleafApp, cx: &App) -> Vec<FocusHandle> {
         if let Some(review) = self.form.as_ref().and_then(|form| form.review.as_ref()) {
             return review.focus(app, self.job.is_some(), cx);
         }
@@ -231,7 +231,7 @@ impl Library {
         }
         handles
     }
-    pub(super) fn reveal_focus(&self, focus: &FocusHandle, app: &AeroApp, cx: &App) {
+    pub(super) fn reveal_focus(&self, focus: &FocusHandle, app: &LooseleafApp, cx: &App) {
         if let Some(form) = &self.form {
             if let Some(review) = &form.review {
                 review.reveal(self, focus, cx);
@@ -259,7 +259,7 @@ impl Library {
         }
     }
 
-    pub(super) fn initial(&self, app: &AeroApp, cx: &App) -> FocusHandle {
+    pub(super) fn initial(&self, app: &LooseleafApp, cx: &App) -> FocusHandle {
         if self.form.as_ref().is_some_and(|form| form.review.is_some()) {
             return app.focus_modal_cancel.clone();
         }
@@ -273,7 +273,7 @@ impl Library {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn open_library(&mut self, target: Option<NodeId>, cx: &mut Context<Self>) {
         self.defer_to_window(cx, move |app, window, cx| {
             if app.modal.is_some()

@@ -1,11 +1,11 @@
-//! Editor palette derived from the shared [`aero::design`] tokens.
+//! Editor palette derived from the shared [`looseleaf::design`] tokens.
 //!
 //! Card typography and spacing are shared with the capture renderer through
-//! `aero::design::card`.
+//! `looseleaf::design::card`.
 
 use gpui::Hsla;
 
-use aero::design::{self as d, rgb};
+use looseleaf::design::{self as d, rgb};
 
 use crate::editor::geometry::VisualKind;
 

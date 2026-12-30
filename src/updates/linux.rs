@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use xattr::FileExt;
 
-const FLAG: &str = "user.aero.desktop-updates";
+const FLAG: &str = "user.looseleaf.desktop-updates";
 const CHANNEL: &[u8] = b"github-stable-v1";
 const MAX_SIZE: u64 = 256 * 1024 * 1024;
 const NOTICES: &[u8] = include_bytes!("../../packaging/THIRD_PARTY_NOTICES.txt");
@@ -61,7 +61,7 @@ pub(super) fn package(data: &Metadata, version: &Version) -> Option<Package> {
         return None;
     }
     let arch = std::env::consts::ARCH;
-    let asset = unique(&format!("aero-{version}-linux-{arch}-gnu"))?;
+    let asset = unique(&format!("looseleaf-{version}-linux-{arch}-gnu"))?;
     let digest = asset.digest.as_ref()?.strip_prefix("sha256:")?;
     if !(64..=MAX_SIZE).contains(&asset.size)
         || digest.len() != 64
@@ -87,7 +87,7 @@ fn check(ok: bool) -> io::Result<()> {
 
 fn desktop(home: &Path, running: &fs::Metadata, uid: u32) -> io::Result<PathBuf> {
     let directory = home.join(".local/bin");
-    let target = directory.join("aero");
+    let target = directory.join("looseleaf");
     check(home.is_absolute() && directory.canonicalize()? == directory)?;
     for path in [home, &home.join(".local"), &directory] {
         let meta = path.symlink_metadata()?;
@@ -276,7 +276,7 @@ mod tests {
             "assets":[
                 {"name":"THIRD_PARTY_NOTICES.txt", "size":NOTICES.len(), "id":1, "state":"uploaded",
                  "digest": format!("sha256:{:x}", Sha256::digest(NOTICES))},
-                {"name":format!("aero-{version}-linux-{}-gnu", std::env::consts::ARCH),
+                {"name":format!("looseleaf-{version}-linux-{}-gnu", std::env::consts::ARCH),
                  "id":42, "state":"uploaded", "size":expected.size, "digest":format!("sha256:{}", expected.digest)}
             ]
         });
@@ -289,7 +289,7 @@ mod tests {
             ("/assets/1/digest", json!("sha256:00")),
             ("/assets/1/state", json!("new")),
             ("/assets/1/size", json!(MAX_SIZE + 1)),
-            ("/assets/1/name", json!("aero")),
+            ("/assets/1/name", json!("looseleaf")),
             ("/assets/0/size", json!(0)),
         ] {
             let mut invalid = data.clone();
@@ -350,7 +350,7 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, PathBuf, fs::Metadata) {
         let home = tempfile::tempdir().unwrap();
-        let target = home.path().join(".local/bin/aero");
+        let target = home.path().join(".local/bin/looseleaf");
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::write(&target, "original").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::{Blueprint, Values, lua};
 
-pub(crate) const WORKER_ARG: &str = "--aero-lua-worker";
+pub(crate) const WORKER_ARG: &str = "--looseleaf-lua-worker";
 const MAX_REQUEST: usize = 512 * 1024;
 const MAX_REPLY: usize = 72 * 1024;
 const NODE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -106,7 +106,7 @@ pub(crate) fn exchange(
     let stdout = child.stdout.take().expect("piped stdout");
     // Drain output concurrently. Either pipe can exceed the OS pipe buffer.
     let io = thread::Builder::new()
-        .name("aero-worker-pipes".into())
+        .name("looseleaf-worker-pipes".into())
         .spawn(move || -> std::io::Result<_> {
             stdin.write_all(&input)?;
             drop(stdin);

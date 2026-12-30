@@ -1429,7 +1429,7 @@ mod imp {
         }
 
         /// Opt-in live X11 hook test. Run with a private Xvfb `DISPLAY` and
-        /// `AERO_TABLET_X11_LIVE_TEST=1`. Covers install on the metadata-only
+        /// `LOOSELEAF_TABLET_X11_LIVE_TEST=1`. Covers install on the metadata-only
         /// connection, duplicate-install lease sharing, a pointer event driven
         /// through the foreground hook for device id 4 (the Xvfb mouse/unknown
         /// descriptor) staying no-pressure/no-eraser, and immediate teardown
@@ -1438,7 +1438,7 @@ mod imp {
         /// fake XTEST input; it is not a real-pen test.
         #[test]
         fn live_x11_hook_installs_refcounts_and_tears_down_immediately() {
-            if std::env::var_os("AERO_TABLET_X11_LIVE_TEST").is_none() {
+            if std::env::var_os("LOOSELEAF_TABLET_X11_LIVE_TEST").is_none() {
                 return;
             }
             assert_eq!(current_pressure(), None);

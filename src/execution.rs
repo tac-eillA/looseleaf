@@ -188,7 +188,7 @@ pub(crate) fn test_blueprint(
     inputs: &Values,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Values> {
-    let dir = aero::private_temp::private_tempdir("aero-test-")?;
+    let dir = looseleaf::private_temp::private_tempdir("looseleaf-test-")?;
     worker::invoke(
         &std::env::current_exe()?,
         dir.path(),
@@ -215,7 +215,7 @@ pub(crate) fn run_until(
     request: Request,
     until: Instant,
 ) -> anyhow::Result<Report> {
-    let dir = aero::private_temp::private_tempdir("aero-run-")?;
+    let dir = looseleaf::private_temp::private_tempdir("looseleaf-run-")?;
     let binary = std::env::current_exe()?;
     advance(graph, cancel, request, |_, definition, inputs, deadline| {
         if Instant::now() >= until {

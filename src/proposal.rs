@@ -201,7 +201,7 @@ fn start_with_optional_cancel(
 }
 
 fn new_proposal_workspace() -> Result<OwnedTempDir> {
-    private_owned_tempdir("aero-proposal-")
+    private_owned_tempdir("looseleaf-proposal-")
         .context("failed to create an isolated temporary workspace for the proposal")
 }
 
@@ -1007,7 +1007,7 @@ mod tests {
         };
         let local = LocalConfig {
             base_url: "http://127.0.0.1:9/v1".to_string(),
-            key_env: "AERO_TEST_KEY".to_string(),
+            key_env: "LOOSELEAF_TEST_KEY".to_string(),
         };
         let err = match start("   ", model, local) {
             Ok(_) => panic!("empty transcript must not start a run"),
@@ -2036,7 +2036,7 @@ mod tests {
         let parent = path.parent().unwrap();
         let mut marker_name = std::ffi::OsString::from(".");
         marker_name.push(path.file_name().unwrap());
-        marker_name.push(".aero-owner");
+        marker_name.push(".looseleaf-owner");
         let marker = parent.join(marker_name);
         let marker_mode = marker.metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(marker_mode, 0o600, "adjacent owner marker must be 0600");

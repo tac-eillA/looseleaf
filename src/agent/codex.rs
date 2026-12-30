@@ -145,7 +145,7 @@ fn resolve_codex_program() -> Result<OsString> {
         .map(|path| path.into_os_string())
         .map_err(|err| {
             anyhow!(
-                "Codex CLI (`codex`) is not available: {err:#}\n\nInstall the official Codex CLI and make sure `codex` works on your PATH, or set AERO_CODEX_CLI to the executable."
+                "Codex CLI (`codex`) is not available: {err:#}\n\nInstall the official Codex CLI and make sure `codex` works on your PATH, or set LOOSELEAF_CODEX_CLI to the executable."
             )
         })
 }
@@ -319,7 +319,7 @@ fn ensure_no_global_proposal_instructions(codex_home: Option<&Path>) -> Result<(
             continue;
         }
         bail!(
-            "ChatGPT via Codex cannot run graph proposals while global Codex instructions exist at {}. Codex CLI 0.175 has no supported per-run flag to suppress $CODEX_HOME/AGENTS.md or AGENTS.override.md for proposals, and aero will not read, edit, copy, link, or bypass that file or your credentials. Use Local via Pi, Configured Pi models, or OpenCode for this proposal, or move that global instructions file aside yourself before using Codex proposals; Codex Ask and Build are unaffected.",
+            "ChatGPT via Codex cannot run graph proposals while global Codex instructions exist at {}. Codex CLI 0.175 has no supported per-run flag to suppress $CODEX_HOME/AGENTS.md or AGENTS.override.md for proposals, and Looseleaf will not read, edit, copy, link, or bypass that file or your credentials. Use Local via Pi, Configured Pi models, or OpenCode for this proposal, or move that global instructions file aside yourself before using Codex proposals; Codex Ask and Build are unaffected.",
             path.display()
         );
     }
@@ -342,7 +342,7 @@ pub(super) fn run_proposal(
                 || text.contains("unrecognized")
             {
                 Err(err.context(
-                    "Codex CLI rejected Aero's proposal flags or config overrides. Update Codex CLI (verified with 0.175.0) so proposal runs can disable tools and ambient context.",
+                    "Codex CLI rejected Looseleaf's proposal flags or config overrides. Update Codex CLI (verified with 0.175.0) so proposal runs can disable tools and ambient context.",
                 ))
             } else if text.contains("model unavailable") || text.contains("not found") {
                 Err(err.context(
@@ -743,7 +743,7 @@ fn spawn_login_status_stdout(
     mut stdout: std::process::ChildStdout,
 ) -> io::Result<super::PipeWorker<String>> {
     super::set_pipe_nonblocking(&stdout)?;
-    super::PipeWorker::spawn("aero-login-stdout", move |stop| {
+    super::PipeWorker::spawn("looseleaf-login-stdout", move |stop| {
         read_pipe_limited(&mut stdout, MAX_LOGIN_STATUS_BYTES, &stop)
     })
 }
@@ -752,7 +752,7 @@ fn spawn_login_status_stderr(
     mut stderr: std::process::ChildStderr,
 ) -> io::Result<super::PipeWorker<String>> {
     super::set_pipe_nonblocking(&stderr)?;
-    super::PipeWorker::spawn("aero-login-stderr", move |stop| {
+    super::PipeWorker::spawn("looseleaf-login-stderr", move |stop| {
         read_pipe_limited(&mut stderr, MAX_LOGIN_STATUS_BYTES, &stop)
     })
 }
@@ -837,7 +837,7 @@ fn ensure_chatgpt_login<C: CancellationSource + ?Sized>(
             bail!(
                 "Could not verify a ChatGPT subscription login with `codex login status` ({err:#}). \
                  Make sure the official Codex CLI (`codex`) is installed and run `codex login` to sign in \
-                 with your ChatGPT account. aero only uses a ChatGPT/Codex subscription login and never \
+                 with your ChatGPT account. Looseleaf only uses a ChatGPT/Codex subscription login and never \
                  falls back to API-key authentication."
             );
         }
@@ -855,7 +855,7 @@ fn ensure_chatgpt_login<C: CancellationSource + ?Sized>(
     };
     bail!(
         "ChatGPT subscription login required: `codex login status` reported \"{status}\". \
-         Run `codex login` and sign in with your ChatGPT account. aero does not use API-key or \
+         Run `codex login` and sign in with your ChatGPT account. Looseleaf does not use API-key or \
          token authentication, so it will not silently bill an API key."
     );
 }
@@ -1229,7 +1229,7 @@ fn prepare_images(attachments: &[Attachment]) -> Result<PreparedImages> {
         });
     }
 
-    let dir = private_owned_tempdir("aero-codex-")
+    let dir = private_owned_tempdir("looseleaf-codex-")
         .context("Could not create a secure temporary directory for image attachments.")?;
     let mut files = Vec::with_capacity(attachments.len());
     let mut paths = Vec::with_capacity(attachments.len());
@@ -1241,10 +1241,11 @@ fn prepare_images(attachments: &[Attachment]) -> Result<PreparedImages> {
             bail!("Image attachment \"{name}\" is empty.");
         }
         let extension = image_extension(attachment, &bytes);
-        let mut file = private_tempfile_in(dir.path(), "aero-image-", &format!(".{extension}"))
-            .with_context(|| {
-                format!("Could not create a temporary image file for attachment \"{name}\".")
-            })?;
+        let mut file =
+            private_tempfile_in(dir.path(), "looseleaf-image-", &format!(".{extension}"))
+                .with_context(|| {
+                    format!("Could not create a temporary image file for attachment \"{name}\".")
+                })?;
         file.write_all(&bytes).with_context(|| {
             format!("Could not write image attachment \"{name}\" to a temporary file.")
         })?;
@@ -2413,7 +2414,7 @@ mod tests {
                 id: model_id.to_string(),
                 label: "Model".to_string(),
             },
-            workspace: PathBuf::from("/tmp/aero-workspace"),
+            workspace: PathBuf::from("/tmp/looseleaf-workspace"),
             prompt: "hello".to_string(),
             images: Vec::new(),
             access,
@@ -2425,9 +2426,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the installed Codex CLI and AERO_CODEX_E2E=1"]
+    #[ignore = "requires the installed Codex CLI and LOOSELEAF_CODEX_E2E=1"]
     fn installed_codex_accepts_each_command_plan_offline() {
-        assert_eq!(std::env::var("AERO_CODEX_E2E").as_deref(), Ok("1"));
+        assert_eq!(std::env::var("LOOSELEAF_CODEX_E2E").as_deref(), Ok("1"));
         let root = TempDir::new().unwrap();
         let cwd = root.path();
         let cli = CodexCli::from_process_with_home(Some(cwd.to_owned())).unwrap();
@@ -2572,8 +2573,8 @@ mod tests {
 
     #[test]
     fn exec_command_sets_sandbox_model_images_and_environment() {
-        let workspace = PathBuf::from("/tmp/aero workspace");
-        let images = vec![PathBuf::from("/tmp/aero-image-1.png")];
+        let workspace = PathBuf::from("/tmp/looseleaf workspace");
+        let images = vec![PathBuf::from("/tmp/looseleaf-image-1.png")];
         let cli = CodexCli {
             program: OsString::from("codex"),
             isolated_env: None,
@@ -2596,7 +2597,7 @@ mod tests {
                 "--sandbox",
                 "read-only",
                 "--cd",
-                "/tmp/aero workspace",
+                "/tmp/looseleaf workspace",
                 "--ignore-user-config",
                 "--config",
                 "approval_policy=\"never\"",
@@ -2604,7 +2605,7 @@ mod tests {
                 "never",
                 "--model=gpt-6.3-astra",
                 "--image",
-                "/tmp/aero-image-1.png",
+                "/tmp/looseleaf-image-1.png",
                 "-",
             ]
         );
@@ -3104,7 +3105,7 @@ mod tests {
 
     #[test]
     fn proposal_command_disables_tools_and_ambient_context() {
-        let workspace = PathBuf::from("/tmp/aero proposal workspace");
+        let workspace = PathBuf::from("/tmp/looseleaf proposal workspace");
         let cli = CodexCli {
             program: OsString::from("codex"),
             isolated_env: None,
@@ -3114,7 +3115,7 @@ mod tests {
             &cli,
             &workspace,
             Some("gpt-6.3-astra"),
-            &[PathBuf::from("/tmp/aero-image-1.png")],
+            &[PathBuf::from("/tmp/looseleaf-image-1.png")],
         )
         .unwrap();
         assert_eq!(command.get_program(), "codex");
@@ -3127,7 +3128,7 @@ mod tests {
         assert_eq!(arg_after(&args, "--sandbox"), Some("read-only"));
         assert_eq!(
             arg_after(&args, "--cd"),
-            Some("/tmp/aero proposal workspace")
+            Some("/tmp/looseleaf proposal workspace")
         );
         assert!(args.contains(&"--ignore-user-config".to_string()));
         assert!(args.contains(&"--ignore-rules".to_string()));
@@ -3204,7 +3205,10 @@ mod tests {
         );
         assert_eq!(arg_after(&args, "--model"), None);
         assert!(args.iter().any(|arg| arg == "--model=gpt-6.3-astra"));
-        assert_eq!(arg_after(&args, "--image"), Some("/tmp/aero-image-1.png"));
+        assert_eq!(
+            arg_after(&args, "--image"),
+            Some("/tmp/looseleaf-image-1.png")
+        );
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert!(!args.iter().any(|arg| arg.contains("dangerously-bypass")));
         assert!(
@@ -3424,15 +3428,15 @@ mod tests {
         use std::time::{Duration, Instant};
 
         const FAKE_CODEX_SCRIPT: &str = r#"#!/bin/sh
-log="$AERO_CODEX_TEST_LOG"
+log="$LOOSELEAF_CODEX_TEST_LOG"
 {
   printf 'ENV\tCODEX_HOME\t%s\n' "$CODEX_HOME"
   printf 'CALL'
   for arg in "$@"; do printf '\t%s' "$arg"; done
   printf '\n'
   for name in OPENAI_API_KEY CODEX_API_KEY OPENAI_ACCESS_TOKEN CODEX_ACCESS_TOKEN OPENAI_BASE_URL OPENAI_API_BASE OPENAI_API_BASE_URL CODEX_BASE_URL CODEX_OSS_BASE_URL AZURE_OPENAI_API_KEY AZURE_OPENAI_ENDPOINT; do
-    eval "value=\${$name-__AERO_UNSET__}"
-    if [ "$value" != "__AERO_UNSET__" ]; then
+    eval "value=\${$name-__LOOSELEAF_UNSET__}"
+    if [ "$value" != "__LOOSELEAF_UNSET__" ]; then
       printf 'LEAK\t%s\t%s\n' "$name" "$value"
     fi
   done
@@ -3444,16 +3448,16 @@ case "$1" in
       printf 'unexpected login invocation\n' >&2
       exit 64
     fi
-    cat "$AERO_CODEX_TEST_LOGIN_OUTPUT" >&2
-    exit "$(cat "$AERO_CODEX_TEST_LOGIN_EXIT")"
+    cat "$LOOSELEAF_CODEX_TEST_LOGIN_OUTPUT" >&2
+    exit "$(cat "$LOOSELEAF_CODEX_TEST_LOGIN_EXIT")"
     ;;
   debug)
     if [ "$2" != "models" ] || [ "$#" -ne 2 ]; then
       printf 'unexpected debug invocation\n' >&2
       exit 64
     fi
-    cat "$AERO_CODEX_TEST_MODELS_OUTPUT"
-    exit "$(cat "$AERO_CODEX_TEST_MODELS_EXIT")"
+    cat "$LOOSELEAF_CODEX_TEST_MODELS_OUTPUT"
+    exit "$(cat "$LOOSELEAF_CODEX_TEST_MODELS_EXIT")"
     ;;
   exec)
     prev=""
@@ -3467,13 +3471,13 @@ case "$1" in
       fi
       prev="$arg"
     done
-    if [ -n "$AERO_CODEX_TEST_EXEC_HOOK" ]; then
-      exec /bin/sh "$AERO_CODEX_TEST_EXEC_HOOK"
+    if [ -n "$LOOSELEAF_CODEX_TEST_EXEC_HOOK" ]; then
+      exec /bin/sh "$LOOSELEAF_CODEX_TEST_EXEC_HOOK"
     fi
-    cat > "$AERO_CODEX_TEST_STDIN"
-    cat "$AERO_CODEX_TEST_EXEC_OUTPUT"
-    cat "$AERO_CODEX_TEST_EXEC_STDERR" >&2
-    exit "$(cat "$AERO_CODEX_TEST_EXEC_EXIT")"
+    cat > "$LOOSELEAF_CODEX_TEST_STDIN"
+    cat "$LOOSELEAF_CODEX_TEST_EXEC_OUTPUT"
+    cat "$LOOSELEAF_CODEX_TEST_EXEC_STDERR" >&2
+    exit "$(cat "$LOOSELEAF_CODEX_TEST_EXEC_EXIT")"
     ;;
   *)
     printf 'unexpected subcommand: %s\n' "$1" >&2
@@ -3573,33 +3577,36 @@ esac
                 push_env("TMPDIR", root.join("tmp").display().to_string());
                 push_env("TERM", "dumb".to_string());
                 push_env("NO_COLOR", "1".to_string());
-                push_env("AERO_CODEX_TEST_LOG", log.display().to_string());
+                push_env("LOOSELEAF_CODEX_TEST_LOG", log.display().to_string());
                 push_env(
-                    "AERO_CODEX_TEST_LOGIN_OUTPUT",
+                    "LOOSELEAF_CODEX_TEST_LOGIN_OUTPUT",
                     login_output.display().to_string(),
                 );
                 push_env(
-                    "AERO_CODEX_TEST_LOGIN_EXIT",
+                    "LOOSELEAF_CODEX_TEST_LOGIN_EXIT",
                     login_exit.display().to_string(),
                 );
                 push_env(
-                    "AERO_CODEX_TEST_MODELS_OUTPUT",
+                    "LOOSELEAF_CODEX_TEST_MODELS_OUTPUT",
                     models_output.display().to_string(),
                 );
                 push_env(
-                    "AERO_CODEX_TEST_MODELS_EXIT",
+                    "LOOSELEAF_CODEX_TEST_MODELS_EXIT",
                     models_exit.display().to_string(),
                 );
                 push_env(
-                    "AERO_CODEX_TEST_EXEC_OUTPUT",
+                    "LOOSELEAF_CODEX_TEST_EXEC_OUTPUT",
                     exec_output.display().to_string(),
                 );
                 push_env(
-                    "AERO_CODEX_TEST_EXEC_STDERR",
+                    "LOOSELEAF_CODEX_TEST_EXEC_STDERR",
                     exec_stderr.display().to_string(),
                 );
-                push_env("AERO_CODEX_TEST_EXEC_EXIT", exec_exit.display().to_string());
-                push_env("AERO_CODEX_TEST_STDIN", stdin.display().to_string());
+                push_env(
+                    "LOOSELEAF_CODEX_TEST_EXEC_EXIT",
+                    exec_exit.display().to_string(),
+                );
+                push_env("LOOSELEAF_CODEX_TEST_STDIN", stdin.display().to_string());
                 // Canary overrides simulate inherited API-key/endpoint environment.
                 // The adapter must strip every one of them before spawning the CLI.
                 push_env("OPENAI_API_KEY", "sk-test-canary".to_string());
@@ -3668,7 +3675,7 @@ esac
                 let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
                 permissions.set_mode(0o755);
                 std::fs::set_permissions(&hook, permissions).unwrap();
-                let key = OsString::from("AERO_CODEX_TEST_EXEC_HOOK");
+                let key = OsString::from("LOOSELEAF_CODEX_TEST_EXEC_HOOK");
                 let value = OsString::from(hook.display().to_string());
                 if let Some((_, existing)) = self.env.iter_mut().find(|(name, _)| *name == key) {
                     *existing = value;
@@ -4113,7 +4120,7 @@ esac
         fn fake_cli_cancellation_stops_running_exec() {
             let mut harness = FakeCliHarness::new();
             harness.set_exec_hook(
-            "#!/bin/sh\nprintf 'EXEC_STARTED\\n' >> \"$AERO_CODEX_TEST_LOG\"\nexec /bin/sh -c 'while :; do :; done'\n",
+            "#!/bin/sh\nprintf 'EXEC_STARTED\\n' >> \"$LOOSELEAF_CODEX_TEST_LOG\"\nexec /bin/sh -c 'while :; do :; done'\n",
         );
             let request = harness.request(Access::Ask, "default", "hello", Vec::new());
             let (ctx, shared, _rx) = test_context();
@@ -4509,7 +4516,7 @@ esac
         const PIPE_CHANNEL_FD: RawFd = 9;
         const PIPE_LEADER_BOOTSTRAP: &str = r#"exec 3>&1
 exec 4>&2
-exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet >/dev/null 2>/dev/null"#;
+exec "$LOOSELEAF_TEST_HELPER_BIN" --exact "$LOOSELEAF_TEST_HELPER_TEST" --ignored --quiet >/dev/null 2>/dev/null"#;
 
         fn pipe_leader_helper_test_name() -> String {
             let module = module_path!();
@@ -4545,7 +4552,7 @@ exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet 
             command.env("PATH", "/usr/bin:/bin");
             command.env("HOME", root.join("home"));
             command.env("CODEX_HOME", root.join("codex"));
-            command.env("AERO_TEST_PIDFILE", pid_file);
+            command.env("LOOSELEAF_TEST_PIDFILE", pid_file);
             for (name, value) in extra_env {
                 command.env(name, value);
             }
@@ -4824,20 +4831,20 @@ exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet 
         #[test]
         #[ignore = "helper process for Unix login-status retained-pipe tests"]
         fn login_status_pipe_leader_helper() {
-            let channel = std::env::var("AERO_TEST_PIPE_CHANNEL_FD")
+            let channel = std::env::var("LOOSELEAF_TEST_PIPE_CHANNEL_FD")
                 .expect("helper channel fd")
                 .parse::<RawFd>()
                 .expect("numeric helper channel fd");
-            let mode = std::env::var("AERO_TEST_PIPE_MODE").expect("helper mode");
+            let mode = std::env::var("LOOSELEAF_TEST_PIPE_MODE").expect("helper mode");
             send_fds(channel, &[3, 4]).expect("hand off stdout/stderr pipe fds");
             wait_for_ack(channel, Duration::from_secs(10)).expect("pipe-fd acknowledgement");
             match mode.as_str() {
                 "early-exit" => {
-                    if let Some(ready) = std::env::var_os("AERO_TEST_LEADER_READY") {
+                    if let Some(ready) = std::env::var_os("LOOSELEAF_TEST_LEADER_READY") {
                         std::fs::write(PathBuf::from(ready), b"ready\n")
                             .expect("write leader ready marker");
                     }
-                    if let Some(go) = std::env::var_os("AERO_TEST_LEADER_GO")
+                    if let Some(go) = std::env::var_os("LOOSELEAF_TEST_LEADER_GO")
                         && !helper_wait_for_path(&PathBuf::from(go), Duration::from_secs(10))
                     {
                         std::process::exit(92);
@@ -4851,7 +4858,7 @@ exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet 
                 },
                 "cancel" => {
                     let started = PathBuf::from(
-                        std::env::var_os("AERO_TEST_STARTED").expect("helper started marker"),
+                        std::env::var_os("LOOSELEAF_TEST_STARTED").expect("helper started marker"),
                     );
                     std::fs::write(started, b"started\n").expect("write helper started marker");
                     loop {
@@ -4914,7 +4921,7 @@ exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet 
             let thread_stop = Arc::clone(&stop);
             let thread_holding = Arc::clone(&holding);
             let handle = std::thread::Builder::new()
-                .name("aero-test-pipe-holder".to_string())
+                .name("looseleaf-test-pipe-holder".to_string())
                 .spawn(move || {
                     let mut socket = test_socket;
                     let deadline = Instant::now() + Duration::from_secs(10);
@@ -4944,12 +4951,15 @@ exec "$AERO_TEST_HELPER_BIN" --exact "$AERO_TEST_HELPER_TEST" --ignored --quiet 
             let mut command =
                 isolated_shell_command(root, PIPE_LEADER_BOOTSTRAP, &pid_file, extra_env);
             command.env(
-                "AERO_TEST_HELPER_BIN",
+                "LOOSELEAF_TEST_HELPER_BIN",
                 std::env::current_exe().expect("current test executable"),
             );
-            command.env("AERO_TEST_HELPER_TEST", pipe_leader_helper_test_name());
-            command.env("AERO_TEST_PIPE_CHANNEL_FD", PIPE_CHANNEL_FD.to_string());
-            command.env("AERO_TEST_PIPE_MODE", mode);
+            command.env("LOOSELEAF_TEST_HELPER_TEST", pipe_leader_helper_test_name());
+            command.env(
+                "LOOSELEAF_TEST_PIPE_CHANNEL_FD",
+                PIPE_CHANNEL_FD.to_string(),
+            );
+            command.env("LOOSELEAF_TEST_PIPE_MODE", mode);
             unsafe {
                 command.pre_exec(move || {
                     if libc::dup2(child_fd, PIPE_CHANNEL_FD) < 0 {
@@ -5031,8 +5041,8 @@ exit 3"#,
             let leader_ready = root.join("leader.ready");
             let leader_go = root.join("leader.go");
             let extra_env = [
-                ("AERO_TEST_LEADER_READY", leader_ready.as_path()),
-                ("AERO_TEST_LEADER_GO", leader_go.as_path()),
+                ("LOOSELEAF_TEST_LEADER_READY", leader_ready.as_path()),
+                ("LOOSELEAF_TEST_LEADER_GO", leader_go.as_path()),
             ];
             let (command, mut holder) = login_pipe_holder_command(&root, "early-exit", &extra_env);
             let handle = std::thread::spawn(move || {
@@ -5107,7 +5117,7 @@ exit 3"#,
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().to_path_buf();
             let started_file = root.join("started");
-            let extra_env = [("AERO_TEST_STARTED", started_file.as_path())];
+            let extra_env = [("LOOSELEAF_TEST_STARTED", started_file.as_path())];
             let (command, mut holder) = login_pipe_holder_command(&root, "cancel", &extra_env);
             let cancel = CancellationHandle::new();
             let worker_cancel = cancel.clone();

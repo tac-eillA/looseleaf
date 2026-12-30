@@ -1,4 +1,4 @@
-//! Native GPUI visual graph editor for aero.
+//! Native GPUI visual graph editor for Looseleaf.
 //!
 //! [`Editor`] is a standalone entity that owns the graph view, its floating
 //! toolbar and the context-sensitive inspector. The parent
@@ -52,7 +52,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aero::design::{self as d, rgb};
 use gpui::prelude::{FluentBuilder as _, *};
 use gpui::{
     AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div,
@@ -64,6 +63,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
+use looseleaf::design::{self as d, rgb};
 
 use crate::app::EscapeShortcut;
 use crate::editor::geometry::{
@@ -273,7 +273,7 @@ pub enum EditorEvent {
     /// dragged one with the precise Capture tool). Emitted once per completed
     /// double tap, with the region in graph world coordinates. The marquee is
     /// already cleared and any recognized box stroke has been removed from ink.
-    Capture(aero::gesture::Region),
+    Capture(looseleaf::gesture::Region),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1944,7 +1944,7 @@ impl Editor {
                     let stroke_index = self.graph.strokes().len();
                     let recognized = if self.tool == Tool::Draw && self.draw_tool == DrawTool::Pen {
                         let zoom = self.viewport.zoom.max(0.01);
-                        aero::gesture::recognize_rectangle(&g.stroke.points, zoom)
+                        looseleaf::gesture::recognize_rectangle(&g.stroke.points, zoom)
                     } else {
                         None
                     };
@@ -3832,31 +3832,31 @@ impl Editor {
 
     fn render_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
         let button_size = if self.canvas_size.0 < 340. { 29. } else { 36. };
-        let mut tools = Self::floating_bar().id("aero-toolbar");
+        let mut tools = Self::floating_bar().id("looseleaf-toolbar");
         for (id, key, glyph, help, mode) in [
             (
-                "aero-tool-select",
+                "looseleaf-tool-select",
                 ControlKey::ToolSelect,
                 UiIcon::Select,
                 "Select and move  ·  V",
                 None,
             ),
             (
-                "aero-tool-draw",
+                "looseleaf-tool-draw",
                 ControlKey::ToolDraw,
                 UiIcon::Pen,
                 "Draw  ·  B",
                 Some(DrawTool::Pen),
             ),
             (
-                "aero-tool-erase",
+                "looseleaf-tool-erase",
                 ControlKey::ToolErase,
                 UiIcon::Eraser,
                 "Erase  ·  E",
                 Some(DrawTool::Eraser),
             ),
             (
-                "aero-tool-capture",
+                "looseleaf-tool-capture",
                 ControlKey::ToolCapture,
                 UiIcon::Capture,
                 "Capture a region  ·  R",
@@ -3888,7 +3888,7 @@ impl Editor {
                 .child(inherited_icon(glyph, 18.));
             tools = tools.child(self.bind_control(button, key, true, cx));
         }
-        let add = skin::icon_button("aero-add", UiIcon::Plus, Tone::Quiet, true)
+        let add = skin::icon_button("looseleaf-add", UiIcon::Plus, Tone::Quiet, true)
             .size(px(button_size))
             .when(self.add_menu, |s| s.bg(rgb(d::SELECTED)))
             .tooltip(tip("Add a node or open the library"));
@@ -3924,14 +3924,14 @@ impl Editor {
         };
         for (id, glyph, key, enabled, help) in [
             (
-                "aero-undo",
+                "looseleaf-undo",
                 UiIcon::Undo,
                 ControlKey::Undo,
                 !self.history.undo.is_empty(),
                 format!("Undo  ·  {modifier}+Z"),
             ),
             (
-                "aero-redo",
+                "looseleaf-redo",
                 UiIcon::Redo,
                 ControlKey::Redo,
                 !self.history.redo.is_empty(),
@@ -3949,18 +3949,23 @@ impl Editor {
         }
         for (id, glyph, key, help) in [
             (
-                "aero-zoom-out",
+                "looseleaf-zoom-out",
                 UiIcon::Minus,
                 ControlKey::ZoomOut,
                 "Zoom out  ·  −",
             ),
             (
-                "aero-zoom-in",
+                "looseleaf-zoom-in",
                 UiIcon::Plus,
                 ControlKey::ZoomIn,
                 "Zoom in  ·  +",
             ),
-            ("aero-fit-view", UiIcon::Fit, ControlKey::Fit, "Fit canvas"),
+            (
+                "looseleaf-fit-view",
+                UiIcon::Fit,
+                ControlKey::Fit,
+                "Fit canvas",
+            ),
         ] {
             if key == ControlKey::ZoomIn && !tiny && !single_row {
                 zoom = zoom.child(
@@ -3983,7 +3988,7 @@ impl Editor {
         }
         let open = self.floating_inspector_open || self.compact_inspector_open;
         let toggle = skin::icon_button(
-            "aero-inspector-toggle",
+            "looseleaf-inspector-toggle",
             UiIcon::PanelRight,
             Tone::Quiet,
             true,
@@ -4075,7 +4080,7 @@ impl Editor {
         let detail = model::ellipsize(&detail, 96);
 
         let overlay_open = self.compact_inspector_open;
-        let mut cancel = flat_button("aero-cancel-wire", Tone::Secondary, !overlay_open)
+        let mut cancel = flat_button("looseleaf-cancel-wire", Tone::Secondary, !overlay_open)
             .h(px(28.0))
             .px(px(8.0))
             .when(!overlay_open, |button| {
@@ -4209,7 +4214,7 @@ impl Editor {
             );
         let overlay_open = self.compact_inspector_open;
         if keep_as_ink {
-            let mut keep = flat_button("aero-marquee-keep", Tone::Selected, !overlay_open)
+            let mut keep = flat_button("looseleaf-marquee-keep", Tone::Selected, !overlay_open)
                 .h(px(28.0))
                 .px(px(8.0))
                 .child(button_body(
@@ -4221,7 +4226,7 @@ impl Editor {
             keep = self.bind_control(keep, ControlKey::MarqueeKeep, !overlay_open, cx);
             bar = bar.child(keep);
         }
-        let mut cancel = flat_button("aero-marquee-cancel", Tone::Secondary, !overlay_open)
+        let mut cancel = flat_button("looseleaf-marquee-cancel", Tone::Secondary, !overlay_open)
             .h(px(28.0))
             .px(px(8.0))
             .when(!overlay_open, |button| {
@@ -4650,7 +4655,7 @@ impl Editor {
             let left = (mid.0 - 52.0).clamp(8.0, (canvas_size.0 - 116.0).max(8.0));
             let top = (mid.1 - 46.0).clamp(8.0, (canvas_size.1 - 44.0).max(8.0));
             let overlay_open = self.compact_inspector_open;
-            let mut cut = flat_button("aero-cut-edge", Tone::DangerOutline, !overlay_open)
+            let mut cut = flat_button("looseleaf-cut-edge", Tone::DangerOutline, !overlay_open)
                 .h(px(28.0))
                 .px(px(8.0))
                 .child(button_body(
@@ -4675,7 +4680,7 @@ impl Editor {
         let bounds_cell = self.canvas_bounds.clone();
         let mouse_entity = cx.entity();
         let surface = div()
-            .id("aero-graph-surface")
+            .id("looseleaf-graph-surface")
             .absolute()
             .inset_0()
             .size_full()
@@ -4725,7 +4730,7 @@ impl Editor {
                     }
                 }
             })
-            .id("aero-graph-canvas")
+            .id("looseleaf-graph-canvas")
             .relative()
             .flex_1()
             .min_w_0()
@@ -4789,11 +4794,11 @@ impl Render for Editor {
             .children(self.render_tool_wheel(cx));
         let mut root = div()
             .id(if self.function_draft {
-                "aero-function-editor-root"
+                "looseleaf-function-editor-root"
             } else {
-                "aero-editor-root"
+                "looseleaf-editor-root"
             })
-            .key_context("AeroEditor")
+            .key_context("LooseleafEditor")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_escape_action))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -4808,7 +4813,7 @@ impl Render for Editor {
 
         if self.compact_inspector_open && !self.focus_mode {
             let scrim = div()
-                .id("aero-inspector-scrim")
+                .id("looseleaf-inspector-scrim")
                 .occlude()
                 .absolute()
                 .inset_0()
@@ -4821,7 +4826,7 @@ impl Render for Editor {
                 )
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
             let sheet = div()
-                .id("aero-inspector-sheet")
+                .id("looseleaf-inspector-sheet")
                 .occlude()
                 .absolute()
                 .top_0()

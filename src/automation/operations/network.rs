@@ -113,7 +113,7 @@ fn client() -> Agent {
         .timeout_global(Some(Duration::from_secs(8)))
         .timeout_connect(Some(Duration::from_secs(3)))
         .timeout_resolve(Some(Duration::from_secs(3)))
-        .user_agent(concat!("Aero/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Looseleaf/", env!("CARGO_PKG_VERSION")))
         .build();
     Agent::with_parts(config, DefaultConnector::default(), PublicResolver)
 }

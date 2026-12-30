@@ -1,4 +1,4 @@
-//! Opt-in end-to-end test of aero's reviewed-transcript proposal workflow.
+//! Opt-in end-to-end test of looseleaf's reviewed-transcript proposal workflow.
 //!
 //! What this proves, entirely on the local machine:
 //! * `proposal::start` turns a synthetic reviewed transcript into the strict,
@@ -19,7 +19,7 @@
 //!   (images/ink/build instruction), are rejected without mutating the graph.
 //!
 //! Requirements: Linux, the Pi CLI (`pi`, verified with 1.10.0) discoverable
-//! from an absolute `AERO_PI_CLI` override or an executable in an absolute
+//! from an absolute `LOOSELEAF_PI_CLI` override or an executable in an absolute
 //! `PATH` entry, and the repository's existing Cargo dependencies. The test
 //! re-executes its test binary in an isolated allowlisted child; the parent
 //! only resolves the executable, and Pi launches only inside the child with
@@ -29,10 +29,10 @@
 //! Run explicitly (the test is `#[ignore]` so ordinary `cargo test` stays offline):
 //!
 //! ```text
-//! AERO_PI_E2E=1 nix-shell --run 'cargo test --test proposal_flow -- --ignored --nocapture'
+//! LOOSELEAF_PI_E2E=1 nix-shell --run 'cargo test --test proposal_flow -- --ignored --nocapture'
 //! ```
 
-use aero::{agent, graph, proposal};
+use looseleaf::{agent, graph, proposal};
 
 mod common;
 use common::*;
@@ -50,11 +50,11 @@ const WORKSPACE_FILE: &str = "project-notes.txt";
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "requires the real Pi CLI and explicit opt-in with AERO_PI_E2E=1"]
+#[ignore = "requires the real Pi CLI and explicit opt-in with LOOSELEAF_PI_E2E=1"]
 fn proposal_flow_uses_isolated_read_only_model_and_merges_non_destructively() {
     let Some(isolated) = opt_in_test(
         "proposal_flow_uses_isolated_read_only_model_and_merges_non_destructively",
-        "aero-proposal-e2e-",
+        "looseleaf-proposal-e2e-",
     ) else {
         return;
     };
@@ -97,7 +97,7 @@ fn proposal_flow_uses_isolated_read_only_model_and_merges_non_destructively() {
     fs::write(&unrelated_chat, &chat_contents).expect("seed unrelated chat history");
 
     let pi_version = pi_version();
-    eprintln!("aero proposal e2e: using installed Pi CLI ({pi_version})");
+    eprintln!("looseleaf proposal e2e: using installed Pi CLI ({pi_version})");
 
     let transcript = format!(
         "Reviewed request {run_id}: Build a CSV importer that validates headers, then shows imported rows in a table. Keep existing workspace and chat data private."
@@ -322,7 +322,7 @@ fn proposal_flow_uses_isolated_read_only_model_and_merges_non_destructively() {
 
     // -- Forced read: no tools offered, one request, tool-free error, no leak --
     let forced_read_text = "Read refused: proposal model has no tools.";
-    let forced_read_call_id = "call_aero_proposal_forced_read";
+    let forced_read_call_id = "call_looseleaf_proposal_forced_read";
     let forced_read = run_proposal_with_replies_expecting_error(
         "forced-read",
         vec![
@@ -575,10 +575,10 @@ fn proposal_flow_uses_isolated_read_only_model_and_merges_non_destructively() {
         "ephemeral runs must not persist Pi sessions: {:?}",
         files_under(&sandbox_root.join("sessions"))
     );
-    assert_no_aero_temp_leftovers(&temp_root);
+    assert_no_looseleaf_temp_leftovers(&temp_root);
     drop(env_guard);
 
-    eprintln!("aero proposal e2e: proposal flow assertions passed");
+    eprintln!("looseleaf proposal e2e: proposal flow assertions passed");
 }
 
 // ---------------------------------------------------------------------------
@@ -631,13 +631,13 @@ fn run_proposal_with_replies_inner(
     sentinels: &Sentinels<'_>,
     expect_success: bool,
 ) -> RunResult {
-    let model_id = format!("aero-proposal-{label}-{run_id}");
+    let model_id = format!("looseleaf-proposal-{label}-{run_id}");
     let server = MockServer::start(&model_id, replies);
     assert!(server.is_loopback());
     let model = agent::Model {
         source: agent::Source::Local,
         id: model_id.clone(),
-        label: "Aero Proposal E2E Mock Model".to_string(),
+        label: "Looseleaf Proposal E2E Mock Model".to_string(),
     };
     let local = agent::LocalConfig {
         base_url: server.base_url(),
@@ -650,12 +650,12 @@ fn run_proposal_with_replies_inner(
     // The production entry point must own a fresh, empty temporary workspace.
     let proposal_dirs: Vec<String> = dir_entries(temp_root)
         .into_iter()
-        .filter(|name| name.starts_with("aero-proposal-"))
+        .filter(|name| name.starts_with("looseleaf-proposal-"))
         .collect();
     assert_eq!(
         proposal_dirs.len(),
         1,
-        "{label}: expected one isolated aero-proposal workspace, saw {proposal_dirs:?}"
+        "{label}: expected one isolated looseleaf-proposal workspace, saw {proposal_dirs:?}"
     );
     let proposal_workspace: PathBuf = temp_root.join(&proposal_dirs[0]);
     assert_ne!(
@@ -673,7 +673,7 @@ fn run_proposal_with_replies_inner(
     let text = text_events(&events);
     drop(proposal_run);
     assert_no_lingering_processes(&model_id);
-    assert_no_aero_temp_leftovers(temp_root);
+    assert_no_looseleaf_temp_leftovers(temp_root);
 
     if expect_success {
         assert_success_events(&events, label);
@@ -824,13 +824,13 @@ fn assert_proposal_request(request: &RecordedRequest, model_id: &str, sentinels:
         .strip_prefix("\n\n<model>\n")
         .unwrap_or_else(|| panic!("unexpected Pi `<model>` section: {system_text}"));
     let expected_model_section = format!(
-        "You are powered by the model {model_id} (provider: aero-local).\n</model>\n\n<cwd>\n"
+        "You are powered by the model {model_id} (provider: looseleaf-local).\n</model>\n\n<cwd>\n"
     );
     let after_model = after_model_header
         .strip_prefix(&expected_model_section)
         .unwrap_or_else(|| {
             panic!(
-                "Pi should route through the session-only `aero-local` provider and model `{model_id}`; got: {system_text}"
+                "Pi should route through the session-only `looseleaf-local` provider and model `{model_id}`; got: {system_text}"
             )
         });
     let (cwd, after_cwd) = after_model
@@ -841,7 +841,7 @@ fn assert_proposal_request(request: &RecordedRequest, model_id: &str, sentinels:
         "proposal system prompt must contain no sections beyond the fixed instruction, <model>, and <cwd>: {after_cwd:?}"
     );
     assert!(
-        cwd.contains("aero-proposal-"),
+        cwd.contains("looseleaf-proposal-"),
         "Pi cwd must be the isolated temporary proposal workspace: {cwd:?}"
     );
     assert!(

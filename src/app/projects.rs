@@ -4,9 +4,9 @@ mod search;
 use super::*;
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
-use aero::canvases::projects::{self, ProjectSettings, Revision, Transfer, Variables};
 use gpui_component::input::Input;
 use hub::{caption, section_panel};
+use looseleaf::canvases::projects::{self, ProjectSettings, Revision, Transfer, Variables};
 use search::{Destination, Hit};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -83,7 +83,7 @@ fn parse_variables(text: &str) -> anyhow::Result<Variables> {
 fn fields(
     settings: &ProjectSettings,
     w: &mut Window,
-    cx: &mut Context<AeroApp>,
+    cx: &mut Context<LooseleafApp>,
 ) -> [Entity<InputState>; 3] {
     let vars = settings
         .variables()
@@ -140,8 +140,8 @@ fn control(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     tone: Tone,
-    cx: &Context<AeroApp>,
-    f: impl Fn(&mut AeroApp, &mut Window, &mut Context<AeroApp>) + 'static,
+    cx: &Context<LooseleafApp>,
+    f: impl Fn(&mut LooseleafApp, &mut Window, &mut Context<LooseleafApp>) + 'static,
 ) -> Stateful<Div> {
     skin::button(id, label, tone)
         .tab_index(0)
@@ -153,7 +153,7 @@ fn control(
         }))
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn prepare_projects(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let inputs = fields(&self.project_settings, w, cx);
         self.projects._query =
@@ -261,10 +261,15 @@ impl AeroApp {
         self.projects.message = "Working…".into();
         self.projects.remove = None;
         self.projects.job = Some(cx.spawn_in(w, async move |weak, cx| {
-            let dialog = rfd::AsyncFileDialog::new().add_filter("Aero project", &["json"]);
+            let dialog = rfd::AsyncFileDialog::new().add_filter("Looseleaf project", &["json"]);
             let file = match &work {
                 Work::Import => dialog.pick_file().await,
-                Work::Export => dialog.set_file_name("aero-project.json").save_file().await,
+                Work::Export => {
+                    dialog
+                        .set_file_name("looseleaf-project.json")
+                        .save_file()
+                        .await
+                }
                 Work::Connect | Work::Include => dialog.pick_folder().await,
                 Work::Receive(dir) => dialog.set_directory(dir).pick_file().await,
                 _ => None,
@@ -327,7 +332,7 @@ impl AeroApp {
                             Some(path) => {
                                 anyhow::ensure!(
                                     !guard.is_managed_path(&path),
-                                    "Choose a folder outside Aero’s private store."
+                                    "Choose a folder outside Looseleaf’s private store."
                                 );
                                 Ok(ResultPage::Connected(crate::disk::canonicalize(path)?))
                             }
@@ -341,7 +346,7 @@ impl AeroApp {
                                         "Reconnect the sync folder before publishing."
                                     );
                                     dir.join(format!(
-                                        "aero-{}-{}.json",
+                                        "looseleaf-{}-{}.json",
                                         chrono::Utc::now().format("%Y%m%d-%H%M%S"),
                                         Uuid::new_v4()
                                     ))
@@ -353,7 +358,7 @@ impl AeroApp {
                             };
                             anyhow::ensure!(
                                 !guard.is_managed_path(&path),
-                                "Choose a location outside Aero’s private store."
+                                "Choose a location outside Looseleaf’s private store."
                             );
                             workspace()?.export_project(current.as_ref().unwrap(), &path)?;
                             Ok(ResultPage::Done(format!(

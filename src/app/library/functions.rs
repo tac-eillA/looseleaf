@@ -201,7 +201,7 @@ impl Library {
         self.functions.draft.as_ref().unwrap().name.focus_handle(cx)
     }
 
-    pub(super) fn function_focus(&self, app: &AeroApp, cx: &App) -> Vec<FocusHandle> {
+    pub(super) fn function_focus(&self, app: &LooseleafApp, cx: &App) -> Vec<FocusHandle> {
         let state = &self.functions;
         let mut handles = vec![app.focus_modal_close.clone()];
         if self.saving {
@@ -289,7 +289,11 @@ impl Library {
         self.scroll.scroll_to_item(index.map_or(0, |i| i + 2));
     }
 
-    pub(super) fn browser_header(&self, close: Stateful<Div>, cx: &mut Context<AeroApp>) -> Div {
+    pub(super) fn browser_header(
+        &self,
+        close: Stateful<Div>,
+        cx: &mut Context<LooseleafApp>,
+    ) -> Div {
         let mut head = div()
             .flex_none()
             .h(px(48.))
@@ -358,7 +362,7 @@ enum Start {
     Import(Box<SavedFunction>),
 }
 
-impl AeroApp {
+impl LooseleafApp {
     // Loading a library validates embedded images. Defer that work until
     // the Functions tab is opened, even for a quick visit to the node form.
     fn load_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -658,7 +662,7 @@ impl AeroApp {
     }
 }
 
-impl AeroApp {
+impl LooseleafApp {
     fn save_function(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
@@ -720,7 +724,7 @@ impl AeroApp {
             return;
         }
         let guard = self.autosave_gate.save_copy_guard();
-        let mut dialog = rfd::AsyncFileDialog::new().add_filter("Aero function", &["json"]);
+        let mut dialog = rfd::AsyncFileDialog::new().add_filter("Looseleaf function", &["json"]);
         let item = if export {
             let Some(draft) = &mut lib.functions.draft else {
                 return;
@@ -760,7 +764,7 @@ impl AeroApp {
                         cx.background_spawn(async move {
                             anyhow::ensure!(
                                 !guard.is_managed_path(&path),
-                                "Choose an export location outside Aero’s managed data folder."
+                                "Choose an export location outside Looseleaf’s managed data folder."
                             );
                             item.save_to_path(&path).map(|_| None)
                         })
@@ -1071,7 +1075,7 @@ fn summary(graph: &Graph) -> String {
     )
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn render_function_draft(
         &self,
         lib: &Library,

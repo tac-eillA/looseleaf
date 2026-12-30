@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use aero::agent;
+use looseleaf::agent;
 
 use std::ffi::OsString;
 use std::fs;
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-pub const OPT_IN_ENV: &str = "AERO_PI_E2E";
+pub const OPT_IN_ENV: &str = "LOOSELEAF_PI_E2E";
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(45);
 
 // ---------------------------------------------------------------------------
@@ -129,11 +129,11 @@ pub fn status_events(events: &[agent::Event]) -> Vec<&str> {
 // Environment isolation
 // ---------------------------------------------------------------------------
 
-const CHILD_SANDBOX_ENV: &str = "AERO_PI_E2E_CHILD_SANDBOX";
-const CHILD_SENTINEL_ENV: &str = "AERO_PI_E2E_CHILD_SENTINEL";
-const AMBIENT_SENTINEL_ENV: &str = "AERO_PI_E2E_AMBIENT_SENTINEL";
-const SANDBOX_PREFIX_SENTINEL: &str = "aero-pi-e2e-secret-sentinel-";
-const SANDBOX_PREFIX_AMBIENT: &str = "aero-pi-e2e-ambient-sentinel-";
+const CHILD_SANDBOX_ENV: &str = "LOOSELEAF_PI_E2E_CHILD_SANDBOX";
+const CHILD_SENTINEL_ENV: &str = "LOOSELEAF_PI_E2E_CHILD_SENTINEL";
+const AMBIENT_SENTINEL_ENV: &str = "LOOSELEAF_PI_E2E_AMBIENT_SENTINEL";
+const SANDBOX_PREFIX_SENTINEL: &str = "looseleaf-pi-e2e-secret-sentinel-";
+const SANDBOX_PREFIX_AMBIENT: &str = "looseleaf-pi-e2e-ambient-sentinel-";
 
 const PROXY_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
@@ -175,7 +175,7 @@ fn allowed_child_env_keys() -> Vec<&'static str> {
         "TERM",
         "NO_COLOR",
         "PATH",
-        "AERO_PI_CLI",
+        "LOOSELEAF_PI_CLI",
         "LD_LIBRARY_PATH",
         "DYLD_LIBRARY_PATH",
         "RUST_BACKTRACE",
@@ -228,13 +228,13 @@ fn run_isolated_parent(test_name: &str, sandbox_prefix: &str) {
     // The real Pi process is only launched by the isolated child below.
     let selected = pi_program();
     eprintln!(
-        "aero opt-in test: selected Pi CLI {} ({})",
+        "looseleaf opt-in test: selected Pi CLI {} ({})",
         selected.display(),
-        if std::env::var_os("AERO_PI_CLI")
+        if std::env::var_os("LOOSELEAF_PI_CLI")
             .filter(|value| !value.is_empty())
             .is_some()
         {
-            "absolute AERO_PI_CLI override"
+            "absolute LOOSELEAF_PI_CLI override"
         } else {
             "absolute PATH entry"
         }
@@ -279,8 +279,10 @@ fn run_isolated_parent(test_name: &str, sandbox_prefix: &str) {
     if let Some(path) = sanitized_absolute_path() {
         command.env("PATH", path);
     }
-    if let Some(override_path) = std::env::var_os("AERO_PI_CLI").filter(|value| !value.is_empty()) {
-        command.env("AERO_PI_CLI", override_path);
+    if let Some(override_path) =
+        std::env::var_os("LOOSELEAF_PI_CLI").filter(|value| !value.is_empty())
+    {
+        command.env("LOOSELEAF_PI_CLI", override_path);
     }
     command.env("RUST_BACKTRACE", "1");
     if let Some(value) = std::env::var_os("LD_LIBRARY_PATH") {
@@ -467,13 +469,13 @@ impl TestEnv {
                 );
             }
         }
-        if let Some(raw) = std::env::var_os("AERO_PI_CLI")
+        if let Some(raw) = std::env::var_os("LOOSELEAF_PI_CLI")
             && !raw.is_empty()
         {
             let path = PathBuf::from(raw);
             assert!(
                 path.is_absolute(),
-                "AERO_PI_CLI in the isolated child must be absolute, got {}",
+                "LOOSELEAF_PI_CLI in the isolated child must be absolute, got {}",
                 path.display()
             );
         }
@@ -518,18 +520,18 @@ fn pi_program_candidates() -> Vec<&'static str> {
 }
 
 /// Resolve the real Pi executable using the same precedence as production:
-/// an absolute `AERO_PI_CLI` override first, then absolute `PATH` entries only.
+/// an absolute `LOOSELEAF_PI_CLI` override first, then absolute `PATH` entries only.
 pub fn pi_program() -> PathBuf {
-    if let Some(raw) = std::env::var_os("AERO_PI_CLI").filter(|value| !value.is_empty()) {
+    if let Some(raw) = std::env::var_os("LOOSELEAF_PI_CLI").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(raw);
         assert!(
             path.is_absolute(),
-            "AERO_PI_CLI must be an absolute path to the Pi executable, got {}",
+            "LOOSELEAF_PI_CLI must be an absolute path to the Pi executable, got {}",
             path.display()
         );
         assert!(
             is_executable_file(&path),
-            "AERO_PI_CLI points to {} which is not an executable file",
+            "LOOSELEAF_PI_CLI points to {} which is not an executable file",
             path.display()
         );
         return path;
@@ -550,13 +552,16 @@ pub fn pi_program() -> PathBuf {
     panic!(
         "Pi CLI (`pi`) is required for this opt-in test but was not found. \
          Install Pi 1.10+ (for example `npm install -g @earendil-works/pi-coding-agent`) \
-         on an absolute PATH directory, set AERO_PI_CLI to its absolute path, or run inside the repository's nix-shell environment."
+         on an absolute PATH directory, set LOOSELEAF_PI_CLI to its absolute path, or run inside the repository's nix-shell environment."
     );
 }
 
 pub fn pi_version() -> String {
     let program = pi_program();
-    eprintln!("aero opt-in test: resolved Pi CLI {}", program.display());
+    eprintln!(
+        "looseleaf opt-in test: resolved Pi CLI {}",
+        program.display()
+    );
     let output = Command::new(&program).arg("--version").output();
     match output {
         Ok(output) if output.status.success() => {
@@ -682,7 +687,7 @@ impl MockServer {
         let thread_state = Arc::clone(&state);
         let thread_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
-            .name("aero-e2e-mock-http".to_string())
+            .name("looseleaf-e2e-mock-http".to_string())
             .spawn(move || {
                 while !thread_stop.load(Ordering::SeqCst) {
                     match listener.accept() {
@@ -781,7 +786,7 @@ fn respond(mut stream: TcpStream, state: &MockState) {
                 "id": state.model_id,
                 "object": "model",
                 "created": 0,
-                "owned_by": "aero-e2e",
+                "owned_by": "looseleaf-e2e",
                 "context_length": 32768,
                 "input_modalities": ["text", "image"],
                 "capabilities": { "vision": true }
@@ -940,7 +945,7 @@ fn chunk(model: &str, id: &str, delta: Value, finish_reason: Option<&str>) -> Va
 }
 
 fn tool_call_chunks(model: &str, call_id: &str, name: &str, arguments: &str) -> Vec<Value> {
-    let stream_id = format!("chatcmpl-aero-e2e-{call_id}");
+    let stream_id = format!("chatcmpl-looseleaf-e2e-{call_id}");
     // Split the streamed arguments at a character boundary, like a real model.
     let mut split = arguments.len() / 2;
     while !arguments.is_char_boundary(split) {
@@ -990,8 +995,8 @@ fn tool_call_chunks(model: &str, call_id: &str, name: &str, arguments: &str) -> 
 }
 
 fn final_text_chunks(model: &str, text: &str) -> Vec<Value> {
-    let stream_id = "chatcmpl-aero-e2e-final";
-    // Stream the final answer in two deltas so aero must reassemble text events.
+    let stream_id = "chatcmpl-looseleaf-e2e-final";
+    // Stream the final answer in two deltas so looseleaf must reassemble text events.
     let mut split = text.len() / 2;
     while !text.is_char_boundary(split) {
         split += 1;
@@ -1091,28 +1096,28 @@ pub fn dir_entries(path: &Path) -> Vec<String> {
     entries
 }
 
-pub fn assert_no_aero_temp_leftovers(tmp: &Path) {
+pub fn assert_no_looseleaf_temp_leftovers(tmp: &Path) {
     // Pi runs on Node, which may leave its own `node-compile-cache` directory
-    // in TMPDIR; only aero's own temp directories must be gone.
+    // in TMPDIR; only looseleaf's own temp directories must be gone.
     let leftovers: Vec<String> = dir_entries(tmp)
         .into_iter()
         .filter(|name| {
-            name.starts_with("aero-pi")
-                || name.starts_with("aero-proposal")
-                || name.starts_with("aero-selection")
-                || name.starts_with("aero-opencode")
-                || name.starts_with("aero-codex")
+            name.starts_with("looseleaf-pi")
+                || name.starts_with("looseleaf-proposal")
+                || name.starts_with("looseleaf-selection")
+                || name.starts_with("looseleaf-opencode")
+                || name.starts_with("looseleaf-codex")
                 // Adjacent owner/lock markers for repo-managed temp roots.
-                || name.starts_with(".aero-pi-")
-                || name.starts_with(".aero-proposal-")
-                || name.starts_with(".aero-selection-")
-                || name.starts_with(".aero-opencode-")
-                || name.starts_with(".aero-codex-")
+                || name.starts_with(".looseleaf-pi-")
+                || name.starts_with(".looseleaf-proposal-")
+                || name.starts_with(".looseleaf-selection-")
+                || name.starts_with(".looseleaf-opencode-")
+                || name.starts_with(".looseleaf-codex-")
         })
         .collect();
     assert!(
         leftovers.is_empty(),
-        "aero's Pi/OpenCode/Codex/proposal/selection temp directories and owner markers must be removed, found: {leftovers:?}"
+        "looseleaf's Pi/OpenCode/Codex/proposal/selection temp directories and owner markers must be removed, found: {leftovers:?}"
     );
 }
 
@@ -1191,7 +1196,7 @@ pub fn assert_no_lingering_processes(marker: &str) {
     #[cfg(not(target_os = "linux"))]
     {
         eprintln!(
-            "aero opt-in test: NOTICE: /proc is only available on Linux; process cleanup for marker `{marker}` was not independently validated on this platform"
+            "looseleaf opt-in test: NOTICE: /proc is only available on Linux; process cleanup for marker `{marker}` was not independently validated on this platform"
         );
     }
 }

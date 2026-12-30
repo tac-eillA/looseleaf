@@ -159,7 +159,11 @@ function Invoke-Packager {
     $savedEnv = @{}
     foreach ($key in $EnvironmentOverrides.Keys) {
         $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
-        [Environment]::SetEnvironmentVariable($key, [string]$EnvironmentOverrides[$key])
+        if ($null -eq $EnvironmentOverrides[$key]) {
+            Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($key, [string]$EnvironmentOverrides[$key])
+        }
     }
     $previousErrorAction = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
@@ -169,7 +173,11 @@ function Invoke-Packager {
     } finally {
         $ErrorActionPreference = $previousErrorAction
         foreach ($key in $savedEnv.Keys) {
-            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            if ($null -eq $savedEnv[$key]) {
+                Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            }
         }
     }
     $lines = @()
@@ -294,9 +302,9 @@ function Move-Item {
         [string]$Path = ""
     )
     if ([string]::IsNullOrWhiteSpace($LiteralPath)) { $LiteralPath = $Path }
-    $failDest = [Environment]::GetEnvironmentVariable("AERO_TEST_FAIL_MOVE_DEST")
-    $failTmpOnly = [Environment]::GetEnvironmentVariable("AERO_TEST_FAIL_MOVE_TMP_ONLY")
-    $marker = [Environment]::GetEnvironmentVariable("AERO_TEST_FAIL_MOVE_MARKER")
+    $failDest = [Environment]::GetEnvironmentVariable("LOOSELEAF_TEST_FAIL_MOVE_DEST")
+    $failTmpOnly = [Environment]::GetEnvironmentVariable("LOOSELEAF_TEST_FAIL_MOVE_TMP_ONLY")
+    $marker = [Environment]::GetEnvironmentVariable("LOOSELEAF_TEST_FAIL_MOVE_MARKER")
     $shouldFail = $false
     if (-not [string]::IsNullOrWhiteSpace($failDest) -and
         [string]::Equals($Destination, $failDest, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -327,14 +335,14 @@ exit 0
 
 $script:PackagerPath = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) "scripts") "package-windows.ps1"
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
-$sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("aero-package-windows-tests-" + [Guid]::NewGuid().ToString("N"))
+$sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("looseleaf-package-windows-tests-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 
 try {
     $src = Join-Path $sandbox "src"
     $whisperDir = Join-Path $src "whisper"
-    $aeroExe = Join-Path $src "aero.exe"
-    New-TestPe -Path $aeroExe -Imports @("KERNEL32.dll", "VCRUNTIME140.dll")
+    $looseleafExe = Join-Path $src "looseleaf.exe"
+    New-TestPe -Path $looseleafExe -Imports @("KERNEL32.dll", "VCRUNTIME140.dll")
     New-TestPe -Path (Join-Path $whisperDir "whisper-cli.exe") -Imports @("KERNEL32.dll", "VCRUNTIME140.dll") -DelayImports @("whisper.dll")
     New-TestPe -Path (Join-Path $whisperDir "whisper.dll") -Imports @("ggml.dll", "ggml-base.dll", "KERNEL32.dll", "VCRUNTIME140.dll")
     New-TestPe -Path (Join-Path $whisperDir "ggml.dll") -Imports @("ggml-base.dll", "ggml-cpu.dll", "KERNEL32.dll")
@@ -347,7 +355,7 @@ try {
 
     $outDir = Join-Path $sandbox "out"
     $result = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $whisperDir "whisper-cli.exe"),
         "-BundleWhisper", "1",
         "-OutDir", $outDir,
@@ -360,9 +368,9 @@ try {
     Assert-True ($result.Output.ToLowerInvariant().Contains("visual c++")) "package notes the Visual C++ Redistributable prerequisite"
     Assert-True ($result.Output.Contains("https://aka.ms/vs/17/release/vc_redist.x64.exe")) "package prints the official VC++ Redistributable link"
 
-    $stage = Join-Path $outDir "aero-1.2.3-windows-x64"
-    $zip = Join-Path $outDir "aero-1.2.3-windows-x64.zip"
-    Assert-True (Test-Path -LiteralPath (Join-Path $stage "aero.exe") -PathType Leaf) "aero.exe staged"
+    $stage = Join-Path $outDir "looseleaf-1.2.3-windows-x64"
+    $zip = Join-Path $outDir "looseleaf-1.2.3-windows-x64.zip"
+    Assert-True (Test-Path -LiteralPath (Join-Path $stage "looseleaf.exe") -PathType Leaf) "looseleaf.exe staged"
     Assert-True (Test-Path -LiteralPath (Join-Path $stage "THIRD_PARTY_NOTICES.txt") -PathType Leaf) "notices staged"
     $stagedWhisper = Join-Path $stage "whisper"
     Assert-True (Test-Path -LiteralPath (Join-Path $stagedWhisper "whisper-cli.exe") -PathType Leaf) "whisper-cli.exe staged"
@@ -374,9 +382,9 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stagedWhisper "notes.txt"))) "non-DLL file not copied"
     Assert-True (Test-NoTemporarySibling $outDir) "no temporary staging siblings left after success"
 
-    $prefix = "aero-1.2.3-windows-x64/"
+    $prefix = "looseleaf-1.2.3-windows-x64/"
     $expectedZip = @(
-        ($prefix + "aero.exe"),
+        ($prefix + "looseleaf.exe"),
         ($prefix + "THIRD_PARTY_NOTICES.txt"),
         ($prefix + "whisper/whisper-cli.exe"),
         ($prefix + "whisper/whisper.dll"),
@@ -392,7 +400,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extractDir)
     $stageHashes = Get-RelativeHashes $stage
-    $extractedHashes = Get-RelativeHashes (Join-Path $extractDir "aero-1.2.3-windows-x64")
+    $extractedHashes = Get-RelativeHashes (Join-Path $extractDir "looseleaf-1.2.3-windows-x64")
     Assert-True (Test-SameHashMap $extractedHashes $stageHashes) "zipped payload matches staged folder byte-for-byte"
 
     # Preserve exact previous package state for the failure test.
@@ -402,7 +410,7 @@ try {
     # -BundleWhisper 0 must work without speech payload even when -WhisperCli is passed.
     $outNoWhisper = Join-Path $sandbox "out-nowhisper"
     $noWhisperResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $whisperDir "whisper-cli.exe"),
         "-BundleWhisper", "0",
         "-OutDir", $outNoWhisper,
@@ -412,12 +420,12 @@ try {
     if ($noWhisperResult.ExitCode -ne 0) {
         Write-Host $noWhisperResult.Output
     }
-    $stageNoWhisper = Join-Path $outNoWhisper "aero-2.0.0-windows-x64"
-    $zipNoWhisper = Join-Path $outNoWhisper "aero-2.0.0-windows-x64.zip"
+    $stageNoWhisper = Join-Path $outNoWhisper "looseleaf-2.0.0-windows-x64"
+    $zipNoWhisper = Join-Path $outNoWhisper "looseleaf-2.0.0-windows-x64.zip"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stageNoWhisper "whisper"))) "-BundleWhisper 0 omits whisper folder"
     $expectedNoWhisperZip = @(
-        "aero-2.0.0-windows-x64/aero.exe",
-        "aero-2.0.0-windows-x64/THIRD_PARTY_NOTICES.txt"
+        "looseleaf-2.0.0-windows-x64/looseleaf.exe",
+        "looseleaf-2.0.0-windows-x64/THIRD_PARTY_NOTICES.txt"
     ) | Sort-Object
     $actualNoWhisperZip = @(Get-ZipEntryNames $zipNoWhisper)
     Assert-Equal ($actualNoWhisperZip -join "|") ($expectedNoWhisperZip -join "|") "-BundleWhisper 0 zip contains only app and notices"
@@ -426,7 +434,7 @@ try {
     # -WhisperCli/-WhisperLibDir point at nonexistent paths.
     $outSkipMissing = Join-Path $sandbox "out-skip-missing"
     $skipMissingResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $sandbox "does-not-exist\whisper-cli.exe"),
         "-WhisperLibDir", (Join-Path $sandbox "does-not-exist-libs"),
         "-BundleWhisper", "0",
@@ -438,35 +446,38 @@ try {
         Write-Host $skipMissingResult.Output
     }
 
-    # -BundleWhisper 0 also ignores a nonexistent AERO_WHISPER_CLI environment
+    # -BundleWhisper 0 also ignores a nonexistent LOOSELEAF_WHISPER_CLI environment
     # fallback.
     $outSkipEnv = Join-Path $sandbox "out-skip-env"
     $skipEnvResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
-        "-BundleWhisper", "0",
-        "-OutDir", $outSkipEnv,
-        "-Version", "2.0.2"
+        "-OutDir", $outSkipEnv
     ) -EnvironmentOverrides @{
-        AERO_WHISPER_CLI = (Join-Path $sandbox "env-missing\whisper-cli.exe")
-        AERO_BUNDLE_WHISPER = "0"
+        LOOSELEAF_BIN = $looseleafExe
+        AERO_BIN = (Join-Path $sandbox "missing.exe")
+        LOOSELEAF_VERSION = $null
+        AERO_VERSION = "2.0.2"
+        AERO_BUNDLE_WHISPER = "1"
+        LOOSELEAF_WHISPER_CLI = (Join-Path $sandbox "env-missing\whisper-cli.exe")
+        LOOSELEAF_BUNDLE_WHISPER = "0"
     }
-    Assert-True ($skipEnvResult.ExitCode -eq 0) ("-BundleWhisper 0 ignores nonexistent AERO_WHISPER_CLI (exit={0})" -f $skipEnvResult.ExitCode)
+    Assert-True (Test-Path -LiteralPath (Join-Path $outSkipEnv "looseleaf-2.0.2-windows-x64.zip") -PathType Leaf) "legacy version fallback and Looseleaf overrides"
+    Assert-True ($skipEnvResult.ExitCode -eq 0) ("-BundleWhisper 0 ignores nonexistent LOOSELEAF_WHISPER_CLI (exit={0})" -f $skipEnvResult.ExitCode)
     if ($skipEnvResult.ExitCode -ne 0) {
         Write-Host $skipEnvResult.Output
     }
 
-    # A debug MSVC runtime import in aero.exe itself must fail packaging.
-    $debugAero = Join-Path $src "debug-aero.exe"
-    New-TestPe -Path $debugAero -Imports @("KERNEL32.dll", "ucrtbased.dll")
-    $debugAeroResult = Invoke-Packager -Arguments @(
-        "-Binary", $debugAero,
+    # A debug MSVC runtime import in looseleaf.exe itself must fail packaging.
+    $debugLooseleaf = Join-Path $src "debug-looseleaf.exe"
+    New-TestPe -Path $debugLooseleaf -Imports @("KERNEL32.dll", "ucrtbased.dll")
+    $debugLooseleafResult = Invoke-Packager -Arguments @(
+        "-Binary", $debugLooseleaf,
         "-BundleWhisper", "0",
-        "-OutDir", (Join-Path $sandbox "out-debug-aero"),
+        "-OutDir", (Join-Path $sandbox "out-debug-looseleaf"),
         "-Version", "5.0.0"
     )
-    Assert-True ($debugAeroResult.ExitCode -ne 0) "debug runtime import in aero.exe is rejected"
-    Assert-True ($debugAeroResult.Output.Contains("debug MSVC runtime")) "aero.exe debug runtime rejection is explained"
-    Assert-True ($debugAeroResult.Output.Contains("ucrtbased.dll")) "aero.exe debug rejection names ucrtbased.dll"
+    Assert-True ($debugLooseleafResult.ExitCode -ne 0) "debug runtime import in looseleaf.exe is rejected"
+    Assert-True ($debugLooseleafResult.Output.Contains("debug MSVC runtime")) "looseleaf.exe debug runtime rejection is explained"
+    Assert-True ($debugLooseleafResult.Output.Contains("ucrtbased.dll")) "looseleaf.exe debug rejection names ucrtbased.dll"
 
     # A debug runtime import anywhere in the whisper-cli.exe import closure must
     # be rejected before it can be mistaken for a Windows system DLL.
@@ -474,7 +485,7 @@ try {
     New-TestPe -Path (Join-Path $debugWhisperDir "whisper-cli.exe") -Imports @("ggml.dll", "KERNEL32.dll")
     New-TestPe -Path (Join-Path $debugWhisperDir "ggml.dll") -Imports @("ucrtbased.dll", "KERNEL32.dll")
     $debugClosureResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $debugWhisperDir "whisper-cli.exe"),
         "-BundleWhisper", "1",
         "-OutDir", (Join-Path $sandbox "out-debug-closure"),
@@ -485,41 +496,41 @@ try {
     Assert-True ($debugClosureResult.Output.Contains("ucrtbased.dll")) "whisper closure debug rejection names ucrtbased.dll"
 
     # Additional debug MSVC runtime DLLs matched by the packager and CI smoke
-    # regex (concrt and vccorlib) must also be rejected in aero.exe.
+    # regex (concrt and vccorlib) must also be rejected in looseleaf.exe.
     foreach ($debugDll in @("concrt140d.dll", "vccorlib140d.dll")) {
-        $debugExtraAero = Join-Path $src ("debug-extra-" + $debugDll + ".exe")
-        New-TestPe -Path $debugExtraAero -Imports @("KERNEL32.dll", $debugDll)
+        $debugExtraLooseleaf = Join-Path $src ("debug-extra-" + $debugDll + ".exe")
+        New-TestPe -Path $debugExtraLooseleaf -Imports @("KERNEL32.dll", $debugDll)
         $debugExtraResult = Invoke-Packager -Arguments @(
-            "-Binary", $debugExtraAero,
+            "-Binary", $debugExtraLooseleaf,
             "-BundleWhisper", "0",
             "-OutDir", (Join-Path $sandbox ("out-debug-extra-" + $debugDll)),
             "-Version", "5.0.3"
         )
-        Assert-True ($debugExtraResult.ExitCode -ne 0) ("debug runtime import " + $debugDll + " in aero.exe is rejected")
+        Assert-True ($debugExtraResult.ExitCode -ne 0) ("debug runtime import " + $debugDll + " in looseleaf.exe is rejected")
         Assert-True ($debugExtraResult.Output.Contains($debugDll)) ("debug runtime rejection names " + $debugDll)
     }
 
-    # Failure to inspect aero.exe PE imports is fatal rather than a warning.
-    $badPeAero = Join-Path $src "bad-pe-aero.exe"
+    # Failure to inspect looseleaf.exe PE imports is fatal rather than a warning.
+    $badPeLooseleaf = Join-Path $src "bad-pe-looseleaf.exe"
     $badPeBytes = New-Object byte[] 128
     $badPeBytes[0] = 0x4D
     $badPeBytes[1] = 0x5A
-    [System.IO.File]::WriteAllBytes($badPeAero, $badPeBytes)
+    [System.IO.File]::WriteAllBytes($badPeLooseleaf, $badPeBytes)
     $badPeResult = Invoke-Packager -Arguments @(
-        "-Binary", $badPeAero,
+        "-Binary", $badPeLooseleaf,
         "-BundleWhisper", "0",
         "-OutDir", (Join-Path $sandbox "out-bad-pe"),
         "-Version", "5.0.2"
     )
-    Assert-True ($badPeResult.ExitCode -ne 0) "uninspectable aero.exe PE imports fail packaging"
-    Assert-True ($badPeResult.Output.Contains("could not inspect aero.exe PE imports")) "PE import inspection failure explains the problem"
+    Assert-True ($badPeResult.ExitCode -ne 0) "uninspectable looseleaf.exe PE imports fail packaging"
+    Assert-True ($badPeResult.Output.Contains("could not inspect looseleaf.exe PE imports")) "PE import inspection failure explains the problem"
 
     # An imported non-system DLL outside the allowlist must be rejected.
     $badWhisperDir = Join-Path $src "bad-whisper"
     New-TestPe -Path (Join-Path $badWhisperDir "whisper-cli.exe") -Imports @("unrelated.dll", "KERNEL32.dll")
     New-TestPe -Path (Join-Path $badWhisperDir "unrelated.dll") -Imports @("KERNEL32.dll")
     $badResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $badWhisperDir "whisper-cli.exe"),
         "-BundleWhisper", "1",
         "-OutDir", $outDir,
@@ -537,14 +548,14 @@ try {
     New-MoveFailureWrapper -Path $faultWrapper -PackagerPath $script:PackagerPath
     $stageMoveMarker = Join-Path $sandbox "stage-move-failed"
     $stageMoveFailure = Invoke-Packager -ScriptPath $faultWrapper -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-OutDir", $outDir,
         "-Version", "1.2.3"
     ) -EnvironmentOverrides @{
-        AERO_TEST_FAIL_MOVE_DEST = $stage
-        AERO_TEST_FAIL_MOVE_TMP_ONLY = "1"
-        AERO_TEST_FAIL_MOVE_MARKER = $stageMoveMarker
+        LOOSELEAF_TEST_FAIL_MOVE_DEST = $stage
+        LOOSELEAF_TEST_FAIL_MOVE_TMP_ONLY = "1"
+        LOOSELEAF_TEST_FAIL_MOVE_MARKER = $stageMoveMarker
     }
     Assert-True ($stageMoveFailure.ExitCode -ne 0) "injected package directory placement failure rejects packaging"
     Assert-True (Test-Path -LiteralPath $stageMoveMarker -PathType Leaf) "injected package directory placement failure was triggered"
@@ -555,14 +566,14 @@ try {
 
     $zipMoveMarker = Join-Path $sandbox "zip-move-failed"
     $zipMoveFailure = Invoke-Packager -ScriptPath $faultWrapper -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-OutDir", $outDir,
         "-Version", "1.2.3"
     ) -EnvironmentOverrides @{
-        AERO_TEST_FAIL_MOVE_DEST = $zip
-        AERO_TEST_FAIL_MOVE_TMP_ONLY = "1"
-        AERO_TEST_FAIL_MOVE_MARKER = $zipMoveMarker
+        LOOSELEAF_TEST_FAIL_MOVE_DEST = $zip
+        LOOSELEAF_TEST_FAIL_MOVE_TMP_ONLY = "1"
+        LOOSELEAF_TEST_FAIL_MOVE_MARKER = $zipMoveMarker
     }
     Assert-True ($zipMoveFailure.ExitCode -ne 0) "injected zip placement failure rejects packaging"
     Assert-True (Test-Path -LiteralPath $zipMoveMarker -PathType Leaf) "injected zip placement failure was triggered"
@@ -573,7 +584,7 @@ try {
 
     # A later successful run replaces the previous package and removes backups.
     $replaceResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-OutDir", $outDir,
         "-Version", "1.2.3"
@@ -584,7 +595,7 @@ try {
     }
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage "whisper"))) "successful replacement swaps in the new package folder"
     $replacedZip = @(Get-ZipEntryNames $zip)
-    Assert-Equal ($replacedZip -join "|") ((@(($prefix + "aero.exe"), ($prefix + "THIRD_PARTY_NOTICES.txt")) | Sort-Object) -join "|") "successful replacement swaps in the new zip"
+    Assert-Equal ($replacedZip -join "|") ((@(($prefix + "looseleaf.exe"), ($prefix + "THIRD_PARTY_NOTICES.txt")) | Sort-Object) -join "|") "successful replacement swaps in the new zip"
     Assert-True (Test-NoTemporarySibling $outDir) "successful replacement removes old backups and temporary siblings"
 
     # Unsafe import names (path traversal) are rejected.
@@ -592,7 +603,7 @@ try {
     New-TestPe -Path (Join-Path $traversalDir "whisper-cli.exe") -Imports @("..\evil.dll", "KERNEL32.dll")
     $traversalOut = Join-Path $sandbox "out-traversal"
     $traversalResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $traversalDir "whisper-cli.exe"),
         "-BundleWhisper", "1",
         "-OutDir", $traversalOut,
@@ -608,7 +619,7 @@ try {
     New-TestPe -Path (Join-Path $fakeSystem32 "whisper.dll") -Imports @("KERNEL32.dll")
     $systemOut = Join-Path $sandbox "out-system"
     $systemResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-WhisperCli", (Join-Path $fakeSystem32 "whisper-cli.exe"),
         "-BundleWhisper", "1",
         "-OutDir", $systemOut,
@@ -639,7 +650,7 @@ try {
     if ($linkSupported) {
         $linkOut = Join-Path $sandbox "out-link"
         $linkResult = Invoke-Packager -Arguments @(
-            "-Binary", $aeroExe,
+            "-Binary", $looseleafExe,
             "-WhisperCli", (Join-Path $realDir "whisper-cli.exe"),
             "-BundleWhisper", "1",
             "-OutDir", $linkOut,
@@ -661,8 +672,8 @@ try {
     $modelGood = Join-Path $modelFixtureDir "good.bin"
     $modelBad = Join-Path $modelFixtureDir "bad.bin"
     $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-    [System.IO.File]::WriteAllText($modelGood, "tiny aero model fixture 0001`n", $utf8NoBom)
-    [System.IO.File]::WriteAllText($modelBad, "tiny aero model fixture 0002`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText($modelGood, "tiny looseleaf model fixture 0001`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText($modelBad, "tiny looseleaf model fixture 0002`n", $utf8NoBom)
     $modelGoodLength = (Get-Item -LiteralPath $modelGood).Length
     $modelBadLength = (Get-Item -LiteralPath $modelBad).Length
     Assert-True ($modelGoodLength -eq $modelBadLength) "tiny model fixture files have the same length"
@@ -679,7 +690,7 @@ try {
 
     $modelSuccessOut = Join-Path $sandbox "out-model-success"
     $modelSuccessResult = Invoke-Packager -ScriptPath $modelFixturePackager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-WhisperModel", $modelGood,
         "-OutDir", $modelSuccessOut,
@@ -689,23 +700,23 @@ try {
     if ($modelSuccessResult.ExitCode -ne 0) {
         Write-Host $modelSuccessResult.Output
     }
-    $modelStage = Join-Path $modelSuccessOut "aero-6.0.0-windows-x64"
-    $modelZip = Join-Path $modelSuccessOut "aero-6.0.0-windows-x64.zip"
+    $modelStage = Join-Path $modelSuccessOut "looseleaf-6.0.0-windows-x64"
+    $modelZip = Join-Path $modelSuccessOut "looseleaf-6.0.0-windows-x64.zip"
     $modelStagedPath = Join-Path (Join-Path $modelStage "models") "ggml-large-v3-turbo-q5_0.bin"
     Assert-True (Test-Path -LiteralPath $modelStagedPath -PathType Leaf) "pinned-model fixture is staged under models"
     Assert-Equal ((Get-FileHash -LiteralPath $modelStagedPath -Algorithm SHA256).Hash.ToLowerInvariant()) $modelGoodHash "staged fixture model matches the tiny fixture hash"
     Assert-True ($modelSuccessResult.Output.Contains("ggml-large-v3-turbo-q5_0.bin bundled in models")) "pinned-model fixture success reports the bundled model"
     $modelZipEntries = @(Get-ZipEntryNames $modelZip)
-    Assert-True (($modelZipEntries -join "|").Contains("aero-6.0.0-windows-x64/models/ggml-large-v3-turbo-q5_0.bin")) "pinned-model fixture zip contains the bundled model"
+    Assert-True (($modelZipEntries -join "|").Contains("looseleaf-6.0.0-windows-x64/models/ggml-large-v3-turbo-q5_0.bin")) "pinned-model fixture zip contains the bundled model"
     $modelExtracted = Join-Path $sandbox "model-extracted"
     [System.IO.Compression.ZipFile]::ExtractToDirectory($modelZip, $modelExtracted)
-    $extractedModelPath = Join-Path (Join-Path (Join-Path $modelExtracted "aero-6.0.0-windows-x64") "models") "ggml-large-v3-turbo-q5_0.bin"
+    $extractedModelPath = Join-Path (Join-Path (Join-Path $modelExtracted "looseleaf-6.0.0-windows-x64") "models") "ggml-large-v3-turbo-q5_0.bin"
     Assert-Equal ((Get-FileHash -LiteralPath $extractedModelPath -Algorithm SHA256).Hash.ToLowerInvariant()) $modelGoodHash "zipped fixture model matches the tiny fixture hash"
     Assert-True (Test-NoTemporarySibling $modelSuccessOut) "pinned-model fixture success leaves no temporary staging output"
 
     $modelMismatchOut = Join-Path $sandbox "out-model-mismatch"
     $modelMismatchResult = Invoke-Packager -ScriptPath $modelFixturePackager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-WhisperModel", $modelBad,
         "-OutDir", $modelMismatchOut,
@@ -719,7 +730,7 @@ try {
 
     $productionModelOut = Join-Path $sandbox "out-model-production-size"
     $productionModelResult = Invoke-Packager -Arguments @(
-        "-Binary", $aeroExe,
+        "-Binary", $looseleafExe,
         "-BundleWhisper", "0",
         "-WhisperModel", $modelGood,
         "-OutDir", $productionModelOut,

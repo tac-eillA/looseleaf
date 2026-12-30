@@ -1,17 +1,17 @@
 //! Modal dialogs: build authorization, workspace memory editor, destructive
 //! confirmations and blocking messages.
 
-use aero::design as d;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
+use looseleaf::design as d;
 
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 
-use super::AeroApp;
+use super::LooseleafApp;
 use super::chrome::{
-    self, AeroFont as _, button, col, dot, flat_input, hairline, modal_footer, modal_frame,
+    self, LooseleafFont as _, button, col, dot, flat_input, hairline, modal_footer, modal_frame,
     modal_header, modal_note, with_focus,
 };
 use super::state::*;
@@ -158,7 +158,7 @@ fn error_row(text: impl Into<SharedString>) -> Div {
         )
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn render_modal(
         &self,
         window: &mut Window,
@@ -763,7 +763,7 @@ impl AeroApp {
 
         let footer = modal_footer()
             .child(modal_note(
-                "Stored privately by aero — not written into the workspace",
+                "Stored privately by Looseleaf — not written into the workspace",
             ))
             .child(with_focus(
                 button("memory-cancel", "Cancel", None, Tone::Secondary, true, 32.).on_click(
@@ -1020,7 +1020,7 @@ impl AeroApp {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(section_heading("Full prompt from Aero", cx))
+            .child(section_heading("Full prompt from Looseleaf", cx))
             .child(
                 skin::well()
                     .border_color(col(d::LINE_SUBTLE))

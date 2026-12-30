@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 fn invoke(root: &Path, op: Value, value: Value, secret: Option<&str>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aero"))
-        .arg("--aero-operation-worker")
+    let mut child = Command::new(env!("CARGO_BIN_EXE_looseleaf"))
+        .arg("--looseleaf-operation-worker")
         .env_clear()
         .env("PATH", root)
         .current_dir(root)
@@ -24,7 +24,7 @@ fn invoke(root: &Path, op: Value, value: Value, secret: Option<&str>) -> Output 
 #[test]
 fn worker_revalidates_authority_and_silences_private_failures() {
     let temp = tempfile::tempdir().unwrap();
-    let root = aero::disk::canonicalize(temp.path()).unwrap();
+    let root = looseleaf::disk::canonicalize(temp.path()).unwrap();
     let credential = "fake-private-token-for-test";
     for (op, secret) in [
         (json!({"op":"read_file","path":"../outside"}), None),
@@ -58,7 +58,7 @@ fn worker_revalidates_authority_and_silences_private_failures() {
 fn desktop_requests_reach_only_a_disposable_launcher_as_one_argument() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
-    let root = aero::disk::canonicalize(temp.path()).unwrap();
+    let root = looseleaf::disk::canonicalize(temp.path()).unwrap();
     let helper = root.join("xdg-open");
     std::fs::write(
         &helper,

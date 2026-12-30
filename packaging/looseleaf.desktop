@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Looseleaf
+GenericName=Desktop Canvas
+Comment=Sketch ideas, plan projects and work with agents on a shared canvas
+Exec=looseleaf
+Icon=looseleaf
+Terminal=false
+Categories=Development;IDE;
+StartupNotify=true
+StartupWMClass=looseleaf
+Keywords=canvas;whiteboard;sketch;planning;agent;node graph;workflow;automation;looseleaf;

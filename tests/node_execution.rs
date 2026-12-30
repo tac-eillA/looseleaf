@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 
 fn evaluate(expr: &str, x: Value) -> Value {
     let tmp = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aero"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_looseleaf"))
         .env_clear()
-        .arg("--aero-lua-worker")
+        .arg("--looseleaf-lua-worker")
         .current_dir(tmp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

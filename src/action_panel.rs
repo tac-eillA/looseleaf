@@ -2,8 +2,8 @@
 //!
 //! [`ActionPanel`] turns one immutable [`ActionSpec`] snapshot into a
 //! reviewable run form. It lists the named parameters already resolved from
-//! [`aero::workflow::parameters`] by the parent, validates their values
-//! locally, resolves the exact prompt with [`aero::workflow::prepare`] on
+//! [`looseleaf::workflow::parameters`] by the parent, validates their values
+//! locally, resolves the exact prompt with [`looseleaf::workflow::prepare`] on
 //! GPUI's background executor (one coalesced job at a time),
 //! and shows the resolved prompt (with the workspace guidance/memory prefix
 //! prepended verbatim once), attachment names/count, and the source-specific
@@ -11,7 +11,7 @@
 //!
 //! The panel never starts an agent, never logs or persists input values in
 //! the action chat transcript, and never reuses an authorization. The model's
-//! reply may still quote input values or other content it sees; aero cannot
+//! reply may still quote input values or other content it sees; Looseleaf cannot
 //! censor arbitrary model output. Emitting [`ActionPanelEvent::Run`] happens
 //! only from the clearly labelled primary button after the newest preparation
 //! matches the current inputs:
@@ -42,8 +42,8 @@ use gpui_component::input::{Escape as InputEscape, Input, InputEvent, InputState
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use gpui_component::tooltip::Tooltip;
 
-use aero::design::{self as d, rgb};
-use aero::workflow::{self, Prepared};
+use looseleaf::design::{self as d, rgb};
+use looseleaf::workflow::{self, Prepared};
 
 use crate::agent::{Access, Model, Source};
 use crate::app::EscapeShortcut;
@@ -256,7 +256,7 @@ struct PreviewImage {
     bytes: usize,
 }
 
-/// Short display name for a model's source, matching the rest of aero.
+/// Short display name for a model's source, matching the rest of Looseleaf.
 fn source_title(source: &Source) -> &'static str {
     source.title()
 }
@@ -338,13 +338,13 @@ fn inclusion_note(context_prefix: &str) -> String {
 /// model reply may still contain. Never promises to censor arbitrary output.
 fn transcript_note(has_inputs: bool) -> String {
     if has_inputs {
-        "Transcript: input values are sent to the model for this run only and are not saved in this action chat's transcript or follow-up history. The model's reply may still quote your input values or other content it sees; aero cannot censor arbitrary model output.".to_string()
+        "Transcript: input values are sent to the model for this run only and are not saved in this action chat's transcript or follow-up history. The model's reply may still quote your input values or other content it sees; Looseleaf cannot censor arbitrary model output.".to_string()
     } else {
-        "Transcript: this action chat saves the action summary and literal workflow prompt. The model's reply may still quote workspace text, guidance or other content it sees; aero cannot censor arbitrary model output.".to_string()
+        "Transcript: this action chat saves the action summary and literal workflow prompt. The model's reply may still quote workspace text, guidance or other content it sees; Looseleaf cannot censor arbitrary model output.".to_string()
     }
 }
 
-pub(crate) const CHECKPOINT_NOTE: &str = "Aero checkpoints eligible files for this session only. Large files, links, Git internals and common output folders are excluded. Concurrent edits can appear in Git and checkpoints.";
+pub(crate) const CHECKPOINT_NOTE: &str = "Looseleaf checkpoints eligible files for this session only. Large files, links, Git internals and common output folders are excluded. Concurrent edits can appear in Git and checkpoints.";
 
 /// Source- and access-specific tool permission note.
 ///
@@ -414,7 +414,7 @@ fn primary_label(access: Access, handed_off: bool) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Small paint helpers (tokens from aero::design + skin primitives)
+// Small paint helpers (tokens from looseleaf::design + skin primitives)
 // ---------------------------------------------------------------------------
 
 fn solid(hex: u32) -> Hsla {
@@ -2203,7 +2203,7 @@ impl Render for ActionPanel {
 mod tests {
     use super::*;
     use crate::graph::Graph;
-    use aero::workflow::prepare;
+    use looseleaf::workflow::prepare;
 
     fn prepared_with_params() -> (Graph, NodeId, Prepared) {
         let mut graph = Graph::new();

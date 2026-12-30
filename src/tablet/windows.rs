@@ -222,7 +222,7 @@ mod native {
         assert!(IMDT_UNAVAILABLE.0 == 0);
     };
 
-    const SUBCLASS_ID: usize = 0x4145_524F; // 'AERO' — unique to this subclass.
+    const SUBCLASS_ID: usize = 0x4C45_4146; // 'LEAF' — unique to this subclass.
 
     thread_local! {
         static STATE: RefCell<PenState> = RefCell::new(PenState::default());

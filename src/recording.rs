@@ -98,9 +98,9 @@ const SHUTDOWN_ESCALATION_GRACE: Duration = Duration::from_millis(750);
 const THREAD_FINISH_GRACE: Duration = Duration::from_millis(250);
 
 /// Private recording workspace directory prefix and owner-marker contract.
-const RECORDING_TEMP_PREFIX: &str = "aero-recording-";
-const RECORDING_OWNER_FILE: &str = ".aero-recording-owner";
-const RECORDING_OWNER_MAGIC: &str = "aero-recording-temp-v1";
+const RECORDING_TEMP_PREFIX: &str = "looseleaf-recording-";
+const RECORDING_OWNER_FILE: &str = ".looseleaf-recording-owner";
+const RECORDING_OWNER_MAGIC: &str = "looseleaf-recording-temp-v1";
 const RECORDING_CONTENT_FILES: [&str; 3] = ["capture.pcm", "recorder.log", "recording.wav"];
 
 /// Bounded helper-thread join outcome.
@@ -191,7 +191,7 @@ impl RawFileWriter {
         let error = Arc::new(Mutex::new(None));
         let thread_error = Arc::clone(&error);
         let handle = thread::Builder::new()
-            .name("aero-capture-writer".into())
+            .name("looseleaf-capture-writer".into())
             .spawn(move || {
                 let mut failed = false;
                 let mut filter = suppress_noise.then(filter::NoiseFilter::default);
@@ -263,7 +263,7 @@ impl RawFileWriter {
             match join_thread_bounded(
                 handle,
                 Instant::now() + grace,
-                "aero-capture-writer-reaper",
+                "looseleaf-capture-writer-reaper",
             ) {
                 ThreadJoin::Finished { panicked: true } => set_shared_error(
                     &self.error,
@@ -553,7 +553,7 @@ impl Recording {
     /// uninterruptible disk write or child reap) is handed to a reaper thread.
     fn join_worker_bounded(&mut self, deadline: Instant) {
         if let Some(worker) = self.worker.take() {
-            let _ = join_thread_bounded(worker, deadline, "aero-capture-reaper");
+            let _ = join_thread_bounded(worker, deadline, "looseleaf-capture-reaper");
         }
     }
 
@@ -834,7 +834,7 @@ fn start_with_specs(specs: Vec<RecorderSpec>, config: CaptureConfig) -> Result<R
                 };
 
                 let worker = thread::Builder::new()
-                    .name("aero-capture".into())
+                    .name("looseleaf-capture".into())
                     .spawn(move || {
                         let report = run_capture(
                             child,
@@ -1377,7 +1377,7 @@ impl RecorderChild {
 fn retain_child_reap(child: Child) {
     let (tx, rx) = std::sync::mpsc::channel::<Child>();
     let spawned = thread::Builder::new()
-        .name("aero-recorder-reaper".into())
+        .name("looseleaf-recorder-reaper".into())
         .spawn(move || {
             if let Ok(mut child) = rx.recv() {
                 let _ = child.wait();
@@ -1534,7 +1534,7 @@ fn spawn_reader(
     shared: Arc<Shared>,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
-        .name("aero-capture-reader".into())
+        .name("looseleaf-capture-reader".into())
         .spawn(move || {
             let fd = stdout.as_raw_fd();
             let mut buffer = [0u8; 4096];
@@ -1584,7 +1584,7 @@ fn spawn_stderr_collector(
     shared: Arc<Shared>,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
-        .name("aero-capture-stderr".into())
+        .name("looseleaf-capture-stderr".into())
         .spawn(move || {
             let fd = stderr.as_raw_fd();
             let mut buffer = [0u8; 4096];
@@ -1721,7 +1721,7 @@ fn run_capture(
                 let _ = join_thread_bounded(
                     handle,
                     Instant::now() + THREAD_FINISH_GRACE,
-                    "aero-capture-reader-reaper",
+                    "looseleaf-capture-reader-reaper",
                 );
             }
             child.terminate_and_reap();
@@ -1926,14 +1926,14 @@ fn run_capture(
         let _ = join_thread_bounded(
             handle,
             Instant::now() + THREAD_FINISH_GRACE,
-            "aero-capture-reader-reaper",
+            "looseleaf-capture-reader-reaper",
         );
     }
     if let Some(handle) = stderr_collector.take() {
         let _ = join_thread_bounded(
             handle,
             Instant::now() + THREAD_FINISH_GRACE,
-            "aero-capture-stderr-reaper",
+            "looseleaf-capture-stderr-reaper",
         );
     }
     if let Some(err) = writer.finish(THREAD_FINISH_GRACE)
@@ -2471,7 +2471,7 @@ else:
         let tmp = tempfile::tempdir().expect("tempdir");
         let bin = tmp.path().join("bin");
         fs::create_dir(&bin).expect("create bin");
-        let recorder = bin.join("aero-fake-recorder");
+        let recorder = bin.join("looseleaf-fake-recorder");
         fs::write(&recorder, b"#!/bin/sh\nexit 0\n").expect("write fake recorder");
         fs::set_permissions(&recorder, fs::Permissions::from_mode(0o755)).expect("chmod");
 
@@ -2479,19 +2479,19 @@ else:
         // workspace files, even if an executable with the same name exists.
         let path_with_relative = format!(".::relative-bin:{}", bin.display());
         let resolved = find_program_in(
-            "aero-fake-recorder",
+            "looseleaf-fake-recorder",
             Some(std::ffi::OsStr::new(&path_with_relative)),
         )
         .expect("absolute entry should resolve");
         assert_eq!(resolved, recorder);
 
         let only_relative = find_program_in(
-            "aero-fake-recorder",
+            "looseleaf-fake-recorder",
             Some(std::ffi::OsStr::new(".:relative-bin:")),
         );
         assert_eq!(only_relative, None);
 
-        let empty = find_program_in("aero-fake-recorder", Some(std::ffi::OsStr::new("")));
+        let empty = find_program_in("looseleaf-fake-recorder", Some(std::ffi::OsStr::new("")));
         assert_eq!(empty, None);
     }
 
@@ -2603,7 +2603,7 @@ else:
     fn missing_recorder_reports_launch_failure() {
         let spec = RecorderSpec {
             label: "missing recorder".into(),
-            program: PathBuf::from("/nonexistent/aero-missing-recorder"),
+            program: PathBuf::from("/nonexistent/looseleaf-missing-recorder"),
             args: Vec::new(),
         };
         let err = start_with(test_config(spec))
@@ -2614,7 +2614,7 @@ else:
             message.contains("failed to launch an audio recorder"),
             "{message}"
         );
-        assert!(message.contains("aero-missing-recorder"), "{message}");
+        assert!(message.contains("looseleaf-missing-recorder"), "{message}");
     }
 
     #[test]
@@ -3160,7 +3160,7 @@ else:
         // Old wrong-owner-magic marker: kept.
         let wrong_magic_path = test_recording_dir(root.path()).keep();
         fs::write(wrong_magic_path.join("capture.pcm"), b"x").unwrap();
-        abandon_old_marker(&wrong_magic_path, "aero-some-other-temp-v1");
+        abandon_old_marker(&wrong_magic_path, "looseleaf-some-other-temp-v1");
 
         // Marker wrong mode (not 0600): kept.
         let wrong_mode_path = test_recording_dir(root.path()).keep();

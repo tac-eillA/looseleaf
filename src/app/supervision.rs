@@ -6,7 +6,7 @@ use crate::skin::{self, Tone};
 use agent::monitor::{self, Outcome, Usage};
 use chrome::{button, col};
 use hub::{caption as note, section_panel, section_title};
-use ui::AeroStyled as _;
+use ui::LooseleafStyled as _;
 
 fn usage_line(usage: Usage) -> String {
     let mut fields = Vec::new();
@@ -38,7 +38,7 @@ fn usage_line(usage: Usage) -> String {
     fields.join("  ·  ")
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn supervision_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let summaries = monitor::recent();
         let mut body = div().flex().flex_col().gap(px(12.)).w_full();

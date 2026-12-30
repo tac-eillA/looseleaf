@@ -879,16 +879,16 @@ fn write_visual_reference_pngs() {
         .unwrap();
 
     let full = render_region(&graph, region(-10.0, 0.0, 660.0, 460.0)).unwrap();
-    fs::write("/tmp/aero-capture-full.png", &full).unwrap();
+    fs::write("/tmp/looseleaf-capture-full.png", &full).unwrap();
     let crop = render_region(&graph, region(180.0, 60.0, 520.0, 300.0)).unwrap();
-    fs::write("/tmp/aero-capture-crop.png", &crop).unwrap();
+    fs::write("/tmp/looseleaf-capture-crop.png", &crop).unwrap();
     let wire_crop = render_region(&graph, region(150.0, 75.0, 350.0, 180.0)).unwrap();
-    fs::write("/tmp/aero-capture-wire-crop.png", &wire_crop).unwrap();
+    fs::write("/tmp/looseleaf-capture-wire-crop.png", &wire_crop).unwrap();
     let overview = render_region_at_zoom(&graph, region(-10.0, 0.0, 660.0, 460.0), 0.5).unwrap();
-    fs::write("/tmp/aero-capture-overview.png", &overview).unwrap();
+    fs::write("/tmp/looseleaf-capture-overview.png", &overview).unwrap();
     let overview_low =
         render_region_at_zoom(&graph, region(-10.0, 0.0, 660.0, 460.0), 0.4).unwrap();
-    fs::write("/tmp/aero-capture-overview-04.png", &overview_low).unwrap();
+    fs::write("/tmp/looseleaf-capture-overview-04.png", &overview_low).unwrap();
     // Sanity decode.
     for bytes in [&full, &crop, &wire_crop, &overview, &overview_low] {
         let img = decode(bytes);

@@ -12,14 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use aero::agent::{self, LocalConfig, Model, Source};
-use aero::private_temp::{cleanup_abandoned_tempdirs, private_owned_tempdir_in};
-use aero::proposal;
+use looseleaf::agent::{self, LocalConfig, Model, Source};
+use looseleaf::private_temp::{cleanup_abandoned_tempdirs, private_owned_tempdir_in};
+use looseleaf::proposal;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 const OLD_AGE: Duration = Duration::from_secs(60 * 60 + 60);
-const OWNER_MAGIC: &str = "aero-private-temp-v1";
+const OWNER_MAGIC: &str = "looseleaf-private-temp-v1";
 
 struct EnvGuard {
     saved: Vec<(String, Option<OsString>)>,
@@ -60,7 +60,7 @@ fn marker_path_for(dir: &Path) -> PathBuf {
     let parent = dir.parent().unwrap();
     let mut name = OsString::from(".");
     name.push(dir.file_name().unwrap());
-    name.push(".aero-owner");
+    name.push(".looseleaf-owner");
     parent.join(name)
 }
 
@@ -115,7 +115,7 @@ fn proposal_workspaces(tmp_root: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            (name.starts_with("aero-proposal-")).then(|| entry.path())
+            (name.starts_with("looseleaf-proposal-")).then(|| entry.path())
         })
         .collect();
     out.sort();
@@ -200,15 +200,15 @@ fn slow_fake_cli_cancel_repeat_quit_and_guarded_cleanup() {
     let survived = root.join("survived");
     let script_body = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
-    printf 'aero-fake-pi 0.0.1\n'
+    printf 'looseleaf-fake-pi 0.0.1\n'
     exit 0
 fi
-printf '%s\n' "$PWD" > "$AERO_FAKE_OBSERVE"
-ls -A . > "$AERO_FAKE_OBSERVE.entries"
-printf 'started\n' > "$AERO_FAKE_STARTED"
+printf '%s\n' "$PWD" > "$LOOSELEAF_FAKE_OBSERVE"
+ls -A . > "$LOOSELEAF_FAKE_OBSERVE.entries"
+printf 'started\n' > "$LOOSELEAF_FAKE_STARTED"
 printf '%s\n' '{"type":"message_start","message":{"role":"assistant","content":[]}}'
 printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial fake text before cancel","contentIndex":0}}'
-(sleep 1; printf 'late\n' > "$AERO_FAKE_SURVIVED") &
+(sleep 1; printf 'late\n' > "$LOOSELEAF_FAKE_SURVIVED") &
 sleep 30
 "#;
     fs::write(&script, script_body).unwrap();
@@ -223,10 +223,10 @@ sleep 30
         "XDG_STATE_HOME",
         "PI_CODING_AGENT_DIR",
         "PI_CODING_AGENT_SESSION_DIR",
-        "AERO_PI_CLI",
-        "AERO_FAKE_OBSERVE",
-        "AERO_FAKE_STARTED",
-        "AERO_FAKE_SURVIVED",
+        "LOOSELEAF_PI_CLI",
+        "LOOSELEAF_FAKE_OBSERVE",
+        "LOOSELEAF_FAKE_STARTED",
+        "LOOSELEAF_FAKE_SURVIVED",
         "PATH",
     ]);
     guard.set("HOME", &home);
@@ -237,10 +237,10 @@ sleep 30
     guard.set("XDG_STATE_HOME", xdg.join("state"));
     guard.set("PI_CODING_AGENT_DIR", root.join("unused-agent-dir"));
     guard.set("PI_CODING_AGENT_SESSION_DIR", root.join("sessions"));
-    guard.set("AERO_PI_CLI", &script);
-    guard.set("AERO_FAKE_OBSERVE", &observe);
-    guard.set("AERO_FAKE_STARTED", &started);
-    guard.set("AERO_FAKE_SURVIVED", &survived);
+    guard.set("LOOSELEAF_PI_CLI", &script);
+    guard.set("LOOSELEAF_FAKE_OBSERVE", &observe);
+    guard.set("LOOSELEAF_FAKE_STARTED", &started);
+    guard.set("LOOSELEAF_FAKE_SURVIVED", &survived);
     let safe_path = format!("{}:/usr/bin:/bin", bin.display());
     guard.set("PATH", safe_path);
 
@@ -274,7 +274,7 @@ sleep 30
             .file_name()
             .unwrap()
             .to_string_lossy()
-            .starts_with("aero-proposal-"),
+            .starts_with("looseleaf-proposal-"),
         "visible cwd must keep the managed proposal prefix: {first_workspace:?}"
     );
     assert_eq!(fs::read_dir(&first_workspace).unwrap().count(), 0);
@@ -377,20 +377,20 @@ sleep 30
 
     // --- Phase 3: guarded stale cleanup under the isolated temp root --------
     let managed_prefixes = [
-        "aero-proposal-",
-        "aero-selection-",
-        "aero-pi-",
-        "aero-pi-images-",
-        "aero-opencode-",
-        "aero-opencode-config-",
-        "aero-codex-",
+        "looseleaf-proposal-",
+        "looseleaf-selection-",
+        "looseleaf-pi-",
+        "looseleaf-pi-images-",
+        "looseleaf-opencode-",
+        "looseleaf-opencode-config-",
+        "looseleaf-codex-",
     ];
     let mut stale = Vec::new();
     for (index, prefix) in managed_prefixes.iter().enumerate() {
         let name = format!("{prefix}stale{index}");
         stale.push(make_stale_raw_root(&tmp_root, &name, OWNER_MAGIC));
     }
-    let recent_dir = tmp_root.join("aero-proposal-recent");
+    let recent_dir = tmp_root.join("looseleaf-proposal-recent");
     fs::create_dir(&recent_dir).unwrap();
     fs::set_permissions(&recent_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let recent_marker = marker_path_for(&recent_dir);
@@ -399,32 +399,32 @@ sleep 30
         format!("{OWNER_MAGIC}\npid=999999\n").as_bytes(),
     );
 
-    let live = private_owned_tempdir_in(&tmp_root, "aero-selection-").unwrap();
+    let live = private_owned_tempdir_in(&tmp_root, "looseleaf-selection-").unwrap();
     let live_path = live.path().to_path_buf();
     let live_marker = marker_path_for(&live_path);
     set_old_mtime(&live_marker);
 
-    let unmarked = tmp_root.join("aero-pi-unmarked");
+    let unmarked = tmp_root.join("looseleaf-pi-unmarked");
     fs::create_dir(&unmarked).unwrap();
     fs::set_permissions(&unmarked, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(unmarked.join("keep.txt"), b"user data").unwrap();
 
-    let wrong_dir = tmp_root.join("aero-codex-wrongmagic");
+    let wrong_dir = tmp_root.join("looseleaf-codex-wrongmagic");
     fs::create_dir(&wrong_dir).unwrap();
     fs::set_permissions(&wrong_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let wrong_marker = marker_path_for(&wrong_dir);
-    write_private_file(&wrong_marker, b"not-aero\n");
+    write_private_file(&wrong_marker, b"not-looseleaf\n");
     set_old_mtime(&wrong_marker);
 
-    let unknown = make_stale_raw_root(&tmp_root, "aero-unknown-stale", OWNER_MAGIC);
+    let unknown = make_stale_raw_root(&tmp_root, "looseleaf-unknown-stale", OWNER_MAGIC);
 
     let symlink_target = tmp_root.join("symlink-target");
     fs::create_dir(&symlink_target).unwrap();
     fs::write(symlink_target.join("keep.txt"), b"keep").unwrap();
-    let symlink_root = tmp_root.join("aero-proposal-symlink");
+    let symlink_root = tmp_root.join("looseleaf-proposal-symlink");
     std::os::unix::fs::symlink(&symlink_target, &symlink_root).unwrap();
 
-    let suspicious_path = tmp_root.join("aero-codex-suspicious");
+    let suspicious_path = tmp_root.join("looseleaf-codex-suspicious");
     fs::create_dir(&suspicious_path).unwrap();
     fs::set_permissions(&suspicious_path, fs::Permissions::from_mode(0o700)).unwrap();
     let outside = root.join("outside-target");
@@ -437,7 +437,7 @@ sleep 30
     );
     set_old_mtime(&suspicious_marker);
 
-    let orphan_marker = tmp_root.join(".aero-pi-orphan.aero-owner");
+    let orphan_marker = tmp_root.join(".looseleaf-pi-orphan.looseleaf-owner");
     write_private_file(
         &orphan_marker,
         format!("{OWNER_MAGIC}\npid=999999\n").as_bytes(),

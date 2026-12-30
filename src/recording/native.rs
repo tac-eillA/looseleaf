@@ -144,7 +144,7 @@ fn describe_stream_error(err: &cpal::Error) -> Option<String> {
 #[cfg(target_os = "macos")]
 fn permission_hint() -> &'static str {
     "Grant microphone access in System Settings > Privacy & Security > Microphone, \
-     then restart aero."
+     then restart Looseleaf."
 }
 
 #[cfg(target_os = "windows")]
@@ -241,7 +241,7 @@ fn open_input(
     .ok_or_else(|| {
         format!(
             "no microphone input device was found. Check that a microphone is connected, \
-             not disabled, and that microphone permission is granted for aero. {}",
+             not disabled, and that microphone permission is granted for Looseleaf. {}",
             permission_hint()
         )
     })?;
@@ -760,7 +760,7 @@ pub(super) fn start_with_native(config: CaptureConfig) -> Result<Recording> {
     let raw_path = workspace.raw_path.clone();
 
     let worker = thread::Builder::new()
-        .name("aero-capture".into())
+        .name("looseleaf-capture".into())
         .spawn(move || {
             let report = run_native_capture(
                 raw_path,
@@ -798,7 +798,7 @@ pub(super) fn start_with_native(config: CaptureConfig) -> Result<Recording> {
             let _ = join_thread_bounded(
                 worker,
                 Instant::now() + THREAD_FINISH_GRACE,
-                "aero-capture-reaper",
+                "looseleaf-capture-reaper",
             );
             bail!("{message}");
         }
@@ -816,14 +816,14 @@ pub(super) fn start_with_native(config: CaptureConfig) -> Result<Recording> {
                 let _ = join_thread_bounded(
                     worker,
                     Instant::now() + THREAD_FINISH_GRACE,
-                    "aero-capture-reaper",
+                    "looseleaf-capture-reaper",
                 );
             } else {
                 // The OS device-open call is not interruptible. The worker
                 // checks the stop flag immediately after it returns and drops
                 // any opened stream before touching the workspace, so retain
                 // reaping responsibility off-thread instead of blocking here.
-                retain_thread_reap(worker, "aero-capture-reaper");
+                retain_thread_reap(worker, "looseleaf-capture-reaper");
             }
             bail!(
                 "timed out starting microphone capture after {} ms",
@@ -834,7 +834,7 @@ pub(super) fn start_with_native(config: CaptureConfig) -> Result<Recording> {
             let _ = join_thread_bounded(
                 worker,
                 Instant::now() + THREAD_FINISH_GRACE,
-                "aero-capture-reaper",
+                "looseleaf-capture-reaper",
             );
             bail!("audio capture worker stopped before the microphone stream started");
         }

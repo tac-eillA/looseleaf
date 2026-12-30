@@ -3,10 +3,10 @@
 use super::*;
 use crate::icons::UiIcon;
 use crate::skin::{self, Tone};
-use aero::supervision_git::{History, Repository, Review};
 use chrome::col;
 use hub::{caption as note, section_panel};
-use ui::AeroStyled as _;
+use looseleaf::supervision_git::{History, Repository, Review};
+use ui::LooseleafStyled as _;
 
 const FILES_PER_PAGE: usize = 20;
 const BYTES_PER_PAGE: usize = 6000;
@@ -62,8 +62,8 @@ fn control(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     tone: Tone,
-    cx: &Context<AeroApp>,
-    f: impl Fn(&mut AeroApp, &mut Context<AeroApp>) + 'static,
+    cx: &Context<LooseleafApp>,
+    f: impl Fn(&mut LooseleafApp, &mut Context<LooseleafApp>) + 'static,
 ) -> Stateful<Div> {
     skin::button(id, label, tone)
         .tab_index(0)
@@ -79,7 +79,7 @@ fn active(yes: bool) -> Tone {
     if yes { Tone::Selected } else { Tone::Quiet }
 }
 
-fn pager(page: usize, count: usize, cx: &Context<AeroApp>) -> Div {
+fn pager(page: usize, count: usize, cx: &Context<LooseleafApp>) -> Div {
     row()
         .when(page > 0, |r| {
             r.child(control(
@@ -151,7 +151,7 @@ fn diff_highlights(
     highlights
 }
 
-fn document(mut panel: Div, text: &str, state: &GitReview, cx: &Context<AeroApp>) -> Div {
+fn document(mut panel: Div, text: &str, state: &GitReview, cx: &Context<LooseleafApp>) -> Div {
     let count = text.len().div_ceil(BYTES_PER_PAGE).max(1);
     let page = state.page.min(count - 1);
     if count > 1 {
@@ -179,7 +179,7 @@ fn document(mut panel: Div, text: &str, state: &GitReview, cx: &Context<AeroApp>
     )
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn prepare_git_review(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.git_review;
         state.workspace = self.workspace.as_ref().map(|w| w.path.clone());
@@ -241,7 +241,7 @@ impl AeroApp {
                     && let Some(change) = review.changes.get(index)
                     && guard.is_managed_path(&root.join(change.path()))
                 {
-                    anyhow::bail!("Aero manages this path. Use Project tools for recovery.");
+                    anyhow::bail!("Looseleaf manages this path. Use Project tools for recovery.");
                 }
                 history.restore(&root, id, index)
             }).await;
@@ -480,7 +480,7 @@ impl AeroApp {
             return document(panel.child(controls), preview, state, cx);
         }
         panel = panel.child(note(format!(
-            "Files listed  ·  {}     Skipped entries or folders  ·  {}\nAero keeps the last three builds in memory until exit. Review concurrent edits carefully.",
+            "Files listed  ·  {}     Skipped entries or folders  ·  {}\nLooseleaf keeps the last three builds in memory until exit. Review concurrent edits carefully.",
             review.changes.len(), review.skipped
         )));
         let count = review.changes.len().div_ceil(FILES_PER_PAGE).max(1);

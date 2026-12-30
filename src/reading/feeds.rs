@@ -144,7 +144,7 @@ fn download(source: Source, day: NaiveDate, cancel: &AtomicBool) -> Result<(Vec<
                 .get(&url)
                 .header(
                     "User-Agent",
-                    concat!("Aero/", env!("CARGO_PKG_VERSION"), " reading list"),
+                    concat!("Looseleaf/", env!("CARGO_PKG_VERSION"), " reading list"),
                 )
                 .header("Accept", accept)
                 .call()?;

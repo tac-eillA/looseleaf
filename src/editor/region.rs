@@ -15,10 +15,10 @@
 use std::time::Duration;
 
 #[cfg(test)]
-use aero::gesture::recognize_rectangle;
-use aero::gesture::{DOUBLE_TAP_MIN_INTERVAL, DoubleTap, Region, is_tap};
+use looseleaf::gesture::recognize_rectangle;
+use looseleaf::gesture::{DOUBLE_TAP_MIN_INTERVAL, DoubleTap, Region, is_tap};
 #[cfg(test)]
-use aero::graph::InkPoint;
+use looseleaf::graph::InkPoint;
 
 /// Concise instruction shown next to an active marquee.
 pub const MARQUEE_INSTRUCTION: &str = "Double-tap inside to send";
@@ -451,8 +451,10 @@ impl RegionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aero::gesture::{DOUBLE_TAP_MAX_DISTANCE_PX, DOUBLE_TAP_MAX_INTERVAL, TAP_MAX_DISTANCE_PX};
-    use aero::graph::{Graph, Stroke};
+    use looseleaf::gesture::{
+        DOUBLE_TAP_MAX_DISTANCE_PX, DOUBLE_TAP_MAX_INTERVAL, TAP_MAX_DISTANCE_PX,
+    };
+    use looseleaf::graph::{Graph, Stroke};
     use std::time::Duration;
 
     fn ms(n: u64) -> Duration {

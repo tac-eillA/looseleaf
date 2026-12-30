@@ -16,10 +16,10 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 
 #[cfg(test)]
-use aero::design::card::header_columns;
-use aero::design::card::{CardLayout, PREVIEW_PLACEHOLDER};
-use aero::design::{self as d, rgb};
-use aero::icons::{UiIcon, icon};
+use looseleaf::design::card::header_columns;
+use looseleaf::design::card::{CardLayout, PREVIEW_PLACEHOLDER};
+use looseleaf::design::{self as d, rgb};
+use looseleaf::icons::{UiIcon, icon};
 
 use crate::editor::Editor;
 use crate::editor::geometry::{PortSide, port_hit_radius, port_visual_radius};

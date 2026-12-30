@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build dist/aero.app from a release binary on macOS.
+# Build dist/Looseleaf.app from a release binary on macOS.
 # Optionally bundles an installed whisper-cli (with non-system dylibs and any
 # required ggml dynamic backend modules) into Contents/Helpers and, when
 # explicitly requested, the pinned Whisper model.
@@ -12,39 +12,39 @@ usage() {
   cat <<EOF
 Usage: $PROG [-h|--help] [BINARY]
 
-Build a native macOS app bundle (dist/aero.app by default) from BINARY,
-AERO_BIN, or target/release/aero (RELEASE_DIR and CARGO_TARGET_DIR are
-honoured when neither BINARY nor AERO_BIN is set).
+Build a native macOS app bundle (dist/Looseleaf.app by default) from BINARY,
+LOOSELEAF_BIN, or target/release/looseleaf (RELEASE_DIR and CARGO_TARGET_DIR are
+honoured when neither BINARY nor LOOSELEAF_BIN is set).
 
 The bundle contains:
-  aero.app/Contents/MacOS/aero
-  aero.app/Contents/Info.plist
-  aero.app/Contents/Resources/aero.icns
-  aero.app/Contents/Resources/THIRD_PARTY_NOTICES.txt
-  aero.app/Contents/Helpers/whisper-cli   (when bundled)
-  aero.app/Contents/Helpers/*.dylib       (when bundled)
-  aero.app/Contents/Helpers/libggml-*     (ggml backend modules when bundled)
-  aero.app/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin
-                                          (when AERO_BUNDLE_MODEL is set)
+  Looseleaf.app/Contents/MacOS/looseleaf
+  Looseleaf.app/Contents/Info.plist
+  Looseleaf.app/Contents/Resources/looseleaf.icns
+  Looseleaf.app/Contents/Resources/THIRD_PARTY_NOTICES.txt
+  Looseleaf.app/Contents/Helpers/whisper-cli   (when bundled)
+  Looseleaf.app/Contents/Helpers/*.dylib       (when bundled)
+  Looseleaf.app/Contents/Helpers/libggml-*     (ggml backend modules when bundled)
+  Looseleaf.app/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin
+                                          (when LOOSELEAF_BUNDLE_MODEL is set)
 
 Environment:
-  DIST_DIR             Output directory (default: <repo>/dist)
-  AERO_BIN             Release executable to bundle (BINARY wins)
-  RELEASE_DIR          Directory containing the release build
-  CARGO_TARGET_DIR     Used as <dir>/release when RELEASE_DIR is unset
-  AERO_VERSION         Bundle version (default: version in Cargo.toml)
-  AERO_ICNS            Prebuilt .icns (default: built from assets/aero.png)
-  AERO_BUNDLE_WHISPER  auto (default), 1 (require), or 0 (do not bundle)
-  AERO_WHISPER_CLI     whisper-cli to bundle (default: whisper-cli on PATH)
-  AERO_GGML_BACKEND_DIR
-                       Optional override for the directory containing ggml
-                       dynamic backend modules (libggml-*.so/.dylib)
-  AERO_BUNDLE_MODEL    Optional pinned ggml-large-v3-turbo-q5_0.bin to bundle
-  CODESIGN_IDENTITY    codesign identity (default: - for ad hoc signing)
+  DIST_DIR                  Output directory (default: <repo>/dist)
+  LOOSELEAF_BIN             Release executable to bundle (BINARY wins)
+  RELEASE_DIR               Directory containing the release build
+  CARGO_TARGET_DIR          Used as <dir>/release when RELEASE_DIR is unset
+  LOOSELEAF_VERSION         Bundle version (default: version in Cargo.toml)
+  LOOSELEAF_ICNS            Prebuilt .icns (default: built from assets/looseleaf.png)
+  LOOSELEAF_BUNDLE_WHISPER  auto (default), 1 (require), or 0 (do not bundle)
+  LOOSELEAF_WHISPER_CLI     whisper-cli to bundle (default: whisper-cli on PATH)
+  LOOSELEAF_GGML_BACKEND_DIR
+                            Optional override for the directory containing ggml
+                            dynamic backend modules (libggml-*.so/.dylib)
+  LOOSELEAF_BUNDLE_MODEL    Optional pinned ggml-large-v3-turbo-q5_0.bin to bundle
+  CODESIGN_IDENTITY         codesign identity (default: - for ad hoc signing)
 
-Requires macOS with full Xcode (the Metal compiler is needed to build aero)
+Requires macOS with full Xcode (the Metal compiler is needed to build Looseleaf)
 and the Xcode command line tools (codesign, iconutil, install_name_tool,
-otool, plutil, sips, strings). AERO_BUNDLE_WHISPER=0 skips all Whisper
+otool, plutil, sips, strings). LOOSELEAF_BUNDLE_WHISPER=0 skips all Whisper
 inspection and bundling. The app is signed with the hardened runtime and the
 com.apple.security.device.audio-input entitlement. No notarization or Apple
 Developer account is used.
@@ -85,7 +85,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 
 # Resolve the release binary the same way install-desktop.sh does.
-BIN_SRC=${1:-${AERO_BIN:-}}
+BIN_SRC=${1:-${LOOSELEAF_BIN-${AERO_BIN:-}}}
 if [ -z "$BIN_SRC" ]; then
   if [ -n "${RELEASE_DIR:-}" ]; then
     RELEASE_DIR=${RELEASE_DIR%/}
@@ -94,7 +94,7 @@ if [ -z "$BIN_SRC" ]; then
   else
     RELEASE_DIR="$REPO_ROOT/target/release"
   fi
-  BIN_SRC="$RELEASE_DIR/aero"
+  BIN_SRC="$RELEASE_DIR/looseleaf"
 fi
 [ -f "$BIN_SRC" ] || die "binary not found: $BIN_SRC (build it with 'cargo build --release --locked')"
 [ -x "$BIN_SRC" ] || die "binary is not executable: $BIN_SRC"
@@ -102,12 +102,13 @@ BIN_DIR=$(CDPATH='' cd -- "$(dirname -- "$BIN_SRC")" && pwd -P)
 BIN_SRC="$BIN_DIR/$(basename -- "$BIN_SRC")"
 
 # Version and output directory.
-if [ -z "${AERO_VERSION:-}" ]; then
-  AERO_VERSION=$(awk -F'"' '/^version[[:space:]]*=/{ print $2; exit }' "$REPO_ROOT/Cargo.toml")
+LOOSELEAF_VERSION=${LOOSELEAF_VERSION-${AERO_VERSION:-}}
+if [ -z "$LOOSELEAF_VERSION" ]; then
+  LOOSELEAF_VERSION=$(awk -F'"' '/^version[[:space:]]*=/{ print $2; exit }' "$REPO_ROOT/Cargo.toml")
 fi
-[ -n "$AERO_VERSION" ] || die "could not determine the version from Cargo.toml; set AERO_VERSION"
-case "$AERO_VERSION" in
-  *[!0-9A-Za-z._+-]*) die "invalid version string: $AERO_VERSION" ;;
+[ -n "$LOOSELEAF_VERSION" ] || die "could not determine the version from Cargo.toml; set LOOSELEAF_VERSION"
+case "$LOOSELEAF_VERSION" in
+  *[!0-9A-Za-z._+-]*) die "invalid version string: $LOOSELEAF_VERSION" ;;
 esac
 
 DIST_DIR=${DIST_DIR:-"$REPO_ROOT/dist"}
@@ -126,16 +127,17 @@ for tool in codesign cp mkdir mktemp mv rm sed; do
 done
 
 PLIST_SRC="$REPO_ROOT/packaging/macos/Info.plist"
-ENTITLEMENTS_SRC="$REPO_ROOT/packaging/macos/aero.entitlements"
+ENTITLEMENTS_SRC="$REPO_ROOT/packaging/macos/looseleaf.entitlements"
 NOTICES_SRC="$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt"
 GGML_NOTICE_SRC="$REPO_ROOT/packaging/macos/GGML_LICENSE.txt"
-PNG_SRC="$REPO_ROOT/assets/aero.png"
+PNG_SRC="$REPO_ROOT/assets/looseleaf.png"
 [ -f "$PLIST_SRC" ] || die "missing Info.plist template: $PLIST_SRC"
 [ -f "$ENTITLEMENTS_SRC" ] || die "missing entitlements file: $ENTITLEMENTS_SRC"
 [ -f "$NOTICES_SRC" ] || die "missing notices file: $NOTICES_SRC"
 
-if [ -n "${AERO_ICNS:-}" ]; then
-  [ -f "$AERO_ICNS" ] || die "AERO_ICNS is not a file: $AERO_ICNS"
+LOOSELEAF_ICNS=${LOOSELEAF_ICNS-${AERO_ICNS:-}}
+if [ -n "$LOOSELEAF_ICNS" ]; then
+  [ -f "$LOOSELEAF_ICNS" ] || die "LOOSELEAF_ICNS is not a file: $LOOSELEAF_ICNS"
 else
   [ -f "$PNG_SRC" ] || die "missing icon source: $PNG_SRC"
   for tool in sips iconutil; do
@@ -143,10 +145,11 @@ else
   done
 fi
 
-BUNDLE_WHISPER=${AERO_BUNDLE_WHISPER:-auto}
+LOOSELEAF_BUNDLE_WHISPER=${LOOSELEAF_BUNDLE_WHISPER-${AERO_BUNDLE_WHISPER:-}}
+BUNDLE_WHISPER=${LOOSELEAF_BUNDLE_WHISPER:-auto}
 case "$BUNDLE_WHISPER" in
   auto|1|true|0|false) ;;
-  *) die "AERO_BUNDLE_WHISPER must be auto, 1 or 0 (got: $BUNDLE_WHISPER)" ;;
+  *) die "LOOSELEAF_BUNDLE_WHISPER must be auto, 1 or 0 (got: $BUNDLE_WHISPER)" ;;
 esac
 
 resolve_link() {
@@ -173,19 +176,20 @@ resolve_link() {
 
 WHISPER_SRC=""
 if [ "$BUNDLE_WHISPER" = "0" ] || [ "$BUNDLE_WHISPER" = "false" ]; then
-  # Unbundled smoke builds (CI) must not inspect PATH or AERO_WHISPER_CLI,
+  # Unbundled smoke builds (CI) must not inspect PATH or LOOSELEAF_WHISPER_CLI,
   # nor require otool/install_name_tool/strings.
   :
 else
-  if [ -n "${AERO_WHISPER_CLI:-}" ]; then
-    [ -f "$AERO_WHISPER_CLI" ] && [ -x "$AERO_WHISPER_CLI" ] || die "AERO_WHISPER_CLI is not an executable file: $AERO_WHISPER_CLI"
-    WHISPER_SRC="$AERO_WHISPER_CLI"
+  LOOSELEAF_WHISPER_CLI=${LOOSELEAF_WHISPER_CLI-${AERO_WHISPER_CLI:-}}
+  if [ -n "$LOOSELEAF_WHISPER_CLI" ]; then
+    [ -f "$LOOSELEAF_WHISPER_CLI" ] && [ -x "$LOOSELEAF_WHISPER_CLI" ] || die "LOOSELEAF_WHISPER_CLI is not an executable file: $LOOSELEAF_WHISPER_CLI"
+    WHISPER_SRC="$LOOSELEAF_WHISPER_CLI"
   fi
   if [ -z "$WHISPER_SRC" ]; then
     WHISPER_SRC=$(command -v whisper-cli 2>/dev/null || true)
   fi
   if [ -z "$WHISPER_SRC" ] && { [ "$BUNDLE_WHISPER" = "1" ] || [ "$BUNDLE_WHISPER" = "true" ]; }; then
-    die "AERO_BUNDLE_WHISPER=$BUNDLE_WHISPER but whisper-cli was not found; set AERO_WHISPER_CLI or install whisper.cpp (for example: brew install whisper-cpp)"
+    die "LOOSELEAF_BUNDLE_WHISPER=$BUNDLE_WHISPER but whisper-cli was not found; set LOOSELEAF_WHISPER_CLI or install whisper.cpp (for example: brew install whisper-cpp)"
   fi
 fi
 if [ -n "$WHISPER_SRC" ]; then
@@ -195,30 +199,30 @@ if [ -n "$WHISPER_SRC" ]; then
   [ -f "$GGML_NOTICE_SRC" ] || die "missing ggml license notice: $GGML_NOTICE_SRC"
 fi
 
-MODEL_SRC=${AERO_BUNDLE_MODEL:-}
+MODEL_SRC=${LOOSELEAF_BUNDLE_MODEL-${AERO_BUNDLE_MODEL:-}}
 MODEL_NAME="ggml-large-v3-turbo-q5_0.bin"
 MODEL_BYTES=574041195
 MODEL_SHA256="394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
 if [ -n "$MODEL_SRC" ]; then
-  [ -f "$MODEL_SRC" ] || die "AERO_BUNDLE_MODEL is not a file: $MODEL_SRC"
+  [ -f "$MODEL_SRC" ] || die "LOOSELEAF_BUNDLE_MODEL is not a file: $MODEL_SRC"
   model_size=$(wc -c < "$MODEL_SRC" | tr -d '[:space:]')
-  [ "$model_size" = "$MODEL_BYTES" ] || die "AERO_BUNDLE_MODEL is $model_size bytes; expected $MODEL_BYTES bytes for $MODEL_NAME"
+  [ "$model_size" = "$MODEL_BYTES" ] || die "LOOSELEAF_BUNDLE_MODEL is $model_size bytes; expected $MODEL_BYTES bytes for $MODEL_NAME"
   if command -v shasum >/dev/null 2>&1; then
     model_sha=$(shasum -a 256 "$MODEL_SRC" | awk '{print $1}')
   elif command -v sha256sum >/dev/null 2>&1; then
     model_sha=$(sha256sum "$MODEL_SRC" | awk '{print $1}')
   else
-    die "no shasum or sha256sum found; cannot verify SHA-256 of AERO_BUNDLE_MODEL"
+    die "no shasum or sha256sum found; cannot verify SHA-256 of LOOSELEAF_BUNDLE_MODEL"
   fi
-  [ -n "$model_sha" ] || die "could not compute SHA-256 of AERO_BUNDLE_MODEL"
+  [ -n "$model_sha" ] || die "could not compute SHA-256 of LOOSELEAF_BUNDLE_MODEL"
   if [ "$model_sha" != "$MODEL_SHA256" ]; then
-    die "AERO_BUNDLE_MODEL failed SHA-256 verification (expected $MODEL_SHA256, got $model_sha)"
+    die "LOOSELEAF_BUNDLE_MODEL failed SHA-256 verification (expected $MODEL_SHA256, got $model_sha)"
   fi
 fi
 
 # Stage inside DIST_DIR so the final move is atomic on the same filesystem.
-DEST="$DIST_DIR/aero.app"
-STAGE=$(mktemp -d "$DIST_DIR/.aero-app.XXXXXX")
+DEST="$DIST_DIR/Looseleaf.app"
+STAGE=$(mktemp -d "$DIST_DIR/.looseleaf-app.XXXXXX")
 BACKUP_DIR=""
 BACKUP=""
 SWAP_INSTALLED=0
@@ -264,7 +268,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
-APP="$STAGE/aero.app"
+APP="$STAGE/Looseleaf.app"
 CONTENTS="$APP/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
@@ -272,21 +276,21 @@ HELPERS="$CONTENTS/Helpers"
 mkdir -p "$MACOS_DIR" "$RESOURCES"
 
 # Executable, Info.plist and PkgInfo.
-cp "$BIN_SRC" "$MACOS_DIR/aero"
-chmod 0755 "$MACOS_DIR/aero"
-sed "s/@VERSION@/$AERO_VERSION/g" "$PLIST_SRC" > "$CONTENTS/Info.plist"
+cp "$BIN_SRC" "$MACOS_DIR/looseleaf"
+chmod 0755 "$MACOS_DIR/looseleaf"
+sed "s/@VERSION@/$LOOSELEAF_VERSION/g" "$PLIST_SRC" > "$CONTENTS/Info.plist"
 chmod 0644 "$CONTENTS/Info.plist"
 if command -v plutil >/dev/null 2>&1; then
   plutil -lint "$CONTENTS/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
 fi
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
-# Real app icon from assets/aero.png (or a prebuilt AERO_ICNS).
-if [ -n "${AERO_ICNS:-}" ]; then
-  cp "$AERO_ICNS" "$RESOURCES/aero.icns"
-  chmod 0644 "$RESOURCES/aero.icns"
+# Real app icon from assets/looseleaf.png (or a prebuilt LOOSELEAF_ICNS).
+if [ -n "${LOOSELEAF_ICNS:-}" ]; then
+  cp "$LOOSELEAF_ICNS" "$RESOURCES/looseleaf.icns"
+  chmod 0644 "$RESOURCES/looseleaf.icns"
 else
-  ICONSET="$STAGE/aero.iconset"
+  ICONSET="$STAGE/looseleaf.iconset"
   mkdir -p "$ICONSET"
   while read -r icon_name icon_px; do
     [ -n "$icon_name" ] || continue
@@ -303,9 +307,9 @@ icon_256x256@2x.png 512
 icon_512x512.png 512
 icon_512x512@2x.png 1024
 ICONS
-  iconutil -c icns "$ICONSET" -o "$RESOURCES/aero.icns"
-  [ -s "$RESOURCES/aero.icns" ] || die "iconutil did not produce aero.icns"
-  chmod 0644 "$RESOURCES/aero.icns"
+  iconutil -c icns "$ICONSET" -o "$RESOURCES/looseleaf.icns"
+  [ -s "$RESOURCES/looseleaf.icns" ] || die "iconutil did not produce looseleaf.icns"
+  chmod 0644 "$RESOURCES/looseleaf.icns"
 fi
 cp "$NOTICES_SRC" "$RESOURCES/THIRD_PARTY_NOTICES.txt"
 chmod 0644 "$RESOURCES/THIRD_PARTY_NOTICES.txt"
@@ -464,7 +468,7 @@ process_queue() {
       replacement="@loader_path/$base"
       resolved=$(resolve_dep "$file" "$orig_src" "$dep") || true
       if [ -z "$resolved" ]; then
-        die "missing non-system dependency '$dep' referenced by ${file#"$STAGE"/} (from $orig_src); set AERO_BUNDLE_WHISPER=0 or provide a complete whisper-cli runtime"
+        die "missing non-system dependency '$dep' referenced by ${file#"$STAGE"/} (from $orig_src); set LOOSELEAF_BUNDLE_WHISPER=0 or provide a complete whisper-cli runtime"
       fi
       if is_system_dep "$resolved"; then
         if [ "$dep" != "$resolved" ]; then
@@ -543,10 +547,10 @@ cand_add() {
 
 discover_backend_dir() {
   local i dest src src_dir rp expanded strline rel
-  local explicit=${AERO_GGML_BACKEND_DIR:-}
+  local explicit=${LOOSELEAF_GGML_BACKEND_DIR-${AERO_GGML_BACKEND_DIR:-}}
   if [ -n "$explicit" ]; then
-    [ -d "$explicit" ] || die "AERO_GGML_BACKEND_DIR is not a directory: $explicit"
-    module_dir_has_cpu "$explicit" || die "AERO_GGML_BACKEND_DIR=$explicit does not contain a ggml CPU backend module (libggml-cpu*.so or .dylib)"
+    [ -d "$explicit" ] || die "LOOSELEAF_GGML_BACKEND_DIR is not a directory: $explicit"
+    module_dir_has_cpu "$explicit" || die "LOOSELEAF_GGML_BACKEND_DIR=$explicit does not contain a ggml CPU backend module (libggml-cpu*.so or .dylib)"
     cand_add "$explicit"
   fi
   i=0
@@ -607,7 +611,7 @@ EOF
     die "found ggml backend modules in $FALLBACK_MODULE_DIR but no CPU backend module (libggml-cpu*.so or .dylib); refusing to emit a broken helper"
   fi
   if [ -z "$MODULE_DIR" ]; then
-    die "whisper-cli uses runtime-loaded ggml backends (GGML_BACKEND_DL) but no ggml backend module directory with a CPU module was found; install whisper.cpp with its ggml modules (for example: brew install whisper-cpp ggml), set AERO_GGML_BACKEND_DIR, build a self-contained static whisper-cli, or set AERO_BUNDLE_WHISPER=0"
+    die "whisper-cli uses runtime-loaded ggml backends (GGML_BACKEND_DL) but no ggml backend module directory with a CPU module was found; install whisper.cpp with its ggml modules (for example: brew install whisper-cpp ggml), set LOOSELEAF_GGML_BACKEND_DIR, build a self-contained static whisper-cli, or set LOOSELEAF_BUNDLE_WHISPER=0"
   fi
 }
 
@@ -874,9 +878,9 @@ fi
 # bundle, and restoring the backup if installation fails. Unrelated entries and
 # symlinks in DIST_DIR are never removed or followed.
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
-  BACKUP_DIR=$(mktemp -d "$DIST_DIR/.aero-app-backup.XXXXXX") || \
+  BACKUP_DIR=$(mktemp -d "$DIST_DIR/.looseleaf-app-backup.XXXXXX") || \
     die "could not create a backup directory in $DIST_DIR"
-  BACKUP="$BACKUP_DIR/aero.app"
+  BACKUP="$BACKUP_DIR/Looseleaf.app"
   if ! mv "$DEST" "$BACKUP"; then
     if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then
       PRESERVE_BACKUP=1
@@ -905,7 +909,7 @@ if [ -n "$BACKUP_DIR" ]; then
 fi
 
 printf 'Packaged %s\n' "$DEST"
-printf '  version  %s\n' "$AERO_VERSION"
+printf '  version  %s\n' "$LOOSELEAF_VERSION"
 printf '  binary   %s\n' "$BIN_SRC"
 if [ "$WHISPER_BUNDLED" = "1" ]; then
   if [ "$WHISPER_DYNAMIC_BACKENDS" = "1" ]; then
@@ -919,12 +923,12 @@ if [ "$WHISPER_BUNDLED" = "1" ]; then
       "$DYLIB_COUNT" "$([ "$DYLIB_COUNT" = "1" ] && printf 'y' || printf 'ies')"
   fi
 else
-  printf '  speech   whisper-cli not bundled; aero will use PATH, AERO_WHISPER_CLI, or app data\n'
+  printf '  speech   whisper-cli not bundled; Looseleaf will use PATH, LOOSELEAF_WHISPER_CLI, or app data\n'
 fi
 if [ "$MODEL_BUNDLED" = "1" ]; then
   printf '  model    %s bundled in Contents/Resources/models\n' "$MODEL_NAME"
 else
-  printf '  model    not bundled; provision in aero or place %s in ~/Library/Application Support/aero/models\n' "$MODEL_NAME"
+  printf '  model    not bundled; download in Looseleaf or place %s in the models folder of the active profile\n' "$MODEL_NAME"
 fi
 if [ "$CODESIGN_IDENTITY" = "-" ]; then
   printf '  signing  ad hoc + hardened runtime, audio-input entitlement (not notarized)\n'

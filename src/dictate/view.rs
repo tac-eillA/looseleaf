@@ -1,7 +1,7 @@
 //! Rendering for the Dictate panel: a restrained matte-graphite deck with
 //! three panes — capture, transcript, and a clearly labelled preview — plus
 //! a helper footer. Surfaces, buttons, and icons come from the shared
-//! shared UI primitives (`aero::design`, `crate::skin`, `crate::icons`);
+//! shared UI primitives (`looseleaf::design`, `crate::skin`, `crate::icons`);
 //! the state machine lives in `dictate.rs` and these functions only read
 //! state and wire clicks.
 
@@ -20,9 +20,9 @@ use gpui_component::{
     v_flex,
 };
 
-use aero::design::{self as d, rgb};
-use aero::recording::MAX_SECONDS;
-use aero::speech::{SpeechModel, SpeechSettings};
+use looseleaf::design::{self as d, rgb};
+use looseleaf::recording::MAX_SECONDS;
+use looseleaf::speech::{SpeechModel, SpeechSettings};
 
 use crate::graph::NodeKind;
 use crate::icons::{UiIcon, icon};
@@ -2082,7 +2082,7 @@ impl Dictate {
             .child(rule())
             .child(overline(&mono, "DOWNLOADED MODEL", solid(d::SECONDARY)))
             .child(note(&format!(
-                "{} · {}. This removes only a verified download from Aero’s local model folder.",
+                "{} · {}. This removes only a verified download from Looseleaf’s local model folder.",
                 self.settings.model.name(),
                 self.settings.model.size()
             )));

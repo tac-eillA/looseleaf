@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use aero::design::{self as d, rgb};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FontWeight, IntoElement, ObjectFit, RenderImage,
@@ -13,6 +12,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::Input;
+use looseleaf::design::{self as d, rgb};
 
 use super::{
     ControlKey, EditorCommand, button_body, flat_button, focus_style, label_line, tip, tone_fg,
@@ -83,9 +83,13 @@ impl Editor {
                 Selection::None => (UiIcon::Graph, "Canvas details", d::ACCENT),
             }
         };
-        let close =
-            crate::skin::icon_button("aero-inspector-close", UiIcon::Close, Tone::Quiet, true)
-                .tooltip(tip("Close inspector"));
+        let close = crate::skin::icon_button(
+            "looseleaf-inspector-close",
+            UiIcon::Close,
+            Tone::Quiet,
+            true,
+        )
+        .tooltip(tip("Close inspector"));
         let header = div()
             .flex_none()
             .h(px(52.))
@@ -155,7 +159,7 @@ impl Editor {
                     });
                 }
             })
-            .id("aero-inspector-body")
+            .id("looseleaf-inspector-body")
             .relative()
             .flex_1()
             .min_h_0()
@@ -377,12 +381,15 @@ impl Editor {
                     ),
                     None => thumb_box.child(icon(UiIcon::Image, 14.0, rgb(d::TERTIARY))),
                 };
-                let mut detach =
-                    flat_button(("aero-detach-image", row_index), Tone::DangerOutline, true)
-                        .size(px(28.0))
-                        .p(px(0.0))
-                        .tooltip(tip("Remove image"))
-                        .child(inherited_icon(UiIcon::Trash, 14.0));
+                let mut detach = flat_button(
+                    ("looseleaf-detach-image", row_index),
+                    Tone::DangerOutline,
+                    true,
+                )
+                .size(px(28.0))
+                .p(px(0.0))
+                .tooltip(tip("Remove image"))
+                .child(inherited_icon(UiIcon::Trash, 14.0));
                 detach = self.bind_control(detach, ControlKey::DetachImage(image_id), true, cx);
                 images_section = images_section.child(
                     card()
@@ -436,7 +443,7 @@ impl Editor {
         } else {
             "Attach image…"
         };
-        let mut attach = flat_button("aero-attach-image", Tone::Secondary, true)
+        let mut attach = flat_button("looseleaf-attach-image", Tone::Secondary, true)
             .w_full()
             .h(px(32.0))
             .tooltip(tip("PNG, JPEG or WebP up to 20 MB"))
@@ -531,7 +538,7 @@ impl Editor {
         {
             let button = self.run_button(true, cx).flex_1();
             let delete =
-                crate::skin::icon_button("aero-delete-node", UiIcon::Trash, Tone::Quiet, true)
+                crate::skin::icon_button("looseleaf-delete-node", UiIcon::Trash, Tone::Quiet, true)
                     .tooltip(tip("Delete node"));
             return footer_bar(content_w)
                 .flex()
@@ -541,7 +548,7 @@ impl Editor {
                 .child(self.bind_control(delete, ControlKey::DeleteNode, true, cx))
                 .into_any_element();
         }
-        let mut delete = flat_button("aero-delete-node", Tone::DangerOutline, true)
+        let mut delete = flat_button("looseleaf-delete-node", Tone::DangerOutline, true)
             .w_full()
             .h(px(32.0))
             .tooltip(tip("Delete node"))
@@ -707,7 +714,7 @@ impl Editor {
     }
 
     fn inspector_edge_footer(&mut self, content_w: f32, cx: &mut Context<Self>) -> AnyElement {
-        let mut disconnect = flat_button("aero-disconnect-wire", Tone::DangerOutline, true)
+        let mut disconnect = flat_button("looseleaf-disconnect-wire", Tone::DangerOutline, true)
             .w_full()
             .h(px(32.0))
             .tooltip(tip("Disconnect wire"))
@@ -1139,7 +1146,7 @@ impl Editor {
             Tone::Secondary
         };
         let pen_btn = tool_btn(
-            "aero-ink-pen",
+            "looseleaf-ink-pen",
             pen_tone,
             UiIcon::Pen,
             "Pen",
@@ -1148,7 +1155,7 @@ impl Editor {
             cx,
         );
         let eraser_btn = tool_btn(
-            "aero-ink-eraser",
+            "looseleaf-ink-eraser",
             eraser_tone,
             UiIcon::Eraser,
             "Eraser",
@@ -1157,7 +1164,7 @@ impl Editor {
             cx,
         );
         let capture_btn = tool_btn(
-            "aero-ink-capture",
+            "looseleaf-ink-capture",
             capture_tone,
             UiIcon::Capture,
             "Capture",
@@ -1183,7 +1190,7 @@ impl Editor {
                 Tone::Quiet
             };
             let id = (
-                "aero-eraser-mode",
+                "looseleaf-eraser-mode",
                 match mode {
                     EraseMode::WholeStroke => 0usize,
                     EraseMode::Segment => 1usize,
@@ -1269,7 +1276,7 @@ impl Editor {
             let color = *color;
             let selected = pen_color == color;
             let swatch = div()
-                .id(("aero-swatch", index))
+                .id(("looseleaf-swatch", index))
                 .flex_none()
                 .size(px(28.0))
                 .rounded_full()
@@ -1340,7 +1347,7 @@ impl Editor {
             } else {
                 Tone::Quiet
             };
-            let button = flat_button(("aero-ink-width", index), tone, true)
+            let button = flat_button(("looseleaf-ink-width", index), tone, true)
                 .h(px(26.0))
                 .px(px(6.0))
                 .flex_1()
@@ -1393,7 +1400,7 @@ impl Editor {
 
         // Fixed footer: destructive-outline Clear ink + primary Done, both 32px.
         let clear_enabled = stroke_count > 0;
-        let mut clear = flat_button("aero-ink-clear", Tone::DangerOutline, clear_enabled)
+        let mut clear = flat_button("looseleaf-ink-clear", Tone::DangerOutline, clear_enabled)
             .h(px(32.0))
             .px(px(8.0))
             .flex_1()
@@ -1417,7 +1424,7 @@ impl Editor {
                 ))
             });
         clear = self.bind_control(clear, ControlKey::ClearInk, clear_enabled, cx);
-        let mut done = flat_button("aero-ink-done", Tone::Primary, true)
+        let mut done = flat_button("looseleaf-ink-done", Tone::Primary, true)
             .h(px(32.0))
             .px(px(8.0))
             .flex_1()

@@ -1,4 +1,4 @@
-//! OpenCode CLI adapter for Aero.
+//! OpenCode CLI adapter for Looseleaf.
 //!
 //! Verified against OpenCode v2.5.0 (`opencode v2.5.0`).
 //!
@@ -20,7 +20,7 @@
 //!   expose (including `opencode-go`, built-in `opencode/*` models and custom
 //!   providers).
 //! - Runs use `opencode run --standalone --format json --model
-//!   provider/model[#variant] --agent <aero-ask|aero-build> --title aero`.
+//!   provider/model[#variant] --agent <looseleaf-ask|looseleaf-build> --title looseleaf`.
 //!   `--standalone` is important: it starts a private server for this run that
 //!   loads the per-run `OPENCODE_CONFIG_CONTENT` below. The shared background
 //!   service would keep its own cached configuration and ignore this override.
@@ -34,7 +34,7 @@
 //!   or project OpenCode configuration.
 //!
 //! # Ask vs Build
-//! `Ask` selects the custom primary agent `aero-ask`, whose own rules provide
+//! `Ask` selects the custom primary agent `looseleaf-ask`, whose own rules provide
 //! genuine default-deny before execution: `*:* deny`, followed by specific
 //! allows only for the read-only tools `read`, `glob`, `grep` and `list`
 //! (where OpenCode supports them), then explicit denies for `.env` / `.env.*`
@@ -48,13 +48,13 @@
 //! override explicit user denials (including a denial of `.env.example`), so
 //! Ask first runs `opencode debug agents --standalone` with the same workspace,
 //! environment and merged configuration to inspect the effective permission
-//! list OpenCode computes for `aero-ask`. It verifies the expected OpenCode
+//! list OpenCode computes for `looseleaf-ask`. It verifies the expected OpenCode
 //! v2.5.0 custom-agent defaults/trailing denials, copies all merged non-allow
 //! rules (turning `ask` into `deny` because non-interactive Ask never prompts)
 //! and replays them after its read-only allows. If the CLI's effective
 //! permission shape cannot be verified, Ask fails closed before launching a
 //! run rather than relying on unverified permissions. The preflight runs in the
-//! normal Aero environment and does not read credential files or modify user
+//! normal Looseleaf environment and does not read credential files or modify user
 //! configuration.
 //!
 //! As defence in depth, the Ask preflight probe itself carries the full Ask
@@ -70,7 +70,7 @@
 //! `OPENCODE_CONFIG`, project/ancestor and inline config documents, evaluates
 //! them last-match-wins, and orders external documents ahead of inline, so an
 //! explicit global/project (or explicit/system) `plugin.use ... allow` policy
-//! can override Aero's inline `plugin.use * deny`. Before launching Ask's
+//! can override Looseleaf's inline `plugin.use * deny`. Before launching Ask's
 //! preflight or run (after the isolated version probe), the adapter therefore
 //! inspects those readable JSON/JSONC config documents (`opencode.json` and
 //! `opencode.jsonc`, including `experimental.policies`) and refuses Ask with a
@@ -82,7 +82,7 @@
 //! printed or exposed. Discovery, the isolated version probe, Build and the
 //! isolated proposal path do not use this Ask-only guard and remain unchanged.
 //!
-//! `Build` selects the custom primary agent `aero-build`, which inherits
+//! `Build` selects the custom primary agent `looseleaf-build`, which inherits
 //! OpenCode's built-in Build defaults (`*:* allow`, `.env` protection and
 //! browser/skill denials) and appends only restrictive rules:
 //! `question:* deny`, `external_directory:* deny`. It runs with `--auto`,
@@ -141,14 +141,14 @@
 //!   HTTP generation within one second).
 //! - A top-level `error` event is treated as authoritative even if the CLI
 //!   exits 0; a failing turn is reported as an error instead of success.
-//! - `--title aero` prevents OpenCode from making a second model call to
+//! - `--title looseleaf` prevents OpenCode from making a second model call to
 //!   auto-title the session, and keeps prompt text out of argv entirely.
 //! - OpenCode accepts attachments up to 10 MiB each; larger images are
 //!   rejected here with a clear message (the shared UI allows up to 20 MiB per
 //!   image).
 //! - OpenCode persists session history in its own local database, as any normal
 //!   `opencode run` invocation does.
-//! - Proposal runs use a dedicated `aero-proposal` agent with `*:* deny`
+//! - Proposal runs use a dedicated `looseleaf-proposal` agent with `*:* deny`
 //!   permissions, a fixed minimal `system` prompt, no tools advertised, and
 //!   `OPENCODE_CONFIG_DIR` pointed at a fresh empty private directory with
 //!   project config and Claude/AGENTS instruction loading disabled. Existing
@@ -182,10 +182,10 @@ const ASK_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// The only OpenCode CLI contract verified by this adapter.
 const SUPPORTED_CLI_VERSION: &str = "2.5.0";
-const ASK_AGENT: &str = "aero-ask";
-const BUILD_AGENT: &str = "aero-build";
-const PROPOSAL_AGENT: &str = "aero-proposal";
-const SESSION_TITLE: &str = "aero";
+const ASK_AGENT: &str = "looseleaf-ask";
+const BUILD_AGENT: &str = "looseleaf-build";
+const PROPOSAL_AGENT: &str = "looseleaf-proposal";
+const SESSION_TITLE: &str = "looseleaf";
 const CONFIG_CONTENT_ENV: &str = "OPENCODE_CONFIG_CONTENT";
 const CONFIG_DIR_ENV: &str = "OPENCODE_CONFIG_DIR";
 const CONFIG_FILE_ENV: &str = "OPENCODE_CONFIG";
@@ -215,7 +215,7 @@ const MAX_DEDUP_KEY_BYTES: usize = 1024 * 1024;
 const MAX_ASK_USER_RULES: usize = 4_096;
 /// Synthetic final probe-agent rule used to verify that OpenCode still orders
 /// all merged user/project/inline rules before the agent's own rules.
-const ASK_PROBE_SENTINEL_ACTION: &str = "aero_preflight_order_sentinel";
+const ASK_PROBE_SENTINEL_ACTION: &str = "looseleaf_preflight_order_sentinel";
 
 /// The only tool actions Ask permits. Everything else is denied by default,
 /// including experimental, automation, session/worktree, MCP and custom tools.
@@ -282,7 +282,7 @@ pub(super) fn discover_cancellable(
 fn resolve_opencode_program() -> Result<PathBuf> {
     host::resolve_cli(host::OPENCODE_CLI_ENV, "opencode").map_err(|err| {
         anyhow!(
-            "OpenCode CLI (`opencode`) is not available: {err:#}\n\nInstall OpenCode and make sure `opencode --version` works on your PATH, or set AERO_OPENCODE_CLI to the executable."
+            "OpenCode CLI (`opencode`) is not available: {err:#}\n\nInstall OpenCode and make sure `opencode --version` works on your PATH, or set LOOSELEAF_OPENCODE_CLI to the executable."
         )
     })
 }
@@ -335,7 +335,7 @@ fn parse_supported_cli_version(output: &str) -> Result<String> {
     let text = cleaned.trim();
     if text.is_empty() {
         bail!(
-            "OpenCode CLI returned an empty or missing version string; Aero requires OpenCode v{SUPPORTED_CLI_VERSION} (`opencode --version` must print `opencode v{SUPPORTED_CLI_VERSION}`)"
+            "OpenCode CLI returned an empty or missing version string; Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION} (`opencode --version` must print `opencode v{SUPPORTED_CLI_VERSION}`)"
         );
     }
     let tokens: Vec<&str> = text.split_whitespace().collect();
@@ -364,7 +364,7 @@ fn parse_supported_cli_version(output: &str) -> Result<String> {
     }
     if version != SUPPORTED_CLI_VERSION {
         bail!(
-            "unsupported OpenCode CLI version `{version}`; Aero requires OpenCode v{SUPPORTED_CLI_VERSION} (found `{text}`). Install a compatible CLI or set AERO_OPENCODE_CLI to OpenCode v{SUPPORTED_CLI_VERSION}"
+            "unsupported OpenCode CLI version `{version}`; Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION} (found `{text}`). Install a compatible CLI or set LOOSELEAF_OPENCODE_CLI to OpenCode v{SUPPORTED_CLI_VERSION}"
         );
     }
     Ok(version.to_string())
@@ -414,13 +414,13 @@ fn verify_supported_cli_version(
     program: &Path,
     run: impl FnOnce(Command, Duration) -> Result<String>,
 ) -> Result<()> {
-    let cwd = private_owned_tempdir("aero-opencode-version-cwd-").context(
+    let cwd = private_owned_tempdir("looseleaf-opencode-version-cwd-").context(
         "could not create an isolated temporary directory for the OpenCode version probe",
     )?;
-    let config_dir = private_owned_tempdir("aero-opencode-version-config-").context(
+    let config_dir = private_owned_tempdir("looseleaf-opencode-version-config-").context(
         "could not create an isolated temporary config directory for the OpenCode version probe",
     )?;
-    let profile = private_owned_tempdir("aero-opencode-version-profile-").context(
+    let profile = private_owned_tempdir("looseleaf-opencode-version-profile-").context(
         "could not create an isolated disposable profile for the OpenCode version probe",
     )?;
     for sub in ["home", "config", "data", "cache", "state"] {
@@ -439,13 +439,13 @@ fn verify_supported_cli_version(
         prepare_version_probe_command(program, cwd.path(), config_dir.path(), profile.path())?;
     let output = run(command, VERSION_TIMEOUT).with_context(|| {
         format!(
-            "failed to verify the OpenCode CLI contract and version (`{} --version`); Aero requires OpenCode v{SUPPORTED_CLI_VERSION}",
+            "failed to verify the OpenCode CLI contract and version (`{} --version`); Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION}",
             program.display()
         )
     })?;
     parse_supported_cli_version(&output).with_context(|| {
         format!(
-            "OpenCode CLI contract check failed (`{} --version`); Aero requires OpenCode v{SUPPORTED_CLI_VERSION}",
+            "OpenCode CLI contract check failed (`{} --version`); Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION}",
             program.display()
         )
     })?;
@@ -731,7 +731,7 @@ fn prepare_run_with_program(
     let ask_user_rules = if matches!(request.access, Access::Ask) {
         // OpenCode v2.5.0 merges external policy arrays ahead of the inline
         // config and matches last-match-wins, so a global, explicit or project
-        // `plugin.use ... allow` can override Aero's inline `plugin.use * deny`
+        // `plugin.use ... allow` can override Looseleaf's inline `plugin.use * deny`
         // and execute an untrusted plugin during the probe or the Ask run.
         // Refuse before launching the preflight probe or the run. The isolated
         // version probe already ran and never reads user configuration.
@@ -772,7 +772,7 @@ fn prepare_proposal_run_with_program(request: &Request, program: &Path) -> Resul
         bail!("Workspace path is not a directory: {}", workspace.display());
     }
     let images = prepare_images(&request.images)?;
-    let config_dir = private_owned_tempdir("aero-opencode-config-")
+    let config_dir = private_owned_tempdir("looseleaf-opencode-config-")
         .context("could not create an isolated temporary directory for OpenCode config")?;
 
     let mut args: Vec<OsString> = vec![
@@ -976,7 +976,7 @@ fn parse_permission_rule(value: &Value) -> Result<Value> {
 }
 
 /// Extract merged user/project/inline non-allow rules from the effective
-/// `aero-ask` permissions reported by `opencode debug agents --standalone`.
+/// `looseleaf-ask` permissions reported by `opencode debug agents --standalone`.
 ///
 /// The expected v2.5.0 shape is `[custom-agent defaults] + [merged user rules]
 /// + [browser/skill trailing denials]`. Any other shape fails closed so Ask
@@ -1169,7 +1169,7 @@ fn push_opencode_config_dir(
     }
 }
 
-/// Collect the config files OpenCode v2.5.0 can load before/around Aero's
+/// Collect the config files OpenCode v2.5.0 can load before/around Looseleaf's
 /// inline config: system dir, global config dir (honoring
 /// `OPENCODE_CONFIG_DIR`), explicit `OPENCODE_CONFIG`, and direct/`.opencode`
 /// JSON/JSONC documents in the workspace and its ancestors. Only paths are
@@ -1327,7 +1327,7 @@ fn opencode_config_candidate_unverifiable(
     reason: impl std::fmt::Display,
 ) -> anyhow::Error {
     anyhow!(
-        "OpenCode Ask mode cannot safely verify {} OpenCode configuration at {}: {reason}. Ask fails closed before launching OpenCode's preflight or run because OpenCode v2.5.0 evaluates plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Aero's inline plugin.use deny; a plugin could otherwise execute before Ask's read-only checks. Fix or remove that configuration for Ask, or use Build or another model for this workspace.",
+        "OpenCode Ask mode cannot safely verify {} OpenCode configuration at {}: {reason}. Ask fails closed before launching OpenCode's preflight or run because OpenCode v2.5.0 evaluates plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny; a plugin could otherwise execute before Ask's read-only checks. Fix or remove that configuration for Ask, or use Build or another model for this workspace.",
         candidate.scope.label(),
         candidate.path.display()
     )
@@ -1550,7 +1550,7 @@ fn ensure_ask_plugin_configs_safe(candidates: &[OpenCodeConfigCandidate]) -> Res
             continue;
         };
         bail!(
-            "OpenCode Ask mode refuses to launch because {} configuration at {} grants plugin use ({}: {} resource `{}` -> {}). OpenCode v2.5.0 applies plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Aero's inline plugin.use deny, so a plugin could load and execute during the Ask preflight or run before Aero's read-only checks. Remove that plugin.use allow policy (or keep only deny policies) for this workspace, or use Build or another model; Ask fails closed before launching its preflight or run.",
+            "OpenCode Ask mode refuses to launch because {} configuration at {} grants plugin use ({}: {} resource `{}` -> {}). OpenCode v2.5.0 applies plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny, so a plugin could load and execute during the Ask preflight or run before Looseleaf's read-only checks. Remove that plugin.use allow policy (or keep only deny policies) for this workspace, or use Build or another model; Ask fails closed before launching its preflight or run.",
             candidate.scope.label(),
             candidate.path.display(),
             policy.section,
@@ -1569,8 +1569,8 @@ fn ensure_ask_external_plugin_policies_safe(workspace: &Path) -> Result<()> {
 
 /// Per-run configuration for the Ask policy preflight. It keeps the user's
 /// merged configuration (global/project files are loaded normally by the CLI)
-/// and existing inline keys, but replaces `aero-ask` permissions with only any
-/// existing inline `aero-ask` rules so the CLI reports the effective merged
+/// and existing inline keys, but replaces `looseleaf-ask` permissions with only any
+/// existing inline `looseleaf-ask` rules so the CLI reports the effective merged
 /// permission list without our policy appended yet.
 fn ask_probe_config(existing: Option<&str>) -> Value {
     let mut object = existing_root(existing);
@@ -1580,7 +1580,7 @@ fn ask_probe_config(existing: Option<&str>) -> Value {
     let mut probe = Map::new();
     probe.insert(
         "description".to_string(),
-        Value::String("Aero Ask permission preflight".to_string()),
+        Value::String("Looseleaf Ask permission preflight".to_string()),
     );
     probe.insert("mode".to_string(), Value::String("primary".to_string()));
     probe.insert("hidden".to_string(), Value::Bool(true));
@@ -1638,13 +1638,13 @@ fn preflight_ask_user_rules(
 fn opencode_agent(access: Access, ask_user_rules: &[Value]) -> Value {
     match access {
         Access::Ask => json!({
-            "description": "Aero Ask mode: read-only exploration of the workspace. Do not edit files, run commands, or change state.",
+            "description": "Looseleaf Ask mode: read-only exploration of the workspace. Do not edit files, run commands, or change state.",
             "mode": "primary",
             "hidden": true,
             "permissions": ask_permissions(ask_user_rules),
         }),
         Access::Build => json!({
-            "description": "Aero Build mode: edits files and uses tools inside the trusted workspace.",
+            "description": "Looseleaf Build mode: edits files and uses tools inside the trusted workspace.",
             "mode": "primary",
             "hidden": true,
             // No `*:* allow` here: this custom agent already inherits
@@ -1723,7 +1723,7 @@ fn config_content(access: Access, existing: Option<&str>, ask_user_rules: &[Valu
 /// by a fixed minimal instruction.
 fn opencode_proposal_agent() -> Value {
     json!({
-        "description": "Aero proposal mode: tool-free text transformation with no workspace context.",
+        "description": "Looseleaf proposal mode: tool-free text transformation with no workspace context.",
         "mode": "primary",
         "hidden": true,
         "system": PROPOSAL_SYSTEM_PROMPT,
@@ -1812,7 +1812,7 @@ fn prepare_images(attachments: &[Attachment]) -> Result<PreparedImages> {
         });
     }
 
-    let dir = private_owned_tempdir("aero-opencode-")
+    let dir = private_owned_tempdir("looseleaf-opencode-")
         .context("could not create a secure temporary directory for images")?;
     let mut paths = Vec::with_capacity(planned.len());
 
@@ -2610,7 +2610,7 @@ mod tests {
 
     fn workspace() -> TempDir {
         TempBuilder::new()
-            .prefix("aero-oc-test-")
+            .prefix("looseleaf-oc-test-")
             .tempdir()
             .expect("temp workspace")
     }
@@ -2980,7 +2980,10 @@ mod tests {
             parse_supported_cli_version("opencode v2.4.0").unwrap_err()
         );
         assert!(unsupported.contains("2.4.0"), "{unsupported}");
-        assert!(unsupported.contains("AERO_OPENCODE_CLI"), "{unsupported}");
+        assert!(
+            unsupported.contains("LOOSELEAF_OPENCODE_CLI"),
+            "{unsupported}"
+        );
     }
 
     #[cfg(unix)]
@@ -4273,7 +4276,7 @@ printf 'opencode v2.5.0\\n'\n",
         assert!(
             logged
                 .lines()
-                .any(|line| line.starts_with("run ") && line.contains("--agent aero-build")),
+                .any(|line| line.starts_with("run ") && line.contains("--agent looseleaf-build")),
             "Build did not dispatch its run: {logged}"
         );
         assert!(!logged.contains("debug"), "{logged}");
@@ -4840,8 +4843,16 @@ printf 'opencode v2.5.0\\n'\n",
             json!([rule("*", "*", "deny")]),
             "proposal agent must deny every permission"
         );
-        assert!(!serde_json::to_string(agent).unwrap().contains("aero-ask"));
-        assert!(!serde_json::to_string(agent).unwrap().contains("aero-build"));
+        assert!(
+            !serde_json::to_string(agent)
+                .unwrap()
+                .contains("looseleaf-ask")
+        );
+        assert!(
+            !serde_json::to_string(agent)
+                .unwrap()
+                .contains("looseleaf-build")
+        );
         let policies = config["policies"].as_array().unwrap();
         assert!(policies.contains(&rule("tool.use", "*", "deny")));
         assert!(policies.contains(&rule("mcp.use", "*", "deny")));
@@ -4875,11 +4886,11 @@ printf 'opencode v2.5.0\\n'\n",
                     "--model",
                     "fake/fake-1",
                     "--agent",
-                    "aero-proposal",
+                    "looseleaf-proposal",
                 ]
             );
             assert!(args.contains(&"--title".to_string()));
-            assert_eq!(arg_after(&args, "--title"), Some("aero"));
+            assert_eq!(arg_after(&args, "--title"), Some("looseleaf"));
             assert!(!args.iter().any(|arg| arg == "--auto"));
             assert_eq!(prepared.stdin, Some(b"proposal prompt".to_vec()));
             let config_dir = env_of(&prepared.command, CONFIG_DIR_ENV)
@@ -5449,7 +5460,7 @@ printf 'opencode v2.5.0\\n'\n",
     /// (v2.5.0), driven only through an isolated cleared environment and an
     /// in-test loopback OpenAI-compatible mock. Run explicitly:
     ///
-    /// `AERO_OPENCODE_E2E=1 cargo test --locked -j4 --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture`
+    /// `LOOSELEAF_OPENCODE_E2E=1 cargo test --locked -j4 --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture`
     #[cfg(unix)]
     mod real_cli_e2e {
         use super::super::*;
@@ -5467,10 +5478,10 @@ printf 'opencode v2.5.0\\n'\n",
         use std::time::Duration;
         use tempfile::{Builder as TempBuilder, TempDir};
 
-        const OPT_IN_ENV: &str = "AERO_OPENCODE_E2E";
-        const INNER_ENV: &str = "AERO_OPENCODE_E2E_INNER";
-        const INNER_ROOT_ENV: &str = "AERO_OPENCODE_E2E_ROOT";
-        const SYNTHETIC_KEY: &str = "synthetic-aero-e2e-key";
+        const OPT_IN_ENV: &str = "LOOSELEAF_OPENCODE_E2E";
+        const INNER_ENV: &str = "LOOSELEAF_OPENCODE_E2E_INNER";
+        const INNER_ROOT_ENV: &str = "LOOSELEAF_OPENCODE_E2E_ROOT";
+        const SYNTHETIC_KEY: &str = "synthetic-looseleaf-e2e-key";
 
         #[derive(Clone)]
         enum MockReply {
@@ -5855,7 +5866,7 @@ printf 'opencode v2.5.0\\n'\n",
 
         fn isolated_root() -> TempDir {
             let root = TempBuilder::new()
-                .prefix("aero-oc-e2e-")
+                .prefix("looseleaf-oc-e2e-")
                 .tempdir()
                 .expect("isolated root");
             for sub in ["home", "config", "data", "cache", "state", "tmp", "ws"] {
@@ -5900,7 +5911,7 @@ printf 'opencode v2.5.0\\n'\n",
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             let marker_literal = serde_json::to_string(&marker.to_string_lossy()).unwrap();
             let id = format!(
-                "aero-e2e-marker-{}",
+                "looseleaf-e2e-marker-{}",
                 path.file_stem().unwrap().to_string_lossy()
             );
             let source = format!(
@@ -5983,7 +5994,7 @@ printf 'opencode v2.5.0\\n'\n",
             json!({
                 "providers": {
                     "mock": {
-                        "name": "Aero Isolated Loopback Mock",
+                        "name": "Looseleaf Isolated Loopback Mock",
                         "package": "@ai-sdk/openai-compatible",
                         "settings": {
                             "baseURL": model.base_url,
@@ -6114,7 +6125,7 @@ printf 'opencode v2.5.0\\n'\n",
         }
 
         #[test]
-        #[ignore = "opt-in isolated real OpenCode v2.5.0 loopback regression; set AERO_OPENCODE_E2E=1"]
+        #[ignore = "opt-in isolated real OpenCode v2.5.0 loopback regression; set LOOSELEAF_OPENCODE_E2E=1"]
         fn real_opencode_isolated_policy_regression() {
             if std::env::var(OPT_IN_ENV).as_deref() != Ok("1") {
                 eprintln!("skipping: set {OPT_IN_ENV}=1 to run the real OpenCode regression");
@@ -6123,7 +6134,7 @@ printf 'opencode v2.5.0\\n'\n",
             // Resolve the installed CLI in the ordinary environment. The actual
             // CLI is only ever spawned by the inner test process below, which
             // runs with env_clear and a disposable private profile/workspace,
-            // and drives Aero's production run path (version check, preflight,
+            // and drives Looseleaf's production run path (version check, preflight,
             // RunContext::stream, cancellation and finish_run).
             let program = resolve_opencode_program().expect("real opencode CLI");
             assert!(
@@ -6141,7 +6152,7 @@ printf 'opencode v2.5.0\\n'\n",
                 .env("PATH", safe_child_path(&program))
                 .env(INNER_ENV, "1")
                 .env(INNER_ROOT_ENV, root.path())
-                .env("AERO_OPENCODE_CLI", &program)
+                .env("LOOSELEAF_OPENCODE_CLI", &program)
                 .env("HOME", root.path().join("home"))
                 .env("XDG_CONFIG_HOME", root.path().join("config"))
                 .env("XDG_DATA_HOME", root.path().join("data"))
@@ -6410,7 +6421,7 @@ printf 'opencode v2.5.0\\n'\n",
             // never executes. Discovery also stays isolated from project
             // plugins, and a positive control in the same disposable fixture
             // proves plain `debug agents` loads the marker when not protected
-            // by Aero's Ask guard. The isolated version probe must not execute
+            // by Looseleaf's Ask guard. The isolated version probe must not execute
             // it either.
             {
                 reset_global_config(&root);
@@ -6497,7 +6508,7 @@ printf 'opencode v2.5.0\\n'\n",
             // 2c. Explicit global targeted `plugin.use <plugin-path> allow` is
             // also refused before Ask's preflight/run, while the same profile
             // positive control shows the targeted grant loads the global
-            // marker plugin outside Aero's Ask path.
+            // marker plugin outside Looseleaf's Ask path.
             {
                 reset_global_config(&root);
                 let ws = root.join("ws-ask-global-plugin-allow");

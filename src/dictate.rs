@@ -30,16 +30,16 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
-use aero::proposal;
-use aero::recording::{Clip, Recording};
-use aero::speech::{SpeechModel, SpeechSettings};
-use aero::store::Store;
 use anyhow::anyhow;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle,
     Subscription, Task, Window, point, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use looseleaf::proposal;
+use looseleaf::recording::{Clip, Recording};
+use looseleaf::speech::{SpeechModel, SpeechSettings};
+use looseleaf::store::Store;
 
 use crate::agent::{LocalConfig, Model};
 use crate::graph::Graph;
@@ -759,7 +759,7 @@ impl Dictate {
                 self.set_stage(Stage::Editing);
                 self.audio_failure = Some(Failure::new(
                     "Couldn't check the WAV file",
-                    "aero could not start a background check for this file. Check system resources, then import it again — or type the transcript below.",
+                    "Looseleaf could not start a background check for this file. Check system resources, then import it again — or type the transcript below.",
                     Some(err.to_string()),
                 ));
             }

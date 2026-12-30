@@ -45,8 +45,8 @@ use crate::editor::Editor;
 use crate::graph::{Graph, NodeId, NodeKind};
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
-use aero::canvases::CanvasBook;
-use aero::design::{self as d, rgb};
+use looseleaf::canvases::CanvasBook;
+use looseleaf::design::{self as d, rgb};
 
 // ---------------------------------------------------------------------------
 // Metrics
@@ -1128,14 +1128,14 @@ impl Rail {
 
     fn render_canvas_bay(&self, cx: &mut Context<Self>) -> Div {
         let keys_free = self.dialog.is_none();
-        let add = skin::icon_button("aero-rail-add", UiIcon::Plus, Tone::Quiet, true)
+        let add = skin::icon_button("looseleaf-rail-add", UiIcon::Plus, Tone::Quiet, true)
             .rail_focus(keys_free)
             .rail_tip(keys_free, tip("New canvas"))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.request_dialog(RailDialogRequest::CreateCanvas, cx)
             }));
         let mut list = div()
-            .id("aero-rail-canvas-list")
+            .id("looseleaf-rail-canvas-list")
             .relative()
             .flex_auto()
             .min_h(px(0.))
@@ -1177,7 +1177,7 @@ impl Rail {
         let activity = action_count_text(self.action_count_for(canvas.id));
         let id = canvas.id;
         let tab = canvas_row(&name, active, active, cx)
-            .id(("aero-rail-tab", index))
+            .id(("looseleaf-rail-tab", index))
             .rail_focus(keys_free)
             .cursor_pointer()
             .focus(|style| style.border_color(rgb(d::FOCUS)))
@@ -1202,7 +1202,7 @@ impl Rail {
             .w_full()
             .child(tab)
             .child(
-                skin::icon_button("aero-rail-manage", UiIcon::More, Tone::Quiet, true)
+                skin::icon_button("looseleaf-rail-manage", UiIcon::More, Tone::Quiet, true)
                     .absolute()
                     .right(px(4.))
                     .top(px(4.))
@@ -1216,7 +1216,7 @@ impl Rail {
     fn render_actions_bay(&self, cx: &mut Context<Self>) -> Div {
         let keys_free = self.dialog.is_none();
         let empty = self.actions.is_empty();
-        let pin = skin::icon_button("aero-rail-pin", UiIcon::Plus, Tone::Quiet, true)
+        let pin = skin::icon_button("looseleaf-rail-pin", UiIcon::Plus, Tone::Quiet, true)
             .rail_focus(keys_free)
             .rail_tip(
                 keys_free,
@@ -1247,7 +1247,7 @@ impl Rail {
         }
 
         let mut list = div()
-            .id("aero-rail-action-list")
+            .id("looseleaf-rail-action-list")
             .relative()
             .flex_auto()
             .min_h(px(0.))
@@ -1295,7 +1295,7 @@ impl Rail {
         let keys_free = self.dialog.is_none();
         let id = action.id;
         let run = div()
-            .id(("aero-rail-run", index))
+            .id(("looseleaf-rail-run", index))
             .rail_focus(keys_free)
             .rail_tip(keys_free, tip(tooltip))
             .flex()
@@ -1364,7 +1364,7 @@ impl Rail {
                     ),
             );
         let unpin = div()
-            .id(("aero-rail-unpin", index))
+            .id(("looseleaf-rail-unpin", index))
             .rail_focus(keys_free)
             .rail_tip(keys_free, tip(format!("Unpin “{name}”")))
             .flex_none()
@@ -1385,7 +1385,7 @@ impl Rail {
             .child(inherited_icon(UiIcon::Unpin, 15.));
 
         div()
-            .id(("aero-rail-action", index))
+            .id(("looseleaf-rail-action", index))
             .group("pinned-action")
             .flex_none()
             .w_full()
@@ -1454,7 +1454,7 @@ impl Rail {
         let height = self.dialog_card_height(dialog);
 
         let scrim = div()
-            .id("aero-rail-dialog-scrim")
+            .id("looseleaf-rail-dialog-scrim")
             .occlude()
             .w(viewport.width)
             .h(viewport.height)
@@ -1533,12 +1533,17 @@ impl Rail {
                     .child(title),
             )
             .child(
-                skin::icon_button("aero-rail-dialog-close", UiIcon::Close, Tone::Quiet, true)
-                    .track_focus(&self.dialog_close_focus)
-                    .tooltip(tip("Close (Esc)"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.cancel_dialog(window, cx)
-                    })),
+                skin::icon_button(
+                    "looseleaf-rail-dialog-close",
+                    UiIcon::Close,
+                    Tone::Quiet,
+                    true,
+                )
+                .track_focus(&self.dialog_close_focus)
+                .tooltip(tip("Close (Esc)"))
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.cancel_dialog(window, cx)),
+                ),
             )
     }
 
@@ -1596,7 +1601,7 @@ impl Rail {
         // No hidden input is mounted for ConfirmDelete: Cancel owns initial
         // focus and the only tab stops in the card are its visible controls.
         div()
-            .id("aero-rail-dialog-body")
+            .id("looseleaf-rail-dialog-body")
             .relative()
             .flex_1()
             .min_h(px(0.))
@@ -1704,14 +1709,14 @@ impl Rail {
                     .child(hint),
             )
             .child(
-                skin::button("aero-rail-dialog-cancel", "Cancel", Tone::Secondary)
+                skin::button("looseleaf-rail-dialog-cancel", "Cancel", Tone::Secondary)
                     .track_focus(&self.dialog_cancel_focus)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.cancel_dialog(window, cx)
                     })),
             )
             .child(
-                skin::button("aero-rail-dialog-submit", primary, tone)
+                skin::button("looseleaf-rail-dialog-submit", primary, tone)
                     .track_focus(&self.dialog_submit_focus)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.submit_dialog(window, cx)
@@ -1777,7 +1782,7 @@ impl Rail {
 
         // ---- Scope ---------------------------------------------------------
         let whole_card = radio_card(
-            "aero-rail-pin-whole",
+            "looseleaf-rail-pin-whole",
             whole_selected,
             true,
             "Whole canvas",
@@ -1790,7 +1795,7 @@ impl Rail {
             this.set_pin_scope(PinScope::Whole, window, cx)
         }));
         let function_card = radio_card(
-            "aero-rail-pin-function",
+            "looseleaf-rail-pin-function",
             !whole_selected,
             has_functions,
             "One Function",
@@ -1900,7 +1905,7 @@ impl Rail {
         // ---- Access --------------------------------------------------------
         let ask_selected = !pin.build;
         let ask_card = radio_card(
-            "aero-rail-pin-ask",
+            "looseleaf-rail-pin-ask",
             ask_selected,
             true,
             "Ask (default)",
@@ -1911,7 +1916,7 @@ impl Rail {
         .tooltip(tip("Read-only run: answer in chat, no workspace edits"))
         .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.set_pin_build(false, cx)));
         let build_card = radio_card(
-            "aero-rail-pin-build",
+            "looseleaf-rail-pin-build",
             pin.build,
             true,
             "Build",
@@ -1955,7 +1960,7 @@ impl Rail {
         let ui_font = cx.theme().font_family.clone();
 
         let mut list = div()
-            .id("aero-rail-function-list")
+            .id("looseleaf-rail-function-list")
             .relative()
             .flex_none()
             .w_full()
@@ -1992,7 +1997,7 @@ impl Rail {
             let title = display_function_title(&function.title);
             let id = function.id;
             let row = div()
-                .id(("aero-rail-function", index))
+                .id(("looseleaf-rail-function", index))
                 .rail_focus(true)
                 .flex_none()
                 .w_full()
@@ -2165,7 +2170,7 @@ impl Render for Rail {
             });
         }
         let mut root = sidebar()
-            .id("aero-rail-root")
+            .id("looseleaf-rail-root")
             .child(self.render_canvas_bay(cx))
             .when_some(self.editor.upgrade(), |root, editor| {
                 root.child(

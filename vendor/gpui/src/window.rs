@@ -1272,7 +1272,7 @@ impl Window {
 /// Result of [`Window::dispatch_event`]: whether the event should keep
 /// propagating and whether a handler prevented default handling.
 ///
-/// aero compatibility patch: this struct is `pub(crate)` in gpui 0.2.2 even
+/// Looseleaf compatibility patch: this struct is `pub(crate)` in gpui 0.2.2 even
 /// though `Window::dispatch_event` is `pub`, which makes that method
 /// uncallable from outside the `gpui` crate (rustc E0603). Making the result
 /// type public is the only source change in this vendored copy.

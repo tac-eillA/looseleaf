@@ -31,7 +31,7 @@ fn build() -> anyhow::Result<TrayIcon> {
         menu.append(&MenuItem::with_id(label, label, true, None))?;
     }
     Ok(TrayIconBuilder::new()
-        .with_tooltip("Aero")
+        .with_tooltip("Looseleaf")
         .with_icon(Icon::from_rgba(super::icon()?, 32, 32)?)
         .with_menu(Box::new(menu))
         .build()?)

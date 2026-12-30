@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Scripted, network-free stand-in for the Pi CLI used by the native UI smoke test.
 
-The smoke test copies this file to an absolute path and points AERO_PI_CLI at it.
+The smoke test copies this file to an absolute path and points LOOSELEAF_PI_CLI at it.
 It answers --version and --list-models (declaring one vision model), records
-every invocation as one JSON line in AERO_FAKE_PI_LOG, and for an image-capture
+every invocation as one JSON line in LOOSELEAF_FAKE_PI_LOG, and for an image-capture
 proposal streams a deterministic four-node/three-wire workflow proposal as Pi JSONL. Attachments passed as @PATH are copied verbatim
-to AERO_FAKE_PI_IMAGES for byte-level assertions. It never uses the network and
+to LOOSELEAF_FAKE_PI_IMAGES for byte-level assertions. It never uses the network and
 never reads real user configuration.
 """
 
@@ -15,7 +15,7 @@ import os
 import shutil
 import sys
 
-FAKE_VERSION = "aero-fake-pi 0.0.1"
+FAKE_VERSION = "looseleaf-fake-pi 0.0.1"
 
 PROPOSAL = {
     "nodes": [
@@ -79,10 +79,10 @@ def main():
                 "PATH",
                 "DISPLAY",
                 "XAUTHORITY",
-                "AERO_PI_CLI",
-                "AERO_OPENCODE_CLI",
-                "AERO_CODEX_CLI",
-                "AERO_CLAUDE_CLI",
+                "LOOSELEAF_PI_CLI",
+                "LOOSELEAF_OPENCODE_CLI",
+                "LOOSELEAF_CODEX_CLI",
+                "LOOSELEAF_CLAUDE_CLI",
                 "XDG_CONFIG_HOME",
                 "XDG_DATA_HOME",
                 "XDG_CACHE_HOME",
@@ -100,15 +100,15 @@ def main():
 
     if "--version" in argv:
         record["kind"] = "version"
-        append_log(os.environ["AERO_FAKE_PI_LOG"], record)
+        append_log(os.environ["LOOSELEAF_FAKE_PI_LOG"], record)
         print(FAKE_VERSION)
         return 0
 
     if "--list-models" in argv:
         record["kind"] = "list_models"
-        append_log(os.environ["AERO_FAKE_PI_LOG"], record)
+        append_log(os.environ["LOOSELEAF_FAKE_PI_LOG"], record)
         print("provider model context max-out thinking images")
-        print("aero-fake fake-vision 32768 4096 no yes")
+        print("looseleaf-fake fake-vision 32768 4096 no yes")
         return 0
 
     prompt = sys.stdin.buffer.read().decode("utf-8", errors="replace")
@@ -121,7 +121,7 @@ def main():
     record["prompt"] = prompt
     record["prompt_chars"] = len(prompt)
 
-    images_dir = os.environ.get("AERO_FAKE_PI_IMAGES")
+    images_dir = os.environ.get("LOOSELEAF_FAKE_PI_IMAGES")
     if images_dir:
         os.makedirs(images_dir, exist_ok=True)
     attachment_index = 0
@@ -150,7 +150,7 @@ def main():
         )
         attachment_index += 1
 
-    append_log(os.environ["AERO_FAKE_PI_LOG"], record)
+    append_log(os.environ["LOOSELEAF_FAKE_PI_LOG"], record)
 
     if record["kind"] not in ("proposal", "node"):
         emit(

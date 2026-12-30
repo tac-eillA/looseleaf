@@ -27,10 +27,23 @@ pub fn install_on_exit() -> std::io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub fn cancel_install() {}
 
-const API: &str = "https://api.github.com/repos/tac-eillA/aero/releases";
+const API: &str = "https://api.github.com/repos/tac-eillA/looseleaf/releases";
 const METADATA_LIMIT: u64 = 512 * 1024;
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-pub const NOTES: &str = include_str!("../packaging/changes.txt");
+pub const NOTES: &str = "Looseleaf
+Aero is now Looseleaf. Open your existing canvases and import your previous project backups.
+
+Agent supervision
+Review context, choose models by role, inspect tasks and usage, and review Git changes after approved builds. Check for updates when you choose.
+
+Automation and voice
+Review per-canvas recipes, manage triggers and jobs, and use push-to-talk for chat and node descriptions.
+
+Workflows and projects
+Step through LuaJIT branches, test reusable functions, recover canvas snapshots and search local work.
+
+Canvas and setup
+Organize groups, frames and saved views, customize shortcuts, and use Home, Help and local diagnostics.";
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -93,7 +106,7 @@ fn client(seconds: u64) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_resolve(Some(Duration::from_secs(5)))
         .timeout_global(Some(Duration::from_secs(seconds)))
-        .user_agent(concat!("Aero/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Looseleaf/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }

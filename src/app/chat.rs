@@ -14,8 +14,8 @@ use gpui::*;
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, tooltip::Tooltip};
 
-use aero::canvases::{CanvasBook, CanvasGraph, GraphRevision, LoadedCanvasGraph};
-use aero::design::{self as d, rgb};
+use looseleaf::canvases::{CanvasBook, CanvasGraph, GraphRevision, LoadedCanvasGraph};
+use looseleaf::design::{self as d, rgb};
 
 use crate::agent;
 use crate::graph::Graph;
@@ -26,7 +26,7 @@ use crate::store::{
     Store, TranscriptEntry,
 };
 
-use super::AeroApp;
+use super::LooseleafApp;
 use super::canvas_ops::{
     CanvasOpGuard, CanvasState, GraphSaveOutcome, perform_graph_save, stale_canvas_completion,
 };
@@ -34,10 +34,10 @@ use super::chrome::{model_description, relative_time};
 use super::graph_tab::AsyncGraphSaveStatus;
 use super::persist;
 use super::state::*;
-use super::ui::{self, AeroStyled as _};
+use super::ui::{self, LooseleafStyled as _};
 
 const MEMORY_PLACEHOLDER: &str =
-    "Notes for aero about this workspace — conventions, goals, commands, what to avoid…";
+    "Notes for Looseleaf about this workspace — conventions, goals, commands, what to avoid…";
 
 /// Try remaining summaries in sidebar order, skipping any chat file that cannot
 /// be opened (for example a corrupt file). If none can be opened, create a
@@ -1626,7 +1626,7 @@ fn state_tag(text: impl Into<SharedString>, color: u32, cx: &App) -> Div {
         .child(text.into())
 }
 
-impl AeroApp {
+impl LooseleafApp {
     // -- Rendering: chat tab -----------------------------------------------
 
     pub(super) fn render_chat_tab(
@@ -2899,7 +2899,7 @@ impl AeroApp {
                             .line_height(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(token(d::TEXT))
-                            .child("aero"),
+                            .child("Looseleaf"),
                     );
                 if let Some(ms) = meta.timestamp_ms {
                     header = header.child(stamp_text(relative_time(ms), cx));
@@ -4739,8 +4739,8 @@ impl AeroApp {
             return;
         }
         self.close_workspace_menu_with_focus(window, cx);
-        let dialog =
-            rfd::AsyncFileDialog::new().set_title("Choose a trusted workspace folder for aero");
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Choose a trusted workspace folder for looseleaf");
         cx.spawn_in(window, async move |weak, cx| {
             let Some(folder) = dialog.pick_folder().await else {
                 return;
@@ -5021,7 +5021,7 @@ impl AeroApp {
                 (
                     None,
                     Some(
-                        "Your local draft was changed by another aero window or process while this workspace was opening, so it was not carried. The newer local draft was left untouched."
+                        "Your local draft was changed by another Looseleaf window or process while this workspace was opening, so it was not carried. The newer local draft was left untouched."
                             .to_string(),
                     ),
                 )
@@ -5079,7 +5079,7 @@ impl AeroApp {
         // pending-tail flush, not a rewrite of chat append behavior.
         if let Err(err) = self.flush_pending(cx) {
             return Err(format!(
-                "The latest reply in the current chat couldn't be saved, so aero kept the current workspace open.\n\n{err}"
+                "The latest reply in the current chat couldn't be saved, so Looseleaf kept the current workspace open.\n\n{err}"
             ));
         }
         let in_workspace = self.workspace.is_some();
@@ -5088,11 +5088,11 @@ impl AeroApp {
             Err(message) => {
                 return Err(if in_workspace {
                     format!(
-                        "The current workspace graph couldn't be autosaved, so aero kept it open.\n\n{message}"
+                        "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
                     )
                 } else {
                     format!(
-                        "Your local draft couldn't be saved, so aero left everything as it was.\n\n{message}"
+                        "Your local draft couldn't be saved, so Looseleaf left everything as it was.\n\n{message}"
                     )
                 });
             }
@@ -5207,11 +5207,11 @@ impl AeroApp {
             AsyncGraphSaveStatus::Failed(message) => {
                 let text = if self.workspace.is_some() {
                     format!(
-                        "The current workspace graph couldn't be autosaved, so aero kept it open.\n\n{message}"
+                        "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
                     )
                 } else {
                     format!(
-                        "Your local draft couldn't be saved, so aero left everything as it was.\n\n{message}"
+                        "Your local draft couldn't be saved, so Looseleaf left everything as it was.\n\n{message}"
                     )
                 };
                 self.show_message(window, "Couldn't open that workspace", text, cx);
@@ -5410,20 +5410,20 @@ impl AeroApp {
         // Never switch away from unsaved chat output or graph edits.
         if let Err(err) = self.flush_pending(cx) {
             return Err(format!(
-                "The latest reply in the current chat couldn't be saved, so aero kept the current workspace open.\n\n{err}"
+                "The latest reply in the current chat couldn't be saved, so Looseleaf kept the current workspace open.\n\n{err}"
             ));
         }
         if self.workspace.is_some() {
             if let Err(message) = self.flush_graph(cx) {
                 return Err(format!(
-                    "The current workspace graph couldn't be autosaved, so aero kept it open.\n\n{message}"
+                    "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
                 ));
             }
         } else if let Err(message) = self.flush_graph(cx) {
             // No workspace yet: make sure the local draft on disk is current so
             // it can be carried into an empty workspace without losing edits.
             return Err(format!(
-                "Your local draft couldn't be saved, so aero left everything as it was.\n\n{message}"
+                "Your local draft couldn't be saved, so Looseleaf left everything as it was.\n\n{message}"
             ));
         }
         Ok(())
@@ -6236,7 +6236,7 @@ fn load_local_draft_for_carry_path(path: &Path, expected: &GraphRevision) -> Loc
 /// never mutates the visible app state, and it contains only `Send` types so it
 /// can be produced on a background thread.
 pub(super) struct WorkspaceBundle {
-    pub project_settings: anyhow::Result<aero::canvases::projects::ProjectSettings>,
+    pub project_settings: anyhow::Result<looseleaf::canvases::projects::ProjectSettings>,
     pub canonical: PathBuf,
     pub memory: String,
     pub graph: Graph,
@@ -6813,7 +6813,7 @@ mod render_cache_tests {
             })
             .collect::<Vec<_>>();
         WorkspaceState {
-            path: PathBuf::from("/tmp/aero-render-test"),
+            path: PathBuf::from("/tmp/looseleaf-render-test"),
             name: "Render test".to_string(),
             memory: String::new(),
             convs: Vec::new(),
@@ -7561,7 +7561,7 @@ mod workspace_transition_tests {
     use super::{LocalDraftCarryLoad, load_local_draft_for_carry_path, load_workspace_bundle};
     use crate::graph::{Graph, NodeKind};
     use crate::store::Store;
-    use aero::canvases::GraphRevision;
+    use looseleaf::canvases::GraphRevision;
 
     fn revision_of(path: &std::path::Path) -> GraphRevision {
         GraphRevision::from_bytes(&std::fs::read(path).expect("read draft bytes"))
@@ -7703,7 +7703,7 @@ mod chat_layout_tests {
         ChatLayout, PROSE_MEASURE_MAX, READING_COLUMN_MAX, TURN_GAP, chat_layout,
         sidebar_row_text_width, toolbar_text_budgets,
     };
-    use aero::design as d;
+    use looseleaf::design as d;
 
     fn assert_close(actual: f32, expected: f32, label: &str) {
         assert!(

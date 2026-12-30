@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Looseleaf</title>
+  <desc id="desc">A loose sheet of white paper with three punched holes and a turned corner resting on a violet sheet.</desc>
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="#181C25" stroke="#2C3342" stroke-width="2"/>
+  <rect x="68" y="67" width="113" height="136" rx="13" fill="#A896FF" transform="rotate(-13 124.5 130)"/>
+  <g transform="rotate(8 140 126)">
+    <path fill="#F7F7FC" d="M96 51H184Q197 51 197 64V149Q197 156 192 161L158 195Q153 200 146 200H96Q83 200 83 187V64Q83 51 96 51Z"/>
+    <path fill="#CEC4FF" d="M147 200Q154 200 154 193V170Q154 157 167 157H190Q197 157 197 150Q197 156 192 161L158 195Q153 200 147 200Z"/>
+    <g fill="#28243F">
+      <circle cx="104" cy="81" r="6.5"/>
+      <circle cx="104" cy="125.5" r="6.5"/>
+      <circle cx="104" cy="170" r="6.5"/>
+    </g>
+  </g>
+</svg>

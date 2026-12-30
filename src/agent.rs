@@ -1,5 +1,5 @@
 //! Shared model API, provider discovery, and the child-process runner used by
-//! every Aero agent adapter.
+//! every Looseleaf agent adapter.
 //!
 //! Adapters live in `src/agent/{pi,opencode,codex,claude}.rs` and only need the types
 //! and helpers exported here. All process execution goes through
@@ -119,13 +119,13 @@ pub fn cli_available(source: Source) -> bool {
         Source::Pi | Source::Local => (host::PI_CLI_ENV, "pi"),
         Source::OpenCode => (host::OPENCODE_CLI_ENV, "opencode"),
         Source::Codex => (host::CODEX_CLI_ENV, "codex"),
-        Source::ClaudeCode => ("AERO_CLAUDE_CLI", "claude"),
+        Source::ClaudeCode => ("LOOSELEAF_CLAUDE_CLI", "claude"),
     };
     host::resolve_cli(variable, name).is_ok()
 }
 
 impl Source {
-    /// Compatibility with Aero clients that used the account provider name.
+    /// Compatibility with Looseleaf clients that used the account provider name.
     #[allow(non_upper_case_globals)]
     pub const OpenAI: Source = Self::Codex;
 
@@ -439,7 +439,7 @@ fn spawn_run_with_control(
     let worker_control = Arc::clone(&shared.control);
 
     let spawn_result = thread::Builder::new()
-        .name("aero-agent-worker".to_string())
+        .name("looseleaf-agent-worker".to_string())
         .spawn(move || {
             let _worker_exit = WorkerExitGuard {
                 done: worker_done_flag,
@@ -587,7 +587,7 @@ impl Drop for Run {
         prune_finished_joins();
         let (tx, rx) = mpsc::channel::<JoinHandle<()>>();
         match thread::Builder::new()
-            .name("aero-agent-reaper".to_string())
+            .name("looseleaf-agent-reaper".to_string())
             .spawn(move || {
                 if let Ok(handle) = rx.recv() {
                     let _ = handle.join();
@@ -2346,7 +2346,7 @@ fn spawn_stdout_reader(
     tx: SyncSender<StdoutMsg>,
 ) -> io::Result<PipeWorker<()>> {
     set_pipe_nonblocking(&stdout)?;
-    PipeWorker::spawn("aero-agent-stdout", move |stop| {
+    PipeWorker::spawn("looseleaf-agent-stdout", move |stop| {
         read_stdout_lines(stdout, &tx, stop)
     })
 }
@@ -2439,28 +2439,28 @@ fn read_line_limited<R: BufRead>(
 
 fn spawn_stderr_reader(stderr: ChildStderr) -> io::Result<PipeWorker<StderrCapture>> {
     set_pipe_nonblocking(&stderr)?;
-    PipeWorker::spawn("aero-agent-stderr", move |stop| {
+    PipeWorker::spawn("looseleaf-agent-stderr", move |stop| {
         read_stderr_capture(stderr, &stop)
     })
 }
 
 fn spawn_capture_stdout(stdout: ChildStdout) -> io::Result<PipeWorker<CapturedStdout>> {
     set_pipe_nonblocking(&stdout)?;
-    PipeWorker::spawn("aero-capture-stdout", move |stop| {
+    PipeWorker::spawn("looseleaf-capture-stdout", move |stop| {
         read_stdout_bounded(stdout, MAX_CAPTURE_STDOUT_BYTES, &stop)
     })
 }
 
 fn spawn_capture_stderr(stderr: ChildStderr) -> io::Result<PipeWorker<StderrCapture>> {
     set_pipe_nonblocking(&stderr)?;
-    PipeWorker::spawn("aero-capture-stderr", move |stop| {
+    PipeWorker::spawn("looseleaf-capture-stderr", move |stop| {
         read_stderr_capture(stderr, &stop)
     })
 }
 
 fn spawn_stdin_writer(pipe: ChildStdin, bytes: Vec<u8>) -> io::Result<PipeWorker<io::Result<()>>> {
     set_pipe_nonblocking(&pipe)?;
-    PipeWorker::spawn("aero-agent-stdin", move |stop| {
+    PipeWorker::spawn("looseleaf-agent-stdin", move |stop| {
         write_child_stdin(pipe, bytes, &stop)
     })
 }
@@ -3821,7 +3821,7 @@ mod tests {
         let (ctx, _rx, _shared) = context_with_secrets(Vec::new());
         let error = ctx
             .stream(
-                Command::new("/definitely/not/a/real/aero-test-binary"),
+                Command::new("/definitely/not/a/real/looseleaf-test-binary"),
                 None,
                 |_| Ok(()),
             )
@@ -4222,7 +4222,7 @@ mod tests {
         let workspace = root.path().join("worker-cwd");
         fs::create_dir_all(&workspace).expect("create worker cwd");
         let cleanup = tempfile::Builder::new()
-            .prefix("aero-retained-")
+            .prefix("looseleaf-retained-")
             .tempdir_in(root.path())
             .expect("create retained cleanup dir");
         let cleanup_path = cleanup.path().to_path_buf();
@@ -4514,7 +4514,7 @@ mod tests {
 
         let synthetic = generic_env_secrets_from(vec![
             (
-                OsString::from("AERO_TEST_VALID_TOKEN"),
+                OsString::from("LOOSELEAF_TEST_VALID_TOKEN"),
                 OsString::from("valid-synthetic-secret"),
             ),
             (
@@ -4522,7 +4522,7 @@ mod tests {
                 OsString::from_vec(vec![b'v', 0xfe, b'x']),
             ),
             (
-                OsString::from("AERO_TEST_NONUTF8_VALUE_SECRET"),
+                OsString::from("LOOSELEAF_TEST_NONUTF8_VALUE_SECRET"),
                 OsString::from_vec(vec![b's', 0xff, b'k', b'z']),
             ),
         ]);
@@ -4536,7 +4536,7 @@ mod tests {
             "lossy non-UTF-8 secret was not collected: {synthetic:?}"
         );
 
-        const CHILD_MARKER: &str = "AERO_TEST_INVALID_UNICODE_ENV_CHILD";
+        const CHILD_MARKER: &str = "LOOSELEAF_TEST_INVALID_UNICODE_ENV_CHILD";
         if std::env::var_os(CHILD_MARKER).is_some() {
             let secrets = generic_env_secrets();
             assert!(
@@ -4544,7 +4544,7 @@ mod tests {
                 "valid child secret missing"
             );
             let mut request = sample_request(std::env::temp_dir());
-            request.local.key_env = "AERO_TEST_INVALID_UNICODE_KEY".to_string();
+            request.local.key_env = "LOOSELEAF_TEST_INVALID_UNICODE_KEY".to_string();
             let request_secrets = collect_request_secrets(&request);
             assert!(
                 request_secrets
@@ -4560,9 +4560,9 @@ mod tests {
             .arg("generic_env_secrets_handles_invalid_unicode_env_entries")
             .arg("--nocapture")
             .env(CHILD_MARKER, "1")
-            .env("AERO_TEST_VALID_SECRET_VAR", "valid-child-secret")
+            .env("LOOSELEAF_TEST_VALID_SECRET_VAR", "valid-child-secret")
             .env(
-                "AERO_TEST_INVALID_UNICODE_KEY",
+                "LOOSELEAF_TEST_INVALID_UNICODE_KEY",
                 OsString::from_vec(vec![b'v', 0xff, b'x', b'y']),
             )
             .env(

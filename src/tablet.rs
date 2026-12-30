@@ -1,4 +1,4 @@
-//! Native pen-pressure adapter for aero.
+//! Native pen-pressure adapter for Looseleaf.
 //!
 //! GPUI 0.2.2's mouse events carry no pressure or pen/tool information, and
 //! its Wayland backend does not bind `zwp_tablet_manager_v2`. On native
@@ -33,11 +33,9 @@
 //!
 //! `Window::dispatch_event` is `pub` in GPUI 0.2.2 but returns a
 //! `pub(crate)` `DispatchEventResult`, which rustc rejects from downstream
-//! crates (E0603). aero therefore carries a tiny compatibility patch in
-//! `vendor/gpui` (exact 0.2.2 source, only that struct made public; see
-//! `vendor/gpui/README.aero.md`).
+//! crates (E0603). The vendored GPUI makes that result type public.
 //!
-//! Keep the [`TabletSession`] alive with the window (as `AeroApp` does) so
+//! Keep the [`TabletSession`] alive with the window (as `LooseleafApp` does) so
 //! dropping it destroys every Wayland proxy while GPUI's display is still
 //! connected.
 //!
@@ -74,7 +72,7 @@
 //! # Window ownership
 //!
 //! The application currently owns one native window and keeps one
-//! [`TabletSession`] alive for it (as `AeroApp` does). There is deliberately
+//! [`TabletSession`] alive for it (as `LooseleafApp` does). There is deliberately
 //! no multi-window tablet manager: the Wayland adapter filters frames to the
 //! single target surface stored at construction, and the X11 backend is a
 //! process-local, reference-counted hook over GPUI's own delivered window
@@ -309,7 +307,7 @@ mod platform {
     /// Keeps the native tablet backend alive for one window.
     ///
     /// * On Wayland it owns the guest tablet-v2 adapter. Store the session in
-    ///   the window's root view (as `AeroApp` does) so it is dropped while
+    ///   the window's root view (as `LooseleafApp` does) so it is dropped while
     ///   GPUI's Wayland connection is still alive: dropping sends destructor
     ///   requests for every adapter proxy and detaches the private queue
     ///   before the display is disconnected.
@@ -357,7 +355,7 @@ mod platform {
             // Target the window itself rather than updating the root view
             // entity: `window_handle.update` hands us `&mut Window` and `&mut
             // App` with no entity leased, so a pen click on a control that
-            // updates AeroApp (e.g. the Chat tab, Run, Build) cannot re-enter
+            // updates LooseleafApp (e.g. the Chat tab, Run, Build) cannot re-enter
             // an already-borrowed root view and panic.
             let window_handle = window.window_handle();
 

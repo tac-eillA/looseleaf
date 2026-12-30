@@ -15,7 +15,7 @@ fn model(source: Source, id: &str) -> Model {
 fn server_config() -> LocalConfig {
     LocalConfig {
         base_url: "http://127.0.0.1:8080/v1".into(),
-        key_env: "AERO_TEST_KEY".into(),
+        key_env: "LOOSELEAF_TEST_KEY".into(),
     }
 }
 

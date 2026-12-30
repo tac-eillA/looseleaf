@@ -22,7 +22,7 @@
 //!   surviving canvas/metadata, and all temporary/isolated state is cleaned up.
 //!
 //! Requirements: Linux, the Pi CLI (`pi`, verified with 1.10.0) discoverable
-//! from an absolute `AERO_PI_CLI` override or an executable in an absolute
+//! from an absolute `LOOSELEAF_PI_CLI` override or an executable in an absolute
 //! `PATH` entry. The test re-executes its test binary in an isolated
 //! allowlisted child; the parent only resolves the executable, and Pi launches
 //! only inside the child with sandbox paths and loopback mocks. The real user
@@ -31,10 +31,10 @@
 //! Run explicitly (the test is `#[ignore]` so ordinary `cargo test` stays offline):
 //!
 //! ```text
-//! AERO_PI_E2E=1 nix-shell --run 'cargo test --test canvas_workflow -- --ignored --nocapture'
+//! LOOSELEAF_PI_E2E=1 nix-shell --run 'cargo test --test canvas_workflow -- --ignored --nocapture'
 //! ```
 
-use aero::{agent, canvases, graph, store::Store, workflow};
+use looseleaf::{agent, canvases, graph, store::Store, workflow};
 
 mod common;
 use common::*;
@@ -68,10 +68,10 @@ const ASK_OVERWRITE_ATTEMPT: &str = "OVERWRITTEN BY THE MOCK MODEL\n";
 const ASK_FINAL_TEXT: &str = "Write refused: keep.txt was left unchanged.";
 const ASK_TOOL_CALL_ID: &str = "call_canvas_ask_forbidden_write";
 
-const BUILD_OUTPUT_FILE: &str = "aero-workflow-build-output.txt";
+const BUILD_OUTPUT_FILE: &str = "looseleaf-workflow-build-output.txt";
 const BUILD_OUTPUT_CONTENT: &str = "workflow build output\nfrom pinned build action\n";
 const BUILD_FINAL_TEXT: &str =
-    "Created aero-workflow-build-output.txt from the whole source canvas.";
+    "Created looseleaf-workflow-build-output.txt from the whole source canvas.";
 const BUILD_TOOL_CALL_ID: &str = "call_canvas_build_write";
 
 // ---------------------------------------------------------------------------
@@ -79,11 +79,11 @@ const BUILD_TOOL_CALL_ID: &str = "call_canvas_build_write";
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "requires the real Pi CLI and explicit opt-in with AERO_PI_E2E=1"]
+#[ignore = "requires the real Pi CLI and explicit opt-in with LOOSELEAF_PI_E2E=1"]
 fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
     let Some(isolated) = opt_in_test(
         "canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi",
-        "aero-canvas-e2e-",
+        "looseleaf-canvas-e2e-",
     ) else {
         return;
     };
@@ -112,11 +112,11 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
     let canary_path = sandbox_root.join("name-injection-canary.txt");
 
     let run_id = uuid::Uuid::new_v4().simple().to_string();
-    let ask_model_id = format!("aero-canvas-ask-{run_id}");
-    let build_model_id = format!("aero-canvas-build-{run_id}");
+    let ask_model_id = format!("looseleaf-canvas-ask-{run_id}");
+    let build_model_id = format!("looseleaf-canvas-build-{run_id}");
 
     let pi_version = pi_version();
-    eprintln!("aero canvas workflow e2e: using installed Pi CLI ({pi_version})");
+    eprintln!("looseleaf canvas workflow e2e: using installed Pi CLI ({pi_version})");
 
     let upstream_png = test_png();
     let unrelated_png = png_with_seed(0x5A);
@@ -429,7 +429,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
         model: agent::Model {
             source: agent::Source::Local,
             id: ask_model_id.clone(),
-            label: "Aero Canvas E2E Mock Model".to_string(),
+            label: "Looseleaf Canvas E2E Mock Model".to_string(),
         },
         workspace: ask_workspace.clone(),
         prompt: prepared_ask.prompt.clone(),
@@ -512,7 +512,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
         !canary_path.exists(),
         "shell-like parameter value must stay inert and never execute"
     );
-    assert_no_aero_temp_leftovers(&sandbox_root.join("tmp"));
+    assert_no_looseleaf_temp_leftovers(&sandbox_root.join("tmp"));
     ask_server.stop_and_join();
 
     // -- Explicit Build action: whole source canvas through the same runner ---
@@ -603,7 +603,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
         model: agent::Model {
             source: agent::Source::Local,
             id: build_model_id.clone(),
-            label: "Aero Canvas E2E Mock Model".to_string(),
+            label: "Looseleaf Canvas E2E Mock Model".to_string(),
         },
         workspace: build_workspace.clone(),
         prompt: prepared_build.prompt.clone(),
@@ -686,7 +686,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
         !canary_path.exists(),
         "shell-like parameter value must stay inert and never execute"
     );
-    assert_no_aero_temp_leftovers(&sandbox_root.join("tmp"));
+    assert_no_looseleaf_temp_leftovers(&sandbox_root.join("tmp"));
     build_server.stop_and_join();
 
     // -- Stale pin resolution and deletion metadata cleanup -------------------
@@ -804,7 +804,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
         "ephemeral runs must not persist Pi sessions: {:?}",
         files_under(&sandbox_root.join("sessions"))
     );
-    assert_no_aero_temp_leftovers(&sandbox_root.join("tmp"));
+    assert_no_looseleaf_temp_leftovers(&sandbox_root.join("tmp"));
     assert!(!canary_path.exists());
     assert_eq!(
         fs::read_to_string(ask_workspace.join(ASK_TARGET_FILE)).expect("Ask file still exists"),
@@ -825,7 +825,7 @@ fn canvas_pins_persist_and_run_scoped_ask_and_explicit_build_through_real_pi() {
     );
     drop(env_guard);
     eprintln!(
-        "aero canvas workflow e2e: all persistence, scoped Ask, and explicit Build assertions passed"
+        "looseleaf canvas workflow e2e: all persistence, scoped Ask, and explicit Build assertions passed"
     );
 }
 

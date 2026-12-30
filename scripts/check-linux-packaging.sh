@@ -14,7 +14,7 @@ if [ "$#" -gt 1 ]; then
   printf 'Usage: %s [BINARY]\n' "$(basename -- "$0")" >&2
   exit 2
 fi
-BIN=${1:-"$REPO_ROOT/target/release/aero"}
+BIN=${1:-"$REPO_ROOT/target/release/looseleaf"}
 if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
   printf 'error: release binary not found or not executable: %s\n' "$BIN" >&2
   printf 'Build it with "cargo build --release --locked", or pass a binary path.\n' >&2
@@ -25,9 +25,9 @@ case "$BIN" in
   *) BIN="$(pwd -P)/$BIN" ;;
 esac
 
-unset PREFIX BINDIR DATADIR XDG_DATA_HOME DESTDIR AERO_BIN RELEASE_DIR CARGO_TARGET_DIR AERO_DESKTOP_UPDATES
+unset PREFIX BINDIR DATADIR XDG_DATA_HOME DESTDIR LOOSELEAF_BIN AERO_BIN RELEASE_DIR CARGO_TARGET_DIR LOOSELEAF_DESKTOP_UPDATES
 
-TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/aero-linux-check.XXXXXX")
+TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/looseleaf-linux-check.XXXXXX")
 cleanup() {
   rm -rf -- "$TMP_ROOT"
 }
@@ -80,8 +80,8 @@ assert_notice_contents() {
   assert_file "$file"
   assert_same "$NOTICES_SRC" "$file"
   assert_contains "$file" "Lucide and Feather icons (bundled gpui-component-assets SVGs and local variants)"
-  assert_contains "$file" "assets/icons/aero-keyboard.svg (keyboard)"
-  assert_contains "$file" "aero-keyboard.svg as adapted Lucide"
+  assert_contains "$file" "assets/icons/looseleaf-keyboard.svg (keyboard)"
+  assert_contains "$file" "looseleaf-keyboard.svg as adapted Lucide"
   assert_contains "$file" "Adapt or reproduce Lucide geometry:"
   assert_contains "$file" "gpui-component-assets 0.5.1"
   assert_contains "$file" "icons/folder.svg"
@@ -103,50 +103,53 @@ assert_notice_contents() {
 
 assert_sentinels() {
   dir=$1
-  [ "$(cat -- "$dir/bin/aero")" = "bin-sentinel" ] || fail "victim bin/aero changed"
-  [ "$(cat -- "$dir/usr/bin/aero")" = "usr-bin-sentinel" ] || fail "victim usr/bin/aero changed"
-  [ "$(cat -- "$dir/share/applications/aero.desktop")" = "desktop-sentinel" ] || fail "victim desktop changed"
-  [ "$(cat -- "$dir/share/icons/hicolor/scalable/apps/aero.svg")" = "svg-sentinel" ] || fail "victim svg changed"
-  [ "$(cat -- "$dir/share/icons/hicolor/256x256/apps/aero.png")" = "png-sentinel" ] || fail "victim png changed"
-  [ "$(cat -- "$dir/share/doc/aero/THIRD_PARTY_NOTICES.txt")" = "notices-sentinel" ] || fail "victim notices changed"
+  [ "$(cat -- "$dir/bin/looseleaf")" = "bin-sentinel" ] || fail "victim bin/looseleaf changed"
+  [ "$(cat -- "$dir/usr/bin/looseleaf")" = "usr-bin-sentinel" ] || fail "victim usr/bin/looseleaf changed"
+  [ "$(cat -- "$dir/share/applications/looseleaf.desktop")" = "desktop-sentinel" ] || fail "victim desktop changed"
+  [ "$(cat -- "$dir/share/icons/hicolor/scalable/apps/looseleaf.svg")" = "svg-sentinel" ] || fail "victim svg changed"
+  [ "$(cat -- "$dir/share/icons/hicolor/256x256/apps/looseleaf.png")" = "png-sentinel" ] || fail "victim png changed"
+  [ "$(cat -- "$dir/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt")" = "notices-sentinel" ] || fail "victim notices changed"
 }
 
 # 1. Disposable staged install and uninstall, preserving unrelated files.
 stage="$TMP_ROOT/staged"
-mkdir -p "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/doc/aero"
+mkdir -p "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/doc/looseleaf"
 printf 'keep-bin\n' >"$stage/usr/bin/keep"
 printf 'keep-desktop\n' >"$stage/usr/share/applications/keep"
-printf 'keep-doc\n' >"$stage/usr/share/doc/aero/keep"
+printf 'keep-doc\n' >"$stage/usr/share/doc/looseleaf/keep"
 DESTDIR="$stage" PREFIX=/usr "$INSTALL" "$BIN" >"$TMP_ROOT/install.log"
-assert_file "$stage/usr/bin/aero"
-assert_file "$stage/usr/share/applications/aero.desktop"
-assert_file "$stage/usr/share/icons/hicolor/scalable/apps/aero.svg"
-assert_file "$stage/usr/share/icons/hicolor/256x256/apps/aero.png"
-assert_notice_contents "$stage/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-[ -x "$stage/usr/bin/aero" ] || fail "installed binary is not executable"
-assert_same "$BIN" "$stage/usr/bin/aero"
-assert_same "$REPO_ROOT/packaging/aero.desktop" "$stage/usr/share/applications/aero.desktop"
-assert_same "$REPO_ROOT/assets/aero.svg" "$stage/usr/share/icons/hicolor/scalable/apps/aero.svg"
-assert_same "$REPO_ROOT/assets/aero.png" "$stage/usr/share/icons/hicolor/256x256/apps/aero.png"
-DESTDIR="$stage" PREFIX=/usr "$INSTALL" "$BIN" >"$TMP_ROOT/install-again.log"
+assert_file "$stage/usr/bin/looseleaf"
+assert_file "$stage/usr/share/applications/looseleaf.desktop"
+assert_file "$stage/usr/share/icons/hicolor/scalable/apps/looseleaf.svg"
+assert_file "$stage/usr/share/icons/hicolor/256x256/apps/looseleaf.png"
+assert_notice_contents "$stage/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+[ -x "$stage/usr/bin/looseleaf" ] || fail "installed binary is not executable"
+assert_same "$BIN" "$stage/usr/bin/looseleaf"
+assert_same "$REPO_ROOT/packaging/looseleaf.desktop" "$stage/usr/share/applications/looseleaf.desktop"
+for entry in Name=Looseleaf Exec=looseleaf Icon=looseleaf StartupWMClass=looseleaf; do
+  grep -Fxq "$entry" "$stage/usr/share/applications/looseleaf.desktop" || fail "missing launcher entry: $entry"
+done
+assert_same "$REPO_ROOT/assets/looseleaf.svg" "$stage/usr/share/icons/hicolor/scalable/apps/looseleaf.svg"
+assert_same "$REPO_ROOT/assets/looseleaf.png" "$stage/usr/share/icons/hicolor/256x256/apps/looseleaf.png"
+DESTDIR="$stage" PREFIX=/usr LOOSELEAF_BIN="$BIN" AERO_BIN="$TMP_ROOT/missing" "$INSTALL" >"$TMP_ROOT/install-again.log"
 DESTDIR="$stage" PREFIX=/usr "$UNINSTALL" >"$TMP_ROOT/uninstall.log"
-assert_absent "$stage/usr/bin/aero"
-assert_absent "$stage/usr/share/applications/aero.desktop"
-assert_absent "$stage/usr/share/icons/hicolor/scalable/apps/aero.svg"
-assert_absent "$stage/usr/share/icons/hicolor/256x256/apps/aero.png"
-assert_absent "$stage/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_absent "$stage/usr/bin/looseleaf"
+assert_absent "$stage/usr/share/applications/looseleaf.desktop"
+assert_absent "$stage/usr/share/icons/hicolor/scalable/apps/looseleaf.svg"
+assert_absent "$stage/usr/share/icons/hicolor/256x256/apps/looseleaf.png"
+assert_absent "$stage/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ "$(cat -- "$stage/usr/bin/keep")" = "keep-bin" ] || fail "unrelated bin file changed"
 [ "$(cat -- "$stage/usr/share/applications/keep")" = "keep-desktop" ] || fail "unrelated desktop file changed"
-[ "$(cat -- "$stage/usr/share/doc/aero/keep")" = "keep-doc" ] || fail "unrelated doc file changed"
-[ -d "$stage/usr/share/doc/aero" ] || fail "documentation dir with unrelated file was removed"
+[ "$(cat -- "$stage/usr/share/doc/looseleaf/keep")" = "keep-doc" ] || fail "unrelated doc file changed"
+[ -d "$stage/usr/share/doc/looseleaf" ] || fail "documentation dir with unrelated file was removed"
 [ ! -d "$stage/usr/share/icons/hicolor" ] || fail "empty icon dirs were not pruned"
 DESTDIR="$stage" PREFIX=/usr "$UNINSTALL" >"$TMP_ROOT/uninstall-again.log"
 [ "$(cat -- "$stage/usr/bin/keep")" = "keep-bin" ] || fail "idempotent uninstall touched unrelated file"
-[ "$(cat -- "$stage/usr/share/doc/aero/keep")" = "keep-doc" ] || fail "idempotent uninstall touched unrelated doc file"
+[ "$(cat -- "$stage/usr/share/doc/looseleaf/keep")" = "keep-doc" ] || fail "idempotent uninstall touched unrelated doc file"
 printf 'ok: staged install/uninstall with notices and unrelated-file guard\n'
 
 empty_stage="$TMP_ROOT/staged-empty"
-DESTDIR="$empty_stage" PREFIX=/usr "$INSTALL" "$BIN" >"$TMP_ROOT/empty-install.log"
+DESTDIR="$empty_stage" PREFIX=/usr AERO_BIN="$BIN" "$INSTALL" >"$TMP_ROOT/empty-install.log"
 DESTDIR="$empty_stage" PREFIX=/usr "$UNINSTALL" >"$TMP_ROOT/empty-uninstall.log"
 [ ! -d "$empty_stage/usr/share/doc" ] || fail "empty documentation dirs were not pruned"
 printf 'ok: empty documentation directories are pruned on uninstall\n'
@@ -157,17 +160,17 @@ user_prefix="$TMP_ROOT/user-prefix"
 user_data="$TMP_ROOT/user-data"
 mkdir -p "$home"
 HOME="$home" PREFIX="$user_prefix" XDG_DATA_HOME="$user_data" "$INSTALL" "$BIN" >"$TMP_ROOT/user-install.log"
-assert_file "$user_prefix/bin/aero"
-assert_file "$user_data/applications/aero.desktop"
-assert_file "$user_data/icons/hicolor/scalable/apps/aero.svg"
-assert_file "$user_data/icons/hicolor/256x256/apps/aero.png"
-assert_notice_contents "$user_prefix/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-assert_absent "$user_data/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_file "$user_prefix/bin/looseleaf"
+assert_file "$user_data/applications/looseleaf.desktop"
+assert_file "$user_data/icons/hicolor/scalable/apps/looseleaf.svg"
+assert_file "$user_data/icons/hicolor/256x256/apps/looseleaf.png"
+assert_notice_contents "$user_prefix/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+assert_absent "$user_data/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ ! -e "$home/.local" ] || fail "install wrote into HOME despite explicit PREFIX/XDG_DATA_HOME"
 HOME="$home" PREFIX="$user_prefix" XDG_DATA_HOME="$user_data" "$UNINSTALL" >"$TMP_ROOT/user-uninstall.log"
-assert_absent "$user_prefix/bin/aero"
-assert_absent "$user_data/applications/aero.desktop"
-assert_absent "$user_prefix/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_absent "$user_prefix/bin/looseleaf"
+assert_absent "$user_data/applications/looseleaf.desktop"
+assert_absent "$user_prefix/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ ! -d "$user_prefix/share/doc" ] || fail "empty user documentation dirs were not pruned"
 [ ! -e "$home/.local" ] || fail "uninstall wrote into HOME despite explicit PREFIX/XDG_DATA_HOME"
 printf 'ok: isolated user-prefix install/uninstall leaves HOME untouched\n'
@@ -178,24 +181,24 @@ space_home="$TMP_ROOT/space home"
 space_prefix="$TMP_ROOT/space prefix"
 space_data="$TMP_ROOT/space data"
 mkdir -p "$space_stage" "$space_home"
-DESTDIR="$space_stage" PREFIX="/opt/aero app" "$INSTALL" "$BIN" >"$TMP_ROOT/space-install.log"
-assert_file "$space_stage/opt/aero app/bin/aero"
-assert_file "$space_stage/opt/aero app/share/applications/aero.desktop"
-assert_file "$space_stage/opt/aero app/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-assert_notice_contents "$space_stage/opt/aero app/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-DESTDIR="$space_stage" PREFIX="/opt/aero app" "$UNINSTALL" >"$TMP_ROOT/space-uninstall.log"
-assert_absent "$space_stage/opt/aero app/bin/aero"
-assert_absent "$space_stage/opt/aero app/share/applications/aero.desktop"
-assert_absent "$space_stage/opt/aero app/share/doc/aero/THIRD_PARTY_NOTICES.txt"
-[ ! -d "$space_stage/opt/aero app/share/doc" ] || fail "spaced documentation dirs were not pruned"
+DESTDIR="$space_stage" PREFIX="/opt/looseleaf app" "$INSTALL" "$BIN" >"$TMP_ROOT/space-install.log"
+assert_file "$space_stage/opt/looseleaf app/bin/looseleaf"
+assert_file "$space_stage/opt/looseleaf app/share/applications/looseleaf.desktop"
+assert_file "$space_stage/opt/looseleaf app/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+assert_notice_contents "$space_stage/opt/looseleaf app/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+DESTDIR="$space_stage" PREFIX="/opt/looseleaf app" "$UNINSTALL" >"$TMP_ROOT/space-uninstall.log"
+assert_absent "$space_stage/opt/looseleaf app/bin/looseleaf"
+assert_absent "$space_stage/opt/looseleaf app/share/applications/looseleaf.desktop"
+assert_absent "$space_stage/opt/looseleaf app/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
+[ ! -d "$space_stage/opt/looseleaf app/share/doc" ] || fail "spaced documentation dirs were not pruned"
 HOME="$space_home" PREFIX="$space_prefix" XDG_DATA_HOME="$space_data" "$INSTALL" "$BIN" >"$TMP_ROOT/space-user-install.log"
-assert_file "$space_prefix/bin/aero"
-assert_file "$space_data/applications/aero.desktop"
-assert_notice_contents "$space_prefix/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_file "$space_prefix/bin/looseleaf"
+assert_file "$space_data/applications/looseleaf.desktop"
+assert_notice_contents "$space_prefix/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 HOME="$space_home" PREFIX="$space_prefix" XDG_DATA_HOME="$space_data" "$UNINSTALL" >"$TMP_ROOT/space-user-uninstall.log"
-assert_absent "$space_prefix/bin/aero"
-assert_absent "$space_data/applications/aero.desktop"
-assert_absent "$space_prefix/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_absent "$space_prefix/bin/looseleaf"
+assert_absent "$space_data/applications/looseleaf.desktop"
+assert_absent "$space_prefix/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ ! -e "$space_home/.local" ] || fail "spaced install wrote into HOME"
 printf 'ok: staged and user-prefix paths with spaces\n'
 
@@ -207,14 +210,14 @@ mkdir -p \
   "$victim/share/applications" \
   "$victim/share/icons/hicolor/scalable/apps" \
   "$victim/share/icons/hicolor/256x256/apps" \
-  "$victim/share/doc/aero" \
+  "$victim/share/doc/looseleaf" \
   "$TMP_ROOT/sub"
-printf 'bin-sentinel\n' >"$victim/bin/aero"
-printf 'usr-bin-sentinel\n' >"$victim/usr/bin/aero"
-printf 'desktop-sentinel\n' >"$victim/share/applications/aero.desktop"
-printf 'svg-sentinel\n' >"$victim/share/icons/hicolor/scalable/apps/aero.svg"
-printf 'png-sentinel\n' >"$victim/share/icons/hicolor/256x256/apps/aero.png"
-printf 'notices-sentinel\n' >"$victim/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+printf 'bin-sentinel\n' >"$victim/bin/looseleaf"
+printf 'usr-bin-sentinel\n' >"$victim/usr/bin/looseleaf"
+printf 'desktop-sentinel\n' >"$victim/share/applications/looseleaf.desktop"
+printf 'svg-sentinel\n' >"$victim/share/icons/hicolor/scalable/apps/looseleaf.svg"
+printf 'png-sentinel\n' >"$victim/share/icons/hicolor/256x256/apps/looseleaf.png"
+printf 'notices-sentinel\n' >"$victim/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 bad="$TMP_ROOT/sub/../victim"
 clean_prefix="$TMP_ROOT/clean-prefix"
 clean_data="$TMP_ROOT/clean-data"
@@ -272,52 +275,52 @@ pkg="$TMP_ROOT/pkg-install-file-link"
 escape="$TMP_ROOT/escape-install-file-link"
 mkdir -p "$pkg/usr/bin" "$escape"
 printf 'victim-keep\n' >"$escape/victim"
-ln -s "$escape/victim" "$pkg/usr/bin/aero"
+ln -s "$escape/victim" "$pkg/usr/bin/looseleaf"
 expect_fail "install rejects symlinked destination file in DESTDIR" "symlink" \
   env DESTDIR="$pkg" PREFIX=/usr "$INSTALL" "$BIN"
 [ "$(cat -- "$escape/victim")" = "victim-keep" ] || fail "destination symlink target changed"
-[ -L "$pkg/usr/bin/aero" ] || fail "destination symlink was replaced unexpectedly"
+[ -L "$pkg/usr/bin/looseleaf" ] || fail "destination symlink was replaced unexpectedly"
 assert_absent "$pkg/usr/share"
 printf 'ok: install rejects symlinked destination file in DESTDIR\n'
 
 pkg="$TMP_ROOT/pkg-install-notice-link"
 escape="$TMP_ROOT/escape-install-notice-link"
-mkdir -p "$pkg/usr/share/doc/aero" "$escape"
+mkdir -p "$pkg/usr/share/doc/looseleaf" "$escape"
 printf 'notice-victim\n' >"$escape/victim"
-ln -s "$escape/victim" "$pkg/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+ln -s "$escape/victim" "$pkg/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 expect_fail "install rejects symlinked notices destination in DESTDIR" "symlink" \
   env DESTDIR="$pkg" PREFIX=/usr "$INSTALL" "$BIN"
 [ "$(cat -- "$escape/victim")" = "notice-victim" ] || fail "notices symlink target changed"
-[ -L "$pkg/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt" ] || fail "notices symlink was replaced unexpectedly"
-assert_absent "$pkg/usr/bin/aero"
+[ -L "$pkg/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt" ] || fail "notices symlink was replaced unexpectedly"
+assert_absent "$pkg/usr/bin/looseleaf"
 printf 'ok: install rejects symlinked notices destination in DESTDIR\n'
 
 pkg="$TMP_ROOT/pkg-uninstall-link"
 escape="$TMP_ROOT/escape-uninstall-link"
 mkdir -p "$pkg/usr" "$escape/bin"
-printf 'outside-bin\n' >"$escape/bin/aero"
+printf 'outside-bin\n' >"$escape/bin/looseleaf"
 ln -s "$escape/bin" "$pkg/usr/bin"
 expect_fail "uninstall rejects symlinked DESTDIR intermediate directory" "symlink" \
   env DESTDIR="$pkg" PREFIX=/usr "$UNINSTALL"
-[ "$(cat -- "$escape/bin/aero")" = "outside-bin" ] || fail "outside bin was removed or changed"
+[ "$(cat -- "$escape/bin/looseleaf")" = "outside-bin" ] || fail "outside bin was removed or changed"
 printf 'ok: uninstall rejects symlinked intermediate directory in DESTDIR\n'
 
 pkg="$TMP_ROOT/pkg-uninstall-partial"
 escape="$TMP_ROOT/escape-uninstall-partial"
-mkdir -p "$pkg/usr/bin" "$escape/share/applications" "$escape/share/icons/hicolor/scalable/apps" "$escape/share/icons/hicolor/256x256/apps" "$escape/share/doc/aero"
-printf 'inside-safe-bin\n' >"$pkg/usr/bin/aero"
-printf 'outside-desktop\n' >"$escape/share/applications/aero.desktop"
-printf 'outside-svg\n' >"$escape/share/icons/hicolor/scalable/apps/aero.svg"
-printf 'outside-png\n' >"$escape/share/icons/hicolor/256x256/apps/aero.png"
-printf 'outside-notices\n' >"$escape/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+mkdir -p "$pkg/usr/bin" "$escape/share/applications" "$escape/share/icons/hicolor/scalable/apps" "$escape/share/icons/hicolor/256x256/apps" "$escape/share/doc/looseleaf"
+printf 'inside-safe-bin\n' >"$pkg/usr/bin/looseleaf"
+printf 'outside-desktop\n' >"$escape/share/applications/looseleaf.desktop"
+printf 'outside-svg\n' >"$escape/share/icons/hicolor/scalable/apps/looseleaf.svg"
+printf 'outside-png\n' >"$escape/share/icons/hicolor/256x256/apps/looseleaf.png"
+printf 'outside-notices\n' >"$escape/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 ln -s "$escape/share" "$pkg/usr/share"
 expect_fail "uninstall rejects symlinked share before partial removal" "symlink" \
   env DESTDIR="$pkg" PREFIX=/usr "$UNINSTALL"
-[ -f "$pkg/usr/bin/aero" ] || fail "uninstall partially removed safe binary before preflight failure"
-[ "$(cat -- "$escape/share/applications/aero.desktop")" = "outside-desktop" ] || fail "outside desktop removed"
-[ "$(cat -- "$escape/share/icons/hicolor/scalable/apps/aero.svg")" = "outside-svg" ] || fail "outside svg removed"
-[ "$(cat -- "$escape/share/icons/hicolor/256x256/apps/aero.png")" = "outside-png" ] || fail "outside png removed"
-[ "$(cat -- "$escape/share/doc/aero/THIRD_PARTY_NOTICES.txt")" = "outside-notices" ] || fail "outside notices removed"
+[ -f "$pkg/usr/bin/looseleaf" ] || fail "uninstall partially removed safe binary before preflight failure"
+[ "$(cat -- "$escape/share/applications/looseleaf.desktop")" = "outside-desktop" ] || fail "outside desktop removed"
+[ "$(cat -- "$escape/share/icons/hicolor/scalable/apps/looseleaf.svg")" = "outside-svg" ] || fail "outside svg removed"
+[ "$(cat -- "$escape/share/icons/hicolor/256x256/apps/looseleaf.png")" = "outside-png" ] || fail "outside png removed"
+[ "$(cat -- "$escape/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt")" = "outside-notices" ] || fail "outside notices removed"
 printf 'ok: uninstall preflights all staged paths before removing anything\n'
 
 pkg="$TMP_ROOT/pkg-uninstall-final-link"
@@ -327,41 +330,41 @@ mkdir -p \
   "$pkg/usr/share/applications" \
   "$pkg/usr/share/icons/hicolor/scalable/apps" \
   "$pkg/usr/share/icons/hicolor/256x256/apps" \
-  "$pkg/usr/share/doc/aero" \
+  "$pkg/usr/share/doc/looseleaf" \
   "$escape"
 printf 'victim-keep\n' >"$escape/victim"
 printf 'keep\n' >"$pkg/usr/bin/keep"
-printf 'launcher\n' >"$pkg/usr/share/applications/aero.desktop"
-printf 'svg\n' >"$pkg/usr/share/icons/hicolor/scalable/apps/aero.svg"
-printf 'png\n' >"$pkg/usr/share/icons/hicolor/256x256/apps/aero.png"
-printf 'keep-doc\n' >"$pkg/usr/share/doc/aero/keep"
-ln -s "$escape/victim" "$pkg/usr/bin/aero"
-ln -s "$escape/victim" "$pkg/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+printf 'launcher\n' >"$pkg/usr/share/applications/looseleaf.desktop"
+printf 'svg\n' >"$pkg/usr/share/icons/hicolor/scalable/apps/looseleaf.svg"
+printf 'png\n' >"$pkg/usr/share/icons/hicolor/256x256/apps/looseleaf.png"
+printf 'keep-doc\n' >"$pkg/usr/share/doc/looseleaf/keep"
+ln -s "$escape/victim" "$pkg/usr/bin/looseleaf"
+ln -s "$escape/victim" "$pkg/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 DESTDIR="$pkg" PREFIX=/usr "$UNINSTALL" >"$TMP_ROOT/uninstall-link.log"
 [ "$(cat -- "$escape/victim")" = "victim-keep" ] || fail "uninstall followed final symlink"
-assert_absent "$pkg/usr/bin/aero"
-assert_absent "$pkg/usr/share/applications/aero.desktop"
-assert_absent "$pkg/usr/share/doc/aero/THIRD_PARTY_NOTICES.txt"
+assert_absent "$pkg/usr/bin/looseleaf"
+assert_absent "$pkg/usr/share/applications/looseleaf.desktop"
+assert_absent "$pkg/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ "$(cat -- "$pkg/usr/bin/keep")" = "keep" ] || fail "uninstall touched unrelated file"
-[ "$(cat -- "$pkg/usr/share/doc/aero/keep")" = "keep-doc" ] || fail "uninstall touched unrelated doc file"
+[ "$(cat -- "$pkg/usr/share/doc/looseleaf/keep")" = "keep-doc" ] || fail "uninstall touched unrelated doc file"
 printf 'ok: uninstall unlinks final destination symlinks without touching their targets\n'
 
 # 6. Updates require a deliberate opt-in on a default installation.
 update_home="$TMP_ROOT/update-home"
 mkdir -p "$update_home"
 expect_fail "updates on a staged install" "default user install" \
-  env HOME="$update_home" DESTDIR="$TMP_ROOT/updates-stage" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
+  env HOME="$update_home" DESTDIR="$TMP_ROOT/updates-stage" LOOSELEAF_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
 assert_absent "$TMP_ROOT/updates-stage"
 expect_fail "updates on a custom prefix" "default user install" \
-  env HOME="$update_home" PREFIX="$TMP_ROOT/updates-custom" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
+  env HOME="$update_home" PREFIX="$TMP_ROOT/updates-custom" LOOSELEAF_DESKTOP_UPDATES=1 "$INSTALL" "$BIN"
 assert_absent "$TMP_ROOT/updates-custom"
 if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
-  HOME="$update_home" AERO_DESKTOP_UPDATES=1 "$INSTALL" "$BIN" >"$TMP_ROOT/updates-install.log"
-  update_bin="$update_home/.local/bin/aero"
-  [ "$(getfattr --only-values -n user.aero.desktop-updates -- "$update_bin" 2>/dev/null)" = github-stable-v1 ] || fail "missing update opt-in"
+  HOME="$update_home" LOOSELEAF_DESKTOP_UPDATES=1 "$INSTALL" "$BIN" >"$TMP_ROOT/updates-install.log"
+  update_bin="$update_home/.local/bin/looseleaf"
+  [ "$(getfattr --only-values -n user.looseleaf.desktop-updates -- "$update_bin" 2>/dev/null)" = github-stable-v1 ] || fail "missing update opt-in"
   assert_same "$BIN" "$update_bin"
   HOME="$update_home" "$INSTALL" "$BIN" >"$TMP_ROOT/updates-reinstall.log"
-  if getfattr --only-values -n user.aero.desktop-updates -- "$update_bin" 2>/dev/null; then
+  if getfattr --only-values -n user.looseleaf.desktop-updates -- "$update_bin" 2>/dev/null; then
     fail "ordinary reinstall retained update opt-in"
   fi
   HOME="$update_home" "$UNINSTALL" >"$TMP_ROOT/updates-uninstall.log"

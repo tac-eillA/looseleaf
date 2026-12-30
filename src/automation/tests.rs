@@ -2,7 +2,71 @@ use super::*;
 use serde_json::{Value, json};
 
 fn parse(value: Value) -> Result<(Recipe, Review)> {
-    Recipe::parse(&value.to_string(), &Graph::new())
+    Recipe::parse(&value.to_string(), &Graph::new(), DATA_FOLDER)
+}
+
+#[test]
+fn review_pins_the_workspace_data_folder_and_labels_every_file_access() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = disk::canonicalize(temp.path())?;
+    let text = json!({
+        "trigger":{"kind":"file","path":"input.txt"},
+        "steps":[{"call":{"op":"read_file","path":"input.txt"}}]
+    })
+    .to_string();
+    let prepare = || Pending::prepare(text.clone(), &Graph::new(), &workspace);
+    let current = workspace.join("Looseleaf Data");
+    let legacy = workspace.join("Aero Data");
+    assert_eq!(prepare()?.directory, current);
+    std::fs::create_dir(&legacy)?;
+    std::fs::write(legacy.join("input.txt"), "old")?;
+    let before = prepare()?;
+    std::fs::create_dir(&current)?;
+    std::fs::write(current.join("input.txt"), "new")?;
+    let read = operations::Operation::ReadFile {
+        path: "input.txt".into(),
+    };
+    for (pending, folder, content) in [
+        (before, "Aero Data", "old"),
+        (prepare()?, "Looseleaf Data", "new"),
+    ] {
+        assert_eq!(pending.directory, workspace.join(folder));
+        assert_eq!(
+            pending.trigger_label(),
+            format!("On change to {folder}/input.txt")
+        );
+        assert_eq!(pending.review.scopes, [format!("Read {folder}/input.txt")]);
+        assert_eq!(
+            read.execute(&Value::Null, None, &pending.directory)?,
+            content
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn data_folder_selection_never_follows_a_link_or_retries_another_path() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let workspace = disk::canonicalize(temp.path())?;
+    let legacy = workspace.join(LEGACY_DATA_FOLDER);
+    symlink(&workspace, &legacy)?;
+    assert_eq!(data_folder(&workspace), DATA_FOLDER);
+    std::fs::remove_file(&legacy)?;
+    std::fs::create_dir(&legacy)?;
+    std::fs::write(legacy.join("input.txt"), "old")?;
+    symlink(&legacy, workspace.join(DATA_FOLDER))?;
+    let folder = data_folder(&workspace);
+    assert_eq!(folder, DATA_FOLDER);
+    let read = operations::Operation::ReadFile {
+        path: "input.txt".into(),
+    };
+    assert!(
+        read.execute(&Value::Null, None, &workspace.join(folder))
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]
@@ -106,6 +170,10 @@ fn webhook_secret_is_ephemeral_and_approval_requires_all_references() {
     assert!(!path.exists());
     let token = "disposable-fixture-123456";
     let pending = prepare();
+    assert_eq!(
+        pending.trigger_label(),
+        "POST http://127.0.0.1:8042/looseleaf · bearer local"
+    );
     let secrets = [("local".into(), Zeroizing::new(token.to_owned()))].into();
     // Cancel before arming. The journal may record a stopped listener but
     // can never hold any typed credential or listener capability.

@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Package aero as a portable Windows app directory and zip.
+Package Looseleaf as a portable Windows app directory and zip.
 
 .DESCRIPTION
-Builds a portable folder from a release aero.exe:
+Builds a portable folder from a release looseleaf.exe:
 
-  dist\aero-<version>-windows-<arch>\
-    aero.exe
+  dist\looseleaf-<version>-windows-<arch>\
+    looseleaf.exe
     THIRD_PARTY_NOTICES.txt
     whisper\whisper-cli.exe   (when whisper-cli.exe is bundled)
     whisper\*.dll             (allowlisted ggml/whisper CPU runtime DLLs that
@@ -15,12 +15,12 @@ Builds a portable folder from a release aero.exe:
                                beside whisper-cli.exe)
     models\ggml-large-v3-turbo-q5_0.bin (when -WhisperModel is supplied)
 
-and writes dist\aero-<version>-windows-<arch>.zip next to it. The layout
-matches aero's runtime lookup: whisper\ beside aero.exe and models\ beside
-aero.exe.
+and writes dist\looseleaf-<version>-windows-<arch>.zip next to it. The layout
+matches Looseleaf's runtime lookup: whisper\ beside looseleaf.exe and models\ beside
+looseleaf.exe.
 
 The target PC needs the Microsoft Visual C++ 2015-2022 Redistributable (x64)
-for aero.exe (and any MSVC-built whisper-cli.exe). Runtime DLLs are not copied
+for looseleaf.exe (and any MSVC-built whisper-cli.exe). Runtime DLLs are not copied
 into the package and no installer is run:
 https://aka.ms/vs/17/release/vc_redist.x64.exe
 
@@ -29,8 +29,8 @@ follows allowlisted whisper/ggml CPU runtime DLLs. Allowlisted runtime CPU
 backend DLLs present in the search directories are also included for backends
 loaded dynamically by ggml. Windows system DLLs and Visual C++ runtime DLLs are
 never copied. Debug MSVC runtime libraries (including ucrtbased.dll) are
-rejected in aero.exe and in every import closure before system classification.
-Failure to inspect aero.exe PE imports is fatal. Any other non-system import is
+rejected in looseleaf.exe and in every import closure before system classification.
+Failure to inspect looseleaf.exe PE imports is fatal. Any other non-system import is
 rejected, and unrelated DLLs sitting in a search directory are ignored. Windows
 system directories and reparse points are excluded from DLL collection.
 
@@ -40,17 +40,17 @@ the previous package folder and zip. On any error the previous package is left
 intact and only directories/files created by this run are removed.
 
 .PARAMETER Binary
-Release aero.exe to package (default: AERO_BIN, then target\release\aero.exe;
+Release looseleaf.exe to package (default: LOOSELEAF_BIN, then target\release\looseleaf.exe;
 RELEASE_DIR and CARGO_TARGET_DIR are honoured).
 
 .PARAMETER OutDir
 Output directory (default: DIST_DIR, then <repo>\dist).
 
 .PARAMETER WhisperCli
-Installed whisper-cli.exe to bundle into whisper\ (default: AERO_WHISPER_CLI,
+Installed whisper-cli.exe to bundle into whisper\ (default: LOOSELEAF_WHISPER_CLI,
 then whisper-cli.exe on PATH). Use -BundleWhisper 0 or set
-AERO_BUNDLE_WHISPER=0 to skip all Whisper resolution/validation, including a
-nonexistent -WhisperCli or AERO_WHISPER_CLI.
+LOOSELEAF_BUNDLE_WHISPER=0 to skip all Whisper resolution/validation, including a
+nonexistent -WhisperCli or LOOSELEAF_WHISPER_CLI.
 
 .PARAMETER WhisperLibDir
 Additional directory searched for allowlisted whisper/ggml CPU runtime DLLs
@@ -59,13 +59,13 @@ searched too unless it is a Windows system directory or a reparse point.
 
 .PARAMETER WhisperModel
 Optional pinned ggml-large-v3-turbo-q5_0.bin to copy into models\. Its size
-and SHA-256 are checked against aero's pinned model before it is bundled.
+and SHA-256 are checked against Looseleaf's pinned model before it is bundled.
 
 .PARAMETER BundleWhisper
 auto (default), 1 (require whisper-cli.exe), or 0 (do not bundle).
 
 .PARAMETER Version
-Package version (default: AERO_VERSION, then version in Cargo.toml).
+Package version (default: LOOSELEAF_VERSION, then version in Cargo.toml).
 
 .PARAMETER Arch
 Architecture label for file names (default: x64).
@@ -81,7 +81,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BundleWhis
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 `
   -WhisperCli C:\tools\whisper.cpp\whisper-cli.exe `
   -WhisperModel C:\models\ggml-large-v3-turbo-q5_0.bin `
-  -OutDir C:\tmp\aero-dist
+  -OutDir C:\tmp\looseleaf-dist
 #>
 [CmdletBinding()]
 param(
@@ -119,7 +119,11 @@ function Fail([string]$Message) {
 }
 
 function Get-EnvValue([string]$Name) {
-    return [Environment]::GetEnvironmentVariable($Name)
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ($null -eq $value -and $Name.StartsWith("LOOSELEAF_")) {
+        return [Environment]::GetEnvironmentVariable($Name.Replace("LOOSELEAF_", "AERO_"))
+    }
+    return $value
 }
 
 function Say([string]$Message) {
@@ -692,7 +696,7 @@ $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $ScriptDir "..")).Path
 
 # Environment fallbacks mirror the Unix packagers.
 if ([string]::IsNullOrWhiteSpace($Binary)) {
-    $value = Get-EnvValue "AERO_BIN"
+    $value = Get-EnvValue "LOOSELEAF_BIN"
     if (-not [string]::IsNullOrWhiteSpace($value)) { $Binary = $value }
 }
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
@@ -700,20 +704,20 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
     if (-not [string]::IsNullOrWhiteSpace($value)) { $OutDir = $value }
 }
 if ([string]::IsNullOrWhiteSpace($WhisperCli)) {
-    $value = Get-EnvValue "AERO_WHISPER_CLI"
+    $value = Get-EnvValue "LOOSELEAF_WHISPER_CLI"
     if (-not [string]::IsNullOrWhiteSpace($value)) { $WhisperCli = $value }
 }
 if ([string]::IsNullOrWhiteSpace($WhisperModel)) {
-    $value = Get-EnvValue "AERO_BUNDLE_MODEL"
+    $value = Get-EnvValue "LOOSELEAF_BUNDLE_MODEL"
     if (-not [string]::IsNullOrWhiteSpace($value)) { $WhisperModel = $value }
 }
 if ([string]::IsNullOrWhiteSpace($BundleWhisper)) {
-    $value = Get-EnvValue "AERO_BUNDLE_WHISPER"
+    $value = Get-EnvValue "LOOSELEAF_BUNDLE_WHISPER"
     if (-not [string]::IsNullOrWhiteSpace($value)) { $BundleWhisper = $value }
 }
 if ([string]::IsNullOrWhiteSpace($BundleWhisper)) { $BundleWhisper = "auto" }
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $value = Get-EnvValue "AERO_VERSION"
+    $value = Get-EnvValue "LOOSELEAF_VERSION"
     if (-not [string]::IsNullOrWhiteSpace($value)) { $Version = $value }
 }
 
@@ -728,7 +732,7 @@ if ([string]::IsNullOrWhiteSpace($Binary)) {
             $releaseDir = Join-Path (Join-Path $RepoRoot "target") "release"
         }
     }
-    $Binary = Join-Path $releaseDir "aero.exe"
+    $Binary = Join-Path $releaseDir "looseleaf.exe"
 }
 if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
     Fail ("binary not found: {0}`nBuild it with 'cargo build --release --locked', or pass -Binary <path>." -f $Binary)
@@ -754,13 +758,13 @@ $binaryVcRuntime = @()
 try {
     $binaryImports = @(Get-PeImportNames $BinaryPath)
 } catch {
-    Fail ("could not inspect aero.exe PE imports: " + $_.Exception.Message)
+    Fail ("could not inspect looseleaf.exe PE imports: " + $_.Exception.Message)
 }
 $seenBinaryVc = @{}
 foreach ($importName in $binaryImports) {
     $importText = [string]$importName
     if (Test-IsDebugRuntimeDll $importText) {
-        Fail ("aero.exe imports debug MSVC runtime DLL '" + $importText + "'; release packages must not depend on debug runtime libraries")
+        Fail ("looseleaf.exe imports debug MSVC runtime DLL '" + $importText + "'; release packages must not depend on debug runtime libraries")
     }
     if (Test-ImportNameSafe $importText) {
         if (Test-IsVcRuntimeDll $importText) {
@@ -770,7 +774,7 @@ foreach ($importName in $binaryImports) {
 }
 $binaryVcRuntime = @($seenBinaryVc.Keys | Sort-Object)
 if ($binaryVcRuntime.Count -gt 0) {
-    Say ("aero.exe requires MSVC runtime DLL(s): " + ($binaryVcRuntime -join ", "))
+    Say ("looseleaf.exe requires MSVC runtime DLL(s): " + ($binaryVcRuntime -join ", "))
     Say "target PCs need the Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe"
 }
 
@@ -782,7 +786,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    Fail "could not determine the version from Cargo.toml; pass -Version or set AERO_VERSION"
+    Fail "could not determine the version from Cargo.toml; pass -Version or set LOOSELEAF_VERSION"
 }
 if ($Version -notmatch '^[0-9A-Za-z._+-]+$') {
     Fail ("invalid version string: " + $Version)
@@ -793,7 +797,7 @@ if ($Arch -notmatch '^[0-9A-Za-z_-]+$') {
 
 $bundleWhisperValue = $BundleWhisper.ToLowerInvariant()
 if (@("auto", "1", "true", "0", "false") -notcontains $bundleWhisperValue) {
-    Fail ("BundleWhisper/AERO_BUNDLE_WHISPER must be auto, 1 or 0 (got: " + $BundleWhisper + ")")
+    Fail ("BundleWhisper/LOOSELEAF_BUNDLE_WHISPER must be auto, 1 or 0 (got: " + $BundleWhisper + ")")
 }
 
 # Resolve the output directory and stage names.
@@ -809,13 +813,13 @@ if ([string]::Equals($outRootCheck, (Get-TrimmedPath ([System.IO.Path]::GetPathR
     Fail ("OutDir must not be a filesystem root: " + $OutDir)
 }
 
-$baseName = "aero-$Version-windows-$Arch"
+$baseName = "looseleaf-$Version-windows-$Arch"
 $StageDir = Join-Path $OutDir $baseName
 $ZipPath = Join-Path $OutDir ($baseName + ".zip")
 
 # Resolve whisper-cli.exe before touching the output directory. BundleWhisper 0
 # skips all Whisper CLI/lib resolution and validation, including a nonexistent
-# -WhisperCli or AERO_WHISPER_CLI value.
+# -WhisperCli or LOOSELEAF_WHISPER_CLI value.
 $whisperSrc = ""
 $whisperLibDirPath = ""
 if ($bundleWhisperValue -eq "0" -or $bundleWhisperValue -eq "false") {
@@ -1004,11 +1008,11 @@ try {
         throw "created staging directory is a reparse point"
     }
 
-    $dest = Assert-PathWithin -Root $tempStagePath -Path (Join-Path $tempStagePath "aero.exe") -Label "aero.exe"
+    $dest = Assert-PathWithin -Root $tempStagePath -Path (Join-Path $tempStagePath "looseleaf.exe") -Label "looseleaf.exe"
     Copy-Item -LiteralPath $BinaryPath -Destination $dest -Force
     $dest = Assert-PathWithin -Root $tempStagePath -Path (Join-Path $tempStagePath "THIRD_PARTY_NOTICES.txt") -Label "notices"
     Copy-Item -LiteralPath $notices -Destination $dest -Force
-    $expectedRelativeFiles += "aero.exe"
+    $expectedRelativeFiles += "looseleaf.exe"
     $expectedRelativeFiles += "THIRD_PARTY_NOTICES.txt"
 
     $whisperBundled = $false
@@ -1197,7 +1201,7 @@ try {
     Fail ("packaging failed: " + $failure)
 }
 
-Write-Host "Packaged aero for Windows:"
+Write-Host "Packaged Looseleaf for Windows:"
 Write-Host ("  app dir  " + $StageDir)
 Write-Host ("  zip      " + $ZipPath)
 Write-Host ("  sha256   " + $zipHash)
@@ -1206,12 +1210,12 @@ Write-Host ("  binary   " + $BinaryPath)
 if ($whisperBundled) {
     Write-Host ("  speech   whisper-cli.exe bundled in whisper\ ({0} allowlisted DLL(s))" -f $dllCount)
 } else {
-    Write-Host "  speech   whisper-cli.exe not bundled; aero will use PATH, AERO_WHISPER_CLI, or app data"
+    Write-Host "  speech   whisper-cli.exe not bundled; Looseleaf will use PATH, LOOSELEAF_WHISPER_CLI, or app data"
 }
 if ($modelBundled) {
     Write-Host ("  model    {0} bundled in models\" -f $modelName)
 } else {
-    Write-Host ("  model    not bundled; provision in aero or place {0} in %LOCALAPPDATA%\aero\models" -f $modelName)
+    Write-Host ("  model    not bundled; download in Looseleaf or place {0} in the active profile's models folder" -f $modelName)
 }
 Write-Host "  runtime  target needs Microsoft Visual C++ 2015-2022 Redistributable (x64); no runtime DLLs bundled"
 Write-Host "  signing  unsigned portable build (no code-signing certificate used)"

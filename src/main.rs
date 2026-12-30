@@ -6,7 +6,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
-use aero::{agent, design, disk, graph, icons, store};
+use looseleaf::{agent, design, disk, graph, icons, store};
 
 mod action_panel;
 mod app;
@@ -43,19 +43,19 @@ fn shutdown_runtime() {
     let speech_drained = crate::dictate::shutdown_for_exit(speech_budget, true);
     if !speech_drained {
         eprintln!(
-            "aero: speech cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
+            "looseleaf: speech cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
         );
     }
     let agent_budget = deadline.saturating_duration_since(Instant::now());
     let agents_drained = agent::shutdown_workers_for_exit(agent_budget);
     if !agents_drained {
         eprintln!(
-            "aero: agent cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
+            "looseleaf: agent cleanup did not finish within the shutdown deadline; remaining workers were cancelled"
         );
     }
 
-    aero::private_temp::cleanup_abandoned_tempdirs();
-    aero::speech::cleanup_abandoned_artifacts();
+    looseleaf::private_temp::cleanup_abandoned_tempdirs();
+    looseleaf::speech::cleanup_abandoned_artifacts();
 }
 
 fn main() {
@@ -71,9 +71,9 @@ fn main() {
         Err(payload) => {
             let detail = panic_detail(payload);
             report_error(
-                "aero couldn't start",
+                "Looseleaf couldn't start",
                 &format!(
-                    "aero couldn't start because a required window or graphics component failed.\n\n{detail}"
+                    "Looseleaf couldn't start because a required window or graphics component failed.\n\n{detail}"
                 ),
             );
             1
@@ -81,10 +81,10 @@ fn main() {
     };
     shutdown_runtime();
     // Wait for sandbox and agent children to exit before swapping our executable.
-    if code == 0 && aero::updates::install_on_exit().is_err() {
+    if code == 0 && looseleaf::updates::install_on_exit().is_err() {
         report_error(
-            "Aero update failed",
-            "Aero could not safely replace the installed executable. Check the installation and try again.",
+            "Looseleaf update failed",
+            "Looseleaf could not safely replace the installed executable. Check the installation and try again.",
         );
     }
     if code != 0 {
@@ -98,7 +98,7 @@ fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
     } else if let Some(message) = payload.downcast_ref::<String>() {
         message.clone()
     } else {
-        "an unexpected error occurred while starting aero".to_string()
+        "an unexpected error occurred while starting Looseleaf".to_string()
     }
 }
 
@@ -106,7 +106,7 @@ fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
 /// available, through a native dialog. The dialog matters on Windows release
 /// builds (where the console is hidden) and when launched from a macOS bundle.
 fn report_error(title: &str, message: &str) {
-    eprintln!("aero: {title}: {message}");
+    eprintln!("looseleaf: {title}: {message}");
     let desktop = cfg!(any(target_os = "windows", target_os = "macos"))
         || ((std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
             || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()))
@@ -138,20 +138,20 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("aero".into()),
+            title: Some("Looseleaf".into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
-        app_id: Some("aero".to_string()),
+        app_id: Some("looseleaf".to_string()),
         is_resizable: true,
         window_min_size: Some(minimum),
         ..Default::default()
     };
 
     cx.open_window(options, |window, cx| {
-        window.set_app_id("aero");
+        window.set_app_id("looseleaf");
         skin::install_appearance(window, cx);
-        let view = cx.new(|cx| app::AeroApp::new(window, cx));
+        let view = cx.new(|cx| app::LooseleafApp::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     })?;
     Ok(())
@@ -161,9 +161,9 @@ fn run() -> i32 {
     // Best-effort startup reclaim of abandoned, provably app-owned private
     // speech artifacts and repo-managed agent/proposal/selection temp roots
     // (old unlocked adjacent owner markers only; never live jobs).
-    aero::private_temp::cleanup_abandoned_tempdirs();
-    aero::speech::cleanup_abandoned_artifacts();
-    let app = Application::new().with_assets(icons::AeroAssets);
+    looseleaf::private_temp::cleanup_abandoned_tempdirs();
+    looseleaf::speech::cleanup_abandoned_artifacts();
+    let app = Application::new().with_assets(icons::LooseleafAssets);
     // On macOS closing the last window leaves the app (and its Dock icon)
     // running. Recreate the main window when the app is reopened from the Dock.
     app.on_reopen(|cx| {
@@ -172,7 +172,7 @@ fn run() -> i32 {
         }
         if let Err(err) = open_main_window(cx) {
             report_error(
-                "aero couldn't reopen its main window",
+                "Looseleaf couldn't reopen its main window",
                 &format!("failed to open the main window: {err:#}"),
             );
             cx.quit();
@@ -186,7 +186,7 @@ fn run() -> i32 {
 
         if let Err(err) = open_main_window(cx) {
             report_error(
-                "aero couldn't open its main window",
+                "Looseleaf couldn't open its main window",
                 &format!("failed to open the main window: {err:#}"),
             );
             // There is no window or event loop to service yet. On headless

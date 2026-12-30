@@ -8,7 +8,7 @@ use chrome::{button, col, hint};
 use hub::{caption, section_panel, section_title};
 
 const PAGE_SIZE: usize = 6;
-const LOAD_ERROR: &str = "Model routing is unavailable. Repair or move model-routes.json in Aero’s data folder and restart. Agent requests are blocked to prevent sending data to another model.";
+const LOAD_ERROR: &str = "Model routing is unavailable. Repair or move model-routes.json in Looseleaf’s data folder and restart. Agent requests are blocked to prevent sending data to another model.";
 
 #[derive(Default)]
 pub(super) struct Routing {
@@ -40,7 +40,7 @@ fn column() -> Div {
     div().flex().flex_col().min_w_0().gap(px(4.))
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn load_routes(&mut self, cx: &mut Context<Self>) {
         let Some(store) = &self.store else { return };
         match Routes::load(store) {

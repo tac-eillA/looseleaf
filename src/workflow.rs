@@ -1,4 +1,4 @@
-//! Pure runtime compiler for reusable aero graph workflows.
+//! Pure runtime compiler for reusable Looseleaf graph workflows.
 //!
 //! A workflow is either the saved canvas as a whole (`target = None`) or one
 //! existing `Function` node plus all of its transitive incoming prerequisites

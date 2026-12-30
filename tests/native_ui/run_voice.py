@@ -29,11 +29,11 @@ for i in range(800):
     sys.stdout.buffer.flush()
     time.sleep(0.02)
 """)
-        self.app_env["AERO_WHISPER_CLI"] = self.fixture("whisper-cli", """
+        self.app_env["LOOSELEAF_WHISPER_CLI"] = self.fixture("whisper-cli", """
 import pathlib, sys, wave
 with wave.open(sys.argv[sys.argv.index("--file")+1], "rb") as wav:
     assert wav.getframerate() == 16000 and wav.getnframes() > 1000
-pathlib.Path(sys.argv[sys.argv.index("--output-file")+1]+".txt").write_text("arrow local dictation")
+pathlib.Path(sys.argv[sys.argv.index("--output-file")+1]+".txt").write_text("loose leaf local dictation")
 """)
         self.fixture("espeak-ng", """
 import pathlib, sys
@@ -41,9 +41,9 @@ pathlib.Path(__file__).with_name("spoken").write_text(sys.stdin.read())
 """)
         model = self.sandbox / "model.bin"
         model.write_text("fixture")
-        self.app_env["AERO_WHISPER_MODEL"] = str(model)
-        (self.xdg_data / "aero" / "voice.json").write_text(json.dumps({
-            "input": "pipewire:fixture", "vocabulary": "arrow=Aero\nloo ah=Lua\nlocal host=localhost",
+        self.app_env["LOOSELEAF_WHISPER_MODEL"] = str(model)
+        (self.xdg_data / "looseleaf" / "voice.json").write_text(json.dumps({
+            "input": "pipewire:fixture", "vocabulary": "loose leaf=Looseleaf\nloo ah=Lua\nlocal host=localhost",
             "suppress_noise": True, "stop_on_silence": True,
         }))
 
@@ -78,19 +78,19 @@ pathlib.Path(__file__).with_name("spoken").write_text(sys.stdin.read())
         time.sleep(0.65)
         self.xdo("keyup", "F8")
         self.check("--target=fixture" in mic.read_text(), "selected input ignored")
-        self.expect_screen("transcript", "Aero local dictation", "Voice tools")
+        self.expect_screen("transcript", "Looseleaf local dictation", "Voice tools")
         self.click(1190, 79)
         self.expect_screen("tools", "Read aloud", "Noise suppression", "Add to chat draft",
                            "local host=localhost")
         self.click(1085, 305)
         spoken = self.bin_dir / "spoken"
         self.wait_for("local playback", lambda: (
-            spoken.is_file() and spoken.read_text() == "Aero local dictation",
+            spoken.is_file() and spoken.read_text() == "Looseleaf local dictation",
             "missing corrected transcript"), 5)
         self.check(self.read_json(self.graph_path) == graph, "unreviewed graph change")
         self.click(1065, 268)
         self.wait_graph("append description", lambda g:
-                        g["nodes"][1]["body"] == "Add a and b.\nAero local dictation")
+                        g["nodes"][1]["body"] == "Add a and b.\nLooseleaf local dictation")
         self.key("ctrl+z")
         self.wait_graph("undo dictated description", lambda g: g == graph)
 
@@ -111,7 +111,7 @@ pathlib.Path(__file__).with_name("spoken").write_text(sys.stdin.read())
         self.dictate()
         self.click(64, 180)
         # The recorder keeps emitting silence. No Stop click should be needed.
-        self.expect_screen("silence", "Aero local dictation")
+        self.expect_screen("silence", "Looseleaf local dictation")
         self.click(1187, 80)
         self.click(1045, 229)
         self.expect_screen("draft", "local dictation", "Read-only", "fake-vision", "Context")
@@ -131,7 +131,7 @@ def main():
     parser.add_argument("--artifacts")
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
-        parser.error("set %s=1 to launch Aero on a private Xvfb" % OPT_IN_ENV)
+        parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
     for tool in ("magick", "import", "tesseract"):
         if not shutil.which(tool):
             parser.error("missing %s on PATH" % tool)

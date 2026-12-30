@@ -30,7 +30,7 @@ fn save(store: &Store, previous: &Shortcuts, next: &Shortcuts) -> Result<()> {
     next.validate()?;
     ensure!(
         &load(store)? == previous,
-        "Shortcuts have changed on disk. Restart Aero to reload them."
+        "Shortcuts have changed on disk. Restart Looseleaf to reload them."
     );
     disk::atomic_write(&store.root().join(FILE), &serde_json::to_vec_pretty(next)?)?;
     Ok(())
@@ -42,7 +42,7 @@ pub(super) struct Recorder {
     error: Option<String>,
 }
 
-impl AeroApp {
+impl LooseleafApp {
     pub(super) fn load_shortcuts(&mut self, store: &Store, cx: &mut Context<Self>) {
         match load(store) {
             Ok(keys) => self.editor.update(cx, |editor, _| editor.shortcuts = keys),

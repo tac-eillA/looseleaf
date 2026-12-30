@@ -88,7 +88,7 @@ fn pi(message: &Wire<'_>, source: Source) -> Usage {
         ..Default::default()
     };
     // Pi initializes usage to zeros when streaming counters are unavailable.
-    // Aero's generated Local model definition also has no price schedule.
+    // Looseleaf's generated Local model definition also has no price schedule.
     if [usage.input, usage.output, usage.cached, usage.cache_write]
         .iter()
         .all(|n| n.unwrap_or(0) == 0)

@@ -23,11 +23,12 @@ use super::{
 use crate::private_temp::private_tempdir;
 
 const TIMEOUT: Duration = Duration::from_secs(12);
-const CLI_ENV: &str = "AERO_CLAUDE_CLI";
+const CLI_ENV: &str = "LOOSELEAF_CLAUDE_CLI";
 
 fn program() -> Result<PathBuf> {
-    host::resolve_cli(CLI_ENV, "claude")
-        .context("Install Claude Code or point AERO_CLAUDE_CLI at its absolute executable path")
+    host::resolve_cli(CLI_ENV, "claude").context(
+        "Install Claude Code or point LOOSELEAF_CLAUDE_CLI at its absolute executable path",
+    )
 }
 
 fn command(program: &Path, args: &[String], cwd: &Path) -> Result<Command> {
@@ -99,7 +100,7 @@ pub(super) fn discover(cancel: Option<&CancellationHandle>) -> Result<Vec<Model>
 }
 
 fn discover_with(program: &Path, cancel: Option<&CancellationHandle>) -> Result<Vec<Model>> {
-    let cwd = private_tempdir("aero-claude-")?;
+    let cwd = private_tempdir("looseleaf-claude-")?;
     let auth = command(
         program,
         &[
@@ -229,7 +230,7 @@ fn run_with(program: &Path, request: &Request, ctx: &RunContext, mode: RunMode) 
     }
     let empty = mode
         .is_proposal()
-        .then(|| private_tempdir("aero-claude-"))
+        .then(|| private_tempdir("looseleaf-claude-"))
         .transpose()?;
     let cwd = empty
         .as_ref()
@@ -443,9 +444,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the installed Claude Code CLI and AERO_CLAUDE_E2E=1"]
+    #[ignore = "requires the installed Claude Code CLI and LOOSELEAF_CLAUDE_E2E=1"]
     fn installed_claude_accepts_each_command_plan_offline() {
-        assert_eq!(std::env::var("AERO_CLAUDE_E2E").as_deref(), Ok("1"));
+        assert_eq!(std::env::var("LOOSELEAF_CLAUDE_E2E").as_deref(), Ok("1"));
         let root = tempfile::tempdir().unwrap();
         let cli = program().unwrap();
         for mode in [

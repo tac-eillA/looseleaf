@@ -1,4 +1,4 @@
-//! Model and provider picker for aero.
+//! Model and provider picker for Looseleaf.
 //!
 //! [`Picker`] is a self-contained GPUI entity that can be dropped into any
 //! container. It discovers models on GPUI's background executor (never on the
@@ -26,7 +26,7 @@ use gpui_component::{
     v_flex,
 };
 
-use aero::design::{self as d, rgb};
+use looseleaf::design::{self as d, rgb};
 
 use crate::agent::{self, LocalConfig, Model, Source};
 use crate::icons::{UiIcon, icon};
@@ -2464,10 +2464,10 @@ mod tests {
 
     fn synthetic_lookup(name: &str) -> Option<std::ffi::OsString> {
         match name {
-            "AERO_TEST_DEFINED_KEY" | "OPENAI_API_KEY" | "NEW_KEY" | "API_KEY" => {
+            "LOOSELEAF_TEST_DEFINED_KEY" | "OPENAI_API_KEY" | "NEW_KEY" | "API_KEY" => {
                 Some(std::ffi::OsString::from("synthetic-nonblank-value"))
             }
-            "AERO_TEST_BLANK_KEY" => Some(std::ffi::OsString::from("   ")),
+            "LOOSELEAF_TEST_BLANK_KEY" => Some(std::ffi::OsString::from("   ")),
             _ => None,
         }
     }
@@ -2568,15 +2568,15 @@ mod tests {
     #[test]
     fn key_env_requires_defined_nonblank_env_for_new_input_without_echo() {
         assert_eq!(
-            validate_key_env_with("AERO_TEST_DEFINED_KEY", "", synthetic_lookup),
-            Ok("AERO_TEST_DEFINED_KEY".to_string())
+            validate_key_env_with("LOOSELEAF_TEST_DEFINED_KEY", "", synthetic_lookup),
+            Ok("LOOSELEAF_TEST_DEFINED_KEY".to_string())
         );
         assert_eq!(
             validate_key_env_with("   ", "", synthetic_lookup),
             Ok(String::new())
         );
 
-        for input in ["AERO_TEST_MISSING_KEY", "AERO_TEST_BLANK_KEY"] {
+        for input in ["LOOSELEAF_TEST_MISSING_KEY", "LOOSELEAF_TEST_BLANK_KEY"] {
             let error = validate_key_env_with(input, "", synthetic_lookup)
                 .expect_err("new input must name a defined nonblank env var");
             assert!(!error.contains(input), "error echoed input: {error}");
@@ -2587,11 +2587,11 @@ mod tests {
         // An unchanged stored name is preserved when the env is absent later.
         assert_eq!(
             validate_key_env_with(
-                "AERO_TEST_STORED_KEY",
-                "AERO_TEST_STORED_KEY",
+                "LOOSELEAF_TEST_STORED_KEY",
+                "LOOSELEAF_TEST_STORED_KEY",
                 synthetic_lookup
             ),
-            Ok("AERO_TEST_STORED_KEY".to_string())
+            Ok("LOOSELEAF_TEST_STORED_KEY".to_string())
         );
         assert_eq!(
             validate_key_env_with("OPENAI_API_KEY", "OPENAI_API_KEY", |_| None),
@@ -2634,13 +2634,13 @@ mod tests {
         // absent in a later launch; a new undefined name is rejected.
         let stored = LocalCheck::with_lookup(
             "http://localhost:11434/v1",
-            "AERO_TEST_STORED_KEY",
-            "AERO_TEST_STORED_KEY",
+            "LOOSELEAF_TEST_STORED_KEY",
+            "LOOSELEAF_TEST_STORED_KEY",
             synthetic_lookup,
         );
         assert_eq!(
             stored.config().expect("stored name preserved").key_env,
-            "AERO_TEST_STORED_KEY"
+            "LOOSELEAF_TEST_STORED_KEY"
         );
         let pasted = LocalCheck::with_lookup(
             "http://localhost:11434/v1",

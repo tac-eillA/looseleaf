@@ -142,7 +142,7 @@ fn play(mut command: Command, text: &str, cancel: &AtomicBool) -> Result<()> {
         .context("Missing playback input")?;
     let data = text.as_bytes().to_vec();
     let write = thread::Builder::new()
-        .name("aero-playback-input".into())
+        .name("looseleaf-playback-input".into())
         .spawn(move || stdin.write_all(&data))?;
     let started = Instant::now();
     loop {
@@ -168,12 +168,12 @@ mod tests {
     #[test]
     fn vocabulary_uses_longest_phrases_and_never_rewrites_its_own_output() {
         let mut preferences = VoicePreferences {
-            vocabulary: "aero=Aero\naero graph=AeroGraph\nAeroGraph=other\nfoo=bar\n猫=cat".into(),
+            vocabulary: "looseleaf=Looseleaf\nlooseleaf graph=LooseleafGraph\nLooseleafGraph=other\nfoo=bar\n猫=cat".into(),
             ..Default::default()
         };
         assert_eq!(
-            preferences.correct("AERO graph! aero, aerofoil. caféfoo foo_2 foo 猫."),
-            "AeroGraph! Aero, aerofoil. caféfoo foo_2 bar cat."
+            preferences.correct("LOOSELEAF graph! looseleaf, looseleaflet. caféfoo foo_2 foo 猫."),
+            "LooseleafGraph! Looseleaf, looseleaflet. caféfoo foo_2 bar cat."
         );
         preferences.vocabulary = "x=".into();
         assert!(preferences.validate().is_err());

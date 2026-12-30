@@ -1,4 +1,4 @@
-//! Graph domain model for aero.
+//! Graph domain model for Looseleaf.
 //!
 //! A [`Graph`] is a directed acyclic graph of plain-text [`Node`]s (`Function`,
 //! `System`, or `Note`) with optional LuaJIT definitions on Functions,
@@ -3215,11 +3215,11 @@ fn format_transform_number(value: f64) -> String {
 fn unsupported_version_message(found: u64) -> String {
     if found > u64::from(GRAPH_SCHEMA_VERSION) {
         format!(
-            "graph schema version {found} is newer than supported version {GRAPH_SCHEMA_VERSION}; update aero or open a graph saved with a compatible version"
+            "graph schema version {found} is newer than supported version {GRAPH_SCHEMA_VERSION}; update Looseleaf or open a graph saved with a compatible version"
         )
     } else {
         format!(
-            "unsupported graph schema version {found}; aero supports version {GRAPH_SCHEMA_VERSION}"
+            "unsupported graph schema version {found}; Looseleaf supports version {GRAPH_SCHEMA_VERSION}"
         )
     }
 }
@@ -3497,7 +3497,7 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
-                "aero-graph-tests-{label}-{}-{}",
+                "looseleaf-graph-tests-{label}-{}-{}",
                 std::process::id(),
                 Uuid::new_v4()
             ));
@@ -4743,7 +4743,7 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("newer"), "{message}");
         assert!(message.contains("version 2"), "{message}");
-        assert!(message.contains("aero"), "{message}");
+        assert!(message.contains("Looseleaf"), "{message}");
 
         let mut older = base.clone();
         older["version"] = serde_json::json!(0);
@@ -5041,7 +5041,7 @@ mod tests {
     #[test]
     fn save_and_load_are_atomic_overwrite_safe_and_leave_only_the_target() {
         let temp = TempDir::new("save");
-        let target = temp.path().join("nested").join("project.aero.json");
+        let target = temp.path().join("nested").join("project.looseleaf.json");
 
         let mut graph = Graph::default();
         let function = graph
@@ -5062,7 +5062,7 @@ mod tests {
             .collect();
         assert_eq!(
             entries,
-            vec!["project.aero.json".to_string()],
+            vec!["project.looseleaf.json".to_string()],
             "no temp files left behind"
         );
 
@@ -5099,7 +5099,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(entries, vec!["project.aero.json".to_string()]);
+        assert_eq!(entries, vec!["project.looseleaf.json".to_string()]);
         let reloaded = Graph::load_from_path(&target).unwrap();
         assert_eq!(reloaded, changed);
         assert_eq!(reloaded.images().len(), 0);
