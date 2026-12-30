@@ -3994,52 +3994,182 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "block2",
+ "chrono",
+ "dirs 7.0.0",
+ "dunce",
+ "gpui",
+ "gpui-component",
+ "image",
+ "libc",
+ "looseleaf-agents",
+ "looseleaf-automation",
+ "looseleaf-domain",
+ "looseleaf-editor",
+ "looseleaf-runtime",
+ "looseleaf-storage",
+ "looseleaf-workflow",
+ "mlua",
+ "rfd",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+ "url",
+ "uuid",
+ "xattr",
+ "zeroize",
+]
+
+[[package]]
+name = "looseleaf-agents"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
  "cap-fs-ext",
  "cap-std",
  "chrono",
- "cpal",
- "csv",
  "dirs 7.0.0",
  "dunce",
- "fontdb 0.23.0",
- "gpui",
- "gpui-component",
- "gpui-component-assets",
  "image",
  "libc",
- "mlua",
+ "looseleaf-domain",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "looseleaf-automation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "chrono",
+ "csv",
+ "image",
+ "libc",
+ "looseleaf-domain",
+ "looseleaf-runtime",
  "notify-rust",
- "objc2",
- "objc2-app-kit",
  "open",
- "raw-window-handle",
- "rfd",
  "roxmltree 0.21.3",
- "rubato",
  "rusqlite",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "subtle",
  "tempfile",
- "tiny-skia",
- "transcribe-cpp",
  "tray-icon",
- "ttf-parser 0.25.1",
  "ureq",
  "url",
+ "uuid",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "looseleaf-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "dunce",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "looseleaf-editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "block2",
+ "fontdb 0.23.0",
+ "gpui",
+ "gpui-component",
+ "gpui-component-assets",
+ "image",
+ "looseleaf-domain",
+ "looseleaf-runtime",
+ "looseleaf-storage",
+ "objc2",
+ "objc2-app-kit",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tiny-skia",
+ "ttf-parser 0.25.1",
  "uuid",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols 0.31.2",
  "windows 0.61.3",
- "windows-sys 0.61.2",
  "x11rb",
- "xattr",
- "zbus",
+]
+
+[[package]]
+name = "looseleaf-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "looseleaf-domain",
+ "mlua",
+ "roxmltree 0.21.3",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
  "zeroize",
+]
+
+[[package]]
+name = "looseleaf-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cpal",
+ "dirs 7.0.0",
+ "image",
+ "libc",
+ "looseleaf-agents",
+ "looseleaf-domain",
+ "looseleaf-runtime",
+ "rubato",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "transcribe-cpp",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "looseleaf-workflow"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "looseleaf-domain",
+ "uuid",
 ]
 
 [[package]]

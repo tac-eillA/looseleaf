@@ -46,10 +46,10 @@ use looseleaf::design::{self as d, rgb};
 use looseleaf::workflow::{self, Prepared};
 
 use crate::agent::{Access, Model, Source};
-use crate::app::EscapeShortcut;
 use crate::graph::{Graph, NodeId, NodeKind};
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
+use looseleaf_editor::EscapeShortcut;
 
 /// Width of the facts + inputs column at wide sizes.
 const LEFT_COLUMN_W: f32 = 328.;

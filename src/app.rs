@@ -32,7 +32,8 @@ mod setup;
 mod state;
 mod supervision;
 mod transition;
-mod ui;
+use looseleaf_editor::EscapeShortcut;
+use looseleaf_editor::ui;
 mod workspace;
 pub(crate) use ui::elide_text;
 mod updates;
@@ -270,16 +271,9 @@ actions!(
         NewChatShortcut,
         BuildGraphShortcut,
         OpenGraphShortcut,
-        SaveGraphAsShortcut,
-        EscapeShortcut
+        SaveGraphAsShortcut
     ]
 );
-
-/// Install the Looseleaf palette into the gpui-component theme used by inputs and
-/// any component dialogs.
-pub fn init_theme(cx: &mut App) {
-    ui::apply_component_theme(cx);
-}
 
 /// Global keyboard shortcuts. Inputs keep their own context bindings, so
 /// Ctrl+Enter in the composer is routed through the input action instead.

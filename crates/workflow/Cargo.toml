@@ -1,0 +1,13 @@
+[package]
+name = "looseleaf-workflow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+looseleaf-domain.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+uuid.workspace = true

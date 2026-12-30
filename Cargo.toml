@@ -1,11 +1,29 @@
 [package]
 name = "looseleaf"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Looseleaf - a desktop canvas for sketching ideas, planning projects and working with agents"
 publish = false
 
-[dependencies]
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor/gpui", "vendor/xattr"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+looseleaf-domain = { path = "crates/domain" }
+looseleaf-workflow = { path = "crates/workflow" }
+looseleaf-agents = { path = "crates/agents" }
+looseleaf-runtime = { path = "crates/runtime" }
+looseleaf-automation = { path = "crates/automation" }
+looseleaf-storage = { path = "crates/storage" }
+looseleaf-editor = { path = "crates/editor" }
+
 gpui = "0.2.2"
 gpui-component = "0.5.1"
 gpui-component-assets = "0.5.1"
@@ -45,59 +63,41 @@ mlua = { version = "0.11", default-features = false, features = ["luajit", "vend
 # enabled by the wrapper on Apple targets. Linux adds Vulkan with CPU fallback.
 transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e" }
 
-# Native Wayland tablet-v2 pressure on Linux. GPUI 0.2.2 ignores tablet-v2,
-# so the adapter attaches a guest backend to GPUI's existing wl_display.
-# All four crates are already transitive dependencies of gpui; these entries
-# pin the same versions/features for direct use only on Linux targets.
+[dependencies]
+looseleaf-domain.workspace = true
+looseleaf-workflow.workspace = true
+looseleaf-agents.workspace = true
+looseleaf-runtime.workspace = true
+looseleaf-automation.workspace = true
+looseleaf-storage.workspace = true
+looseleaf-editor.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+dunce.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+image.workspace = true
+rfd.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+ureq.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.19.0"
 xattr = "0.2.3"
-transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e", features = ["vulkan"] }
-raw-window-handle = "0.6"
-wayland-client = { version = "0.31", features = ["system", "dlopen"] }
-wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
-wayland-protocols = { version = "0.31.2", features = ["client", "unstable"] }
-# Native X11/XWayland pen pressure (src/tablet/x11.rs). Already a transitive
-# dependency of gpui; the direct entry enables the XInput2 protocol bindings.
-x11rb = { version = "0.13", features = ["xinput"] }
 
-# Native microphone capture on macOS (CoreAudio) and Windows (WASAPI).
-# Linux keeps the external pw-record / parec / arecord backends and does not
-# link ALSA.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-cpal = "0.18.2"
-tray-icon = { version = "0.21", default-features = false }
-notify-rust = { version = "4", default-features = false }
-
-# Native pen pressure on Windows/macOS (src/tablet/windows.rs, macos.rs).
-# These crates/versions are already transitive dependencies of gpui/rfd in
-# Cargo.lock; the entries only make them directly usable on those targets.
-[target.'cfg(target_os = "windows")'.dependencies]
-raw-window-handle = "0.6"
-windows = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_UI_Input",
-    "Win32_UI_Input_Pointer",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-raw-window-handle = "0.6"
-block2 = "0.6"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "block2"] }
+[dev-dependencies]
+base64.workspace = true
+mlua.workspace = true
 
 [profile.dev]
 debug = 0

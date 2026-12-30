@@ -23,7 +23,7 @@ pkgs.mkShell {
     clang
     perl
 
-    # Local speech-to-text (CPU) used by src/speech.rs.
+    # Local speech-to-text (CPU) used by crates/storage/src/speech.rs.
     whisper-cpp
   ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-headers vulkan-loader shaderc ] ++ speechTestTools;
 
@@ -33,7 +33,7 @@ pkgs.mkShell {
     export LOOSELEAF_TEST_PYTHON3="''${LOOSELEAF_TEST_PYTHON3:-${pkgs.python3}/bin/python3}"
   '';
 
-  # Captured at compile time by src/speech.rs so the GUI app can still find
+  # Captured at compile time by crates/storage/src/speech.rs so the GUI app can still find
   # whisper-cli when launched outside nix-shell (where PATH is minimal).
   LOOSELEAF_WHISPER_CLI_BUILD = "${pkgs.whisper-cpp}/bin/whisper-cli";
 }

@@ -8,22 +8,17 @@ use std::time::{Duration, Instant};
 
 use looseleaf::{agent, design, disk, graph, icons, store};
 
+use looseleaf_automation::automation;
+use looseleaf_editor::{editor, rail, skin, tablet};
+use looseleaf_runtime::{execution, lifecycle, reading};
 mod action_panel;
 mod app;
-mod automation;
 mod dictate;
-mod editor;
-mod execution;
-mod lifecycle;
 mod model_registry;
 mod node_generation;
 mod picker;
-mod rail;
-mod reading;
 mod routing;
 mod selection;
-mod skin;
-mod tablet;
 
 use gpui::*;
 use gpui_component::Root;

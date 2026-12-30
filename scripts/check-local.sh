@@ -11,7 +11,8 @@ if [ "${LOOSELEAF_NO_NIX-${AERO_NO_NIX:-0}}" != "1" ] && [ -z "${IN_NIX_SHELL:-}
   exec nix-shell --run 'LOOSELEAF_NO_NIX=1 sh scripts/check-local.sh'
 fi
 
-cargo check --locked --all-targets
+cargo check --workspace --locked --all-targets
+sh scripts/check-headless.sh
 cargo build --release --locked
-cargo test --locked
+cargo test --workspace --locked
 python3 -m unittest discover -s tests/native_ui
