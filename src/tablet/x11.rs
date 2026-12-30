@@ -1437,10 +1437,12 @@ mod imp {
         /// reparent windows, does not use decoy windows, and does not inject
         /// fake XTEST input; it is not a real-pen test.
         #[test]
+        #[ignore = "requires a private X11 display and LOOSELEAF_TABLET_X11_LIVE_TEST=1"]
         fn live_x11_hook_installs_refcounts_and_tears_down_immediately() {
-            if std::env::var_os("LOOSELEAF_TABLET_X11_LIVE_TEST").is_none() {
-                return;
-            }
+            assert_eq!(
+                std::env::var("LOOSELEAF_TABLET_X11_LIVE_TEST").as_deref(),
+                Ok("1")
+            );
             assert_eq!(current_pressure(), None);
             assert!(!is_eraser());
             assert!(!is_installed());

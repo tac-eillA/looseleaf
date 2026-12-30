@@ -2446,6 +2446,16 @@ fn run_whisper_cli(
 // Tests (no network; synthetic scripts and data only)
 // ---------------------------------------------------------------------------
 
+// Use the synthetic note-taking phrase from tests/speech_graph.rs. Allow
+// punctuation, capitalization and "note-taking"/"note taking" differences.
+#[cfg(test)]
+fn assert_workflow_transcript(text: &str) {
+    let lower = text.to_ascii_lowercase();
+    for keyword in ["note", "editor", "save", "search"] {
+        assert!(lower.contains(keyword), "expected {keyword:?} in {text:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3490,20 +3500,15 @@ mod tests {
 
     // ----- subprocess runner: output, errors, cancellation, timeout, cleanup -----
 
-    /// On Linux, confirm a killed child is gone (reaped before returning).
     #[cfg(unix)]
     fn assert_process_exited(pid: &str) {
-        #[cfg(target_os = "linux")]
-        {
-            let proc_path = PathBuf::from(format!("/proc/{}", pid.trim()));
-            assert!(
-                !proc_path.exists(),
-                "whisper-cli process {} is still running",
-                pid.trim()
-            );
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = pid;
+        let pid = pid.trim().parse::<libc::pid_t>().unwrap();
+        assert!(pid > 0);
+        // SAFETY: signal zero only queries whether the process still exists.
+        let status = unsafe { libc::kill(pid, 0) };
+        let error = io::Error::last_os_error();
+        assert_eq!(status, -1, "whisper-cli process {pid} is still running");
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH), "{error}");
     }
 
     #[cfg(unix)]
@@ -3768,9 +3773,8 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("timed out"), "{msg}");
         assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
-        if let Ok(pid) = fs::read_to_string(&pid_file) {
-            assert_process_exited(&pid);
-        }
+        let pid = fs::read_to_string(&pid_file).expect("timed-out CLI never started");
+        assert_process_exited(&pid);
         assert_eq!(
             fs::read_dir(&temp_root).unwrap().count(),
             0,
@@ -4187,7 +4191,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires whisper-cli, the provisioned model, and LOOSELEAF_STT_TEST_WAV pointing at a synthetic 16 kHz mono WAV"]
+    #[ignore = "requires whisper-cli, the provisioned model, and LOOSELEAF_STT_TEST_WAV with the speech_graph workflow phrase"]
     fn transcribe_real_synthetic_wav() {
         let wav = env::var("LOOSELEAF_STT_TEST_WAV")
             .expect("set LOOSELEAF_STT_TEST_WAV to a 16 kHz mono s16le WAV file");
@@ -4197,6 +4201,6 @@ mod tests {
         println!("status={}", status().unwrap());
         let text = transcribe(Path::new(&wav), &cancel).unwrap();
         println!("transcript={text}");
-        assert!(!text.trim().is_empty());
+        assert_workflow_transcript(&text);
     }
 }

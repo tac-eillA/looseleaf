@@ -41,6 +41,19 @@ Build Tools, the Windows 11 SDK, CMake, and NASM.
 
 </details>
 
+## Run the checks
+
+Run `sh scripts/check-local.sh` for the locked Rust checks, release build,
+tests and display-free UI assertions. The assertions use Python 3 with
+Pillow (`python3-pil` on Ubuntu, included in the Nix shell). Select
+**Run the Linux desktop suites** when dispatching CI to exercise the
+seven native UI runners and X11 hook on private virtual displays.
+
+The opt-in speech tests use a 16 kHz mono PCM16 WAV of the note-taking
+phrase in [the speech-to-graph test](tests/speech_graph.rs). Set
+`LOOSELEAF_NATIVE_SPEECH_WAV` for a local GGUF model or
+`LOOSELEAF_STT_TEST_WAV` for the Whisper CLI test.
+
 ## Start a canvas
 
 Press **B** to draw, **V** to select, and **Space** to open the tool wheel.

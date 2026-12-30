@@ -184,10 +184,10 @@ def main():
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
         parser.error("set %s=1 for a private Xvfb session" % OPT_IN_ENV)
-    for tool in ("magick", "import", "tesseract", "xclip", "git"):
+    for tool in ("xclip", "git"):
         if not shutil.which(tool):
             parser.error("missing %s on PATH" % tool)
-    runner = SupervisionSmoke(require_preflight(args.binary), args.artifacts, False)
+    runner = SupervisionSmoke(require_preflight(args.binary, ocr=True), args.artifacts, False)
     try:
         runner.run_supervision()
     except SmokeFailure as failure:

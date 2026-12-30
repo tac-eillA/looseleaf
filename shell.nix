@@ -5,7 +5,6 @@ let
   # so normal development shells do not pull in audio/video machinery.
   speechTestTools =
     if builtins.getEnv "LOOSELEAF_SPEECH_GRAPH_E2E" != "" then [
-      pkgs.python3
       pkgs.ffmpeg-headless
       pkgs.espeak-ng
     ] else [];
@@ -13,6 +12,7 @@ in
 pkgs.mkShell {
   packages = with pkgs; [
     pkg-config
+    (python3.withPackages (ps: [ ps.pillow ]))
 
     # Native libraries linked by gpui on Linux.
     freetype          # freetype-sys / zed-font-kit
@@ -26,6 +26,12 @@ pkgs.mkShell {
     # Local speech-to-text (CPU) used by src/speech.rs.
     whisper-cpp
   ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-headers vulkan-loader shaderc ] ++ speechTestTools;
+
+  # The speech-to-graph fixture checks Pi's exact environment. Use the plain
+  # interpreter there because the Pillow wrapper adds PYTHONNOUSERSITE.
+  shellHook = ''
+    export LOOSELEAF_TEST_PYTHON3="''${LOOSELEAF_TEST_PYTHON3:-${pkgs.python3}/bin/python3}"
+  '';
 
   # Captured at compile time by src/speech.rs so the GUI app can still find
   # whisper-cli when launched outside nix-shell (where PATH is minimal).

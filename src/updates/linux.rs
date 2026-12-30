@@ -333,19 +333,33 @@ mod tests {
         if machine().is_none() {
             return;
         }
-        let (mut bytes, mut package) = artifact();
+        let (bytes, package) = artifact();
+        assert!(stage(&bytes[..], &package).is_ok());
         assert!(stage(&bytes[..bytes.len() - 1], &package).is_err());
-        bytes.push(5);
-        assert!(stage(&bytes[..], &package).is_err());
-        bytes.pop();
-        bytes[256] ^= 1;
-        assert!(stage(&bytes[..], &package).is_err());
-        bytes[18] ^= 1;
-        package.digest = format!("{:x}", Sha256::digest(&bytes));
-        assert!(stage(&bytes[..], &package).is_err());
-        bytes[0] = 0;
-        package.digest = format!("{:x}", Sha256::digest(&bytes));
-        assert!(stage(&bytes[..], &package).is_err());
+        let mut extra = bytes.clone();
+        extra.push(5);
+        assert!(stage(&extra[..], &package).is_err());
+        let mut tampered = bytes;
+        tampered[256] ^= 1;
+        assert!(stage(&tampered[..], &package).is_err());
+
+        // Each header must independently fail with the correct size and digest.
+        for (offset, field) in [
+            (0, "magic"),
+            (4, "class"),
+            (5, "endianness"),
+            (6, "version"),
+            (16, "type"),
+            (18, "machine"),
+        ] {
+            let (mut bytes, mut package) = artifact();
+            bytes[offset] = 0;
+            package.digest = format!("{:x}", Sha256::digest(&bytes));
+            assert!(
+                stage(&bytes[..], &package).is_err(),
+                "accepted wrong ELF {field}"
+            );
+        }
     }
 
     fn fixture() -> (tempfile::TempDir, PathBuf, fs::Metadata) {

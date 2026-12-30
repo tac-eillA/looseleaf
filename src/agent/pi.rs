@@ -910,6 +910,16 @@ fn http_get_text<C: CancellationSource + ?Sized>(
     timeout: Duration,
     cancel: Option<&C>,
 ) -> Result<(u16, String), String> {
+    http_get_text_using(url, bearer, timeout, cancel, std::sync::Arc::default())
+}
+
+fn http_get_text_using<C: CancellationSource + ?Sized>(
+    url: &str,
+    bearer: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&C>,
+    control: std::sync::Arc<LocalProbeControl>,
+) -> Result<(u16, String), String> {
     let cancel = cancel.map(CancellationSource::cancellation_handle);
     if cancel
         .as_ref()
@@ -921,7 +931,6 @@ fn http_get_text<C: CancellationSource + ?Sized>(
     let permit = acquire_local_probe_permit(cancel.as_ref(), deadline, timeout)?;
     let url = url.to_string();
     let bearer = bearer.map(str::to_string);
-    let control = std::sync::Arc::new(LocalProbeControl::default());
     let worker_control = std::sync::Arc::clone(&control);
     let worker_cancel = cancel.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);

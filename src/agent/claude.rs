@@ -449,15 +449,22 @@ mod tests {
         assert_eq!(std::env::var("LOOSELEAF_CLAUDE_E2E").as_deref(), Ok("1"));
         let root = tempfile::tempdir().unwrap();
         let cli = program().unwrap();
+        let run = |args: &[String]| {
+            crate::agent::isolated_cli(command(&cli, args, root.path()).unwrap(), root.path())
+        };
+        let help = run(&["--help".into()]).unwrap();
+        assert!(help.contains("--permission-mode") && help.contains("--tools"));
         for mode in [
             RunMode::Access(Access::Ask),
             RunMode::Access(Access::Build),
             RunMode::Proposal,
         ] {
-            let args = arguments(mode, "sonnet").unwrap();
-            let command = command(&cli, &args, root.path()).unwrap();
-            let help = crate::agent::isolated_help(command, root.path());
-            assert!(help.contains("--permission-mode") && help.contains("--tools"));
+            // Empty stream-json stdin ends startup without a user turn.
+            let mut args = arguments(mode, "sonnet").unwrap();
+            run(&args).expect("valid Claude plan should accept EOF");
+            args.push("--looseleaf-invalid-option".into());
+            let error = run(&args).unwrap_err().to_string();
+            assert!(error.contains("looseleaf-invalid-option"), "{error}");
         }
     }
 

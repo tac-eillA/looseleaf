@@ -2033,25 +2033,17 @@ fn cancelled_local_http_handle_refuses_late_request() {
     );
 }
 
-#[cfg(target_os = "linux")]
-fn active_local_probe_threads() -> usize {
-    let entries = match fs::read_dir("/proc/self/task") {
-        Ok(entries) => entries,
-        Err(_) => return 0,
-    };
-    entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            fs::read_to_string(entry.path().join("comm"))
-                .map(|name| name.trim() == LOCAL_PROBE_THREAD)
-                .unwrap_or(false)
-        })
-        .count()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn active_local_probe_threads() -> usize {
-    0
+// Each probe owns its own control. After the caller returns, only a still
+// running worker can retain it. Observe that lifetime even without procfs.
+fn assert_probe_released(probe: std::sync::Weak<LocalProbeControl>) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while probe.upgrade().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "local probe worker still holds its control"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn spawn_hanging_loopback_server(
@@ -2093,24 +2085,30 @@ fn spawn_hanging_loopback_server(
 
 #[test]
 fn repeated_cancelled_local_probes_close_connections_and_bound_workers() {
-    let baseline = active_local_probe_threads();
     let (addr, accepted_rx, closed_rx, server) = spawn_hanging_loopback_server(5);
     let url = format!("http://{addr}/v1/models");
     for _ in 0..5 {
         let cancel = CancellationHandle::new();
         let worker_cancel = cancel.clone();
         let worker_url = url.clone();
+        let control = std::sync::Arc::default();
+        let probe = std::sync::Arc::downgrade(&control);
         let handle = thread::spawn(move || {
-            http_get_text(
+            http_get_text_using(
                 &worker_url,
                 None,
                 Duration::from_secs(5),
                 Some(&worker_cancel),
+                control,
             )
         });
         accepted_rx
             .recv_timeout(Duration::from_secs(3))
             .expect("hanging local probe did not connect");
+        assert!(
+            probe.strong_count() >= 2,
+            "caller and worker must share the control"
+        );
         let cancel_at = Instant::now();
         cancel.cancel();
         let result = handle.join().expect("local probe thread panicked");
@@ -2123,28 +2121,27 @@ fn repeated_cancelled_local_probes_close_connections_and_bound_workers() {
         closed_rx
             .recv_timeout(Duration::from_millis(500))
             .expect("cancelled probe did not close its local connection");
+        assert_probe_released(probe);
     }
     server.join().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while active_local_probe_threads() > baseline && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        active_local_probe_threads() <= baseline,
-        "cancelled local probe workers lingered: {} active (baseline {baseline})",
-        active_local_probe_threads()
-    );
 }
 
 #[test]
 fn timed_out_local_probe_closes_connection_and_bounds_workers() {
-    let baseline = active_local_probe_threads();
     let (addr, accepted_rx, closed_rx, server) = spawn_hanging_loopback_server(1);
     let url = format!("http://{addr}/v1/models");
     let cancel = CancellationHandle::new();
+    let control = std::sync::Arc::default();
+    let probe = std::sync::Arc::downgrade(&control);
     let started = Instant::now();
-    let error = http_get_text(&url, None, Duration::from_millis(200), Some(&cancel))
-        .expect_err("hanging local probe must time out");
+    let error = http_get_text_using(
+        &url,
+        None,
+        Duration::from_millis(200),
+        Some(&cancel),
+        control,
+    )
+    .expect_err("hanging local probe must time out");
     let elapsed = started.elapsed();
     assert!(error.contains("timed out"), "unexpected error: {error}");
     assert!(
@@ -2158,13 +2155,5 @@ fn timed_out_local_probe_closes_connection_and_bounds_workers() {
         .recv_timeout(Duration::from_millis(500))
         .expect("timed out probe did not close its local connection");
     server.join().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while active_local_probe_threads() > baseline && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        active_local_probe_threads() <= baseline,
-        "timed out local probe workers lingered: {} active (baseline {baseline})",
-        active_local_probe_threads()
-    );
+    assert_probe_released(probe);
 }

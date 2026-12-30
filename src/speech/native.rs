@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a local model and LOOSELEAF_NATIVE_SPEECH_WAV"]
+    #[ignore = "requires a local model and LOOSELEAF_NATIVE_SPEECH_WAV with the speech_graph workflow phrase"]
     fn native_model_recognizes_local_speech() {
         let path = PathBuf::from(env::var_os("LOOSELEAF_NATIVE_SPEECH_WAV").unwrap());
         let settings = SpeechSettings {
@@ -663,7 +663,7 @@ mod tests {
         eprintln!("{}", settings.prepare(&cancel).unwrap());
         let batch = settings.transcribe(&path, &cancel).unwrap();
         eprintln!("Batch: {batch}");
-        assert!(!batch.is_empty());
+        assert_workflow_transcript(&batch);
         if settings.model == SpeechModel::Parakeet {
             let info = validate_wav(&path).unwrap();
             let mut file = File::open(&path).unwrap();
@@ -681,8 +681,13 @@ mod tests {
                 })
                 .unwrap();
             eprintln!("{} previews, final: {text}", updates.len());
-            assert!(updates.iter().any(|text| !text.trim().is_empty()));
-            assert!(!text.is_empty());
+            assert!(
+                updates
+                    .iter()
+                    .any(|text| text.to_ascii_lowercase().contains("note")),
+                "no note-taking preview: {updates:?}"
+            );
+            assert_workflow_transcript(&text);
         }
     }
 }

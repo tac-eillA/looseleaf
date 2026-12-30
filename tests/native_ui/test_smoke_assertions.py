@@ -9,12 +9,15 @@ credential, tool-flag and attachment states instead of silently passing.
 
 import copy
 import hashlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -58,29 +61,31 @@ class SmokeAssertionTests(unittest.TestCase):
 
         self.cwd = self.runner.tmp / "job"
         self.cwd.mkdir()
-        # Matches the native capture crop for CAPTURE_RECT (240x110 screen px):
-        # at the standard 1320x860 viewport with 79% zoom that region spans
-        # about 304x139 world units, rasterized at the fixed 2 px per world
-        # unit capture scale (not a 2x scale on the drag's screen pixels).
-        width, height = 606, 278
-        self.png = self.make_png(width, height)
+        self.png = self.make_png()
         self.source = self.runner.tmp / "capture.png"
         self.saved = self.runner.artifacts / "received-images" / "capture.png"
         self.source.write_bytes(self.png)
         self.saved.write_bytes(self.png)
         self.record = self.make_record()
 
-    def make_png(self, width, height):
-        return (
-            b"\x89PNG\r\n\x1a\n"
-            + b"\x00\x00\x00\rIHDR"
-            + width.to_bytes(4, "big")
-            + height.to_bytes(4, "big")
-            + b"\x00" * 20
-        )
+    def make_png(self, width=480, height=220, *, ink=True, offset=0, extra=False):
+        # Draw a real crop at an arbitrary uniform scale. Coordinates are
+        # relative to the marquee, independent of the renderer's zoom.
+        image = Image.new("RGB", (width, height), "white")
+        draw = ImageDraw.Draw(image)
+        if ink:
+            draw.line([(80 + offset, 100), (240 + offset, 100), (300 + offset, 140)],
+                      fill="black", width=12)
+        if extra:
+            draw.line([(445, 20), (445, 190)], fill="black", width=12)
+        data = io.BytesIO()
+        image.save(data, "PNG")
+        return data.getvalue()
 
     def set_attachment_png(self, records, width, height):
-        png = self.make_png(width, height)
+        self.set_attachment_bytes(records, self.make_png(width, height))
+
+    def set_attachment_bytes(self, records, png):
         self.source.write_bytes(png)
         self.saved.write_bytes(png)
         attachment = records[0]["attachments"][0]
@@ -389,13 +394,24 @@ class SmokeAssertionTests(unittest.TestCase):
         bad_hash[0]["attachments"][0]["sha256"] = "0" * 64
         self.assert_rejected(bad_hash, "sha256 mismatch")
 
-        not_png = self.records()
-        truncated = b"not a png"
-        self.source.write_bytes(truncated)
-        self.saved.write_bytes(truncated)
-        not_png[0]["attachments"][0]["bytes"] = len(truncated)
-        not_png[0]["attachments"][0]["sha256"] = hashlib.sha256(truncated).hexdigest()
-        self.assert_rejected(not_png, "not a PNG")
+        for data, reason in [(b"not a png", "not a PNG"), (self.png[:44], "invalid PNG"),
+                             (self.png[:-16], "invalid PNG")]:
+            with self.subTest(length=len(data)):
+                records = self.records()
+                self.set_attachment_bytes(records, data)
+                self.assert_rejected(records, reason)
+
+    def test_rejects_blank_displaced_and_overinclusive_crops(self):
+        for change, reason in [
+            (dict(ink=False), "missing expected ink"),
+            (dict(offset=70), "missing expected ink"),
+            (dict(extra=True), "unexpected ink"),
+        ]:
+            with self.subTest(change=change):
+                records = self.records()
+                self.set_attachment_bytes(records, self.make_png(**change))
+                self.assert_rejected(records, reason)
+
 
 
 if __name__ == "__main__":

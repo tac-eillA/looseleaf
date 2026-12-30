@@ -2594,18 +2594,9 @@ mod unix_process_tree_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn natural_leader_exit_kills_detached_setsid_descendant() {
-        let dir = tempdir().expect("tempdir");
-        let marker = dir.path().join("detached-survived");
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg(
-                r#"(setsid sh -c 'sleep 0.6; printf alive > "$1"; sleep 2' sh "$1" &) & sleep 0.1"#,
-            )
-            .arg("sh")
-            .arg(&marker)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let fixture = crate::agent::detached_tests::Detached::new();
+        let mut command = fixture.command("sleep 0.1", false);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = ManagedChild::spawn(command).expect("spawn tree");
         let started = Instant::now();
         let status = loop {
@@ -2622,15 +2613,13 @@ mod unix_process_tree_tests {
         };
         assert!(status.success(), "leader exit status: {status:?}");
         drop(child);
-        std::thread::sleep(Duration::from_millis(800));
-        assert!(
-            !marker.exists(),
-            "setsid descendant survived natural leader exit"
-        );
+        fixture.assert_killed();
     }
 }
 
-#[cfg(all(test, windows))]
+// Exercise the libtest helper invocations on every host. Only the job object
+// and cmd.exe assertions need Windows.
+#[cfg(test)]
 mod windows_tests {
     use super::*;
     use std::time::{Duration, Instant};
@@ -2653,11 +2642,28 @@ mod windows_tests {
         path.exists()
     }
 
-    /// Child-process mode used by the Windows batch-shim exact-argv fixtures:
-    /// write every argument after `--` to the file named by [`RECORD_ENV`].
-    /// Normal test runs do not set that variable and return immediately.
-    /// Child-process modes for the Windows job-object launch tests.
+    fn helper_args(name: &str) -> [String; 4] {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        [
+            "--ignored".into(),
+            "--exact".into(),
+            format!("{module}::{name}"),
+            "--nocapture".into(),
+        ]
+    }
+
+    fn helper(name: &str) -> Command {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(helper_args(name));
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
+
     #[test]
+    #[ignore = "child process for immediate-spawn containment tests"]
     fn immediate_spawn_helper() {
         if env::var_os(IMMEDIATE_CHILD_MODE_ENV).is_some() {
             let marker = PathBuf::from(
@@ -2667,19 +2673,13 @@ mod windows_tests {
             fs::write(marker, b"survived").expect("write immediate child marker");
             return;
         }
-        let Some(marker) = env::var_os(IMMEDIATE_PARENT_ENV) else {
-            return;
-        };
-        let marker = PathBuf::from(marker);
+        let marker =
+            PathBuf::from(env::var_os(IMMEDIATE_PARENT_ENV).expect("immediate parent marker env"));
         let done = PathBuf::from(
             env::var_os(IMMEDIATE_PARENT_DONE_ENV).expect("immediate parent done env"),
         );
-        let exe = env::current_exe().expect("current test executable");
-        let mut command = Command::new(exe);
+        let mut command = helper("immediate_spawn_helper");
         command
-            .arg("immediate_spawn_helper")
-            .arg("--exact")
-            .arg("--nocapture")
             .env(IMMEDIATE_CHILD_MODE_ENV, "1")
             .env(IMMEDIATE_CHILD_ENV, &marker);
         let child = command.spawn().expect("spawn immediate descendant");
@@ -2689,23 +2689,33 @@ mod windows_tests {
         fs::write(&done, b"spawned").expect("write parent done marker");
     }
 
+    fn immediate_parent(dir: &Path) -> Command {
+        let mut command = helper("immediate_spawn_helper");
+        command
+            .env(IMMEDIATE_PARENT_ENV, dir.join("survived.txt"))
+            .env(IMMEDIATE_PARENT_DONE_ENV, dir.join("spawned.txt"))
+            .current_dir(dir);
+        command
+    }
+
+    #[test]
+    fn unmanaged_immediate_descendant_writes_both_markers() {
+        let dir = tempdir().unwrap();
+        assert!(immediate_parent(dir.path()).status().unwrap().success());
+        assert!(dir.path().join("spawned.txt").is_file());
+        assert!(wait_for(
+            &dir.path().join("survived.txt"),
+            Duration::from_secs(5)
+        ));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn immediate_descendant_spawn_is_contained_before_parent_runs() {
         let dir = tempdir().unwrap();
         let survived = dir.path().join("survived.txt");
         let parent_done = dir.path().join("spawned.txt");
-        let exe = env::current_exe().unwrap();
-        let mut command = Command::new(exe);
-        command
-            .arg("immediate_spawn_helper")
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(IMMEDIATE_PARENT_ENV, &survived)
-            .env(IMMEDIATE_PARENT_DONE_ENV, &parent_done)
-            .current_dir(dir.path())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        let command = immediate_parent(dir.path());
         let mut child = ManagedChild::spawn(command).unwrap();
         let status = loop {
             match child.poll_exit().unwrap() {
@@ -2725,6 +2735,7 @@ mod windows_tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn managed_child_launch_and_cleanup_closes_handles() {
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
@@ -2741,16 +2752,8 @@ mod windows_tests {
             count
         }
 
-        let exe = env::current_exe().unwrap();
         let run_once = |terminate: bool| {
-            let mut command = Command::new(&exe);
-            command
-                .arg("argv_recorder_helper")
-                .arg("--exact")
-                .arg("--nocapture")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+            let command = helper("argv_recorder_helper");
             let mut child = ManagedChild::spawn(command).unwrap();
             if terminate {
                 let _ = child.terminate_and_reap().unwrap();
@@ -2773,6 +2776,7 @@ mod windows_tests {
     }
 
     #[test]
+    #[ignore = "child process for batch argument recording"]
     fn argv_recorder_helper() {
         let Some(output) = env::var_os(RECORD_ENV) else {
             return;
@@ -2805,6 +2809,32 @@ mod windows_tests {
         args
     }
 
+    #[test]
+    fn recorder_runs_alone_with_empty_trailing_argument() {
+        let dir = tempdir().unwrap();
+        let output = dir.path().join("argv.bin");
+        // An empty substring filter would match the entire harness.
+        let mut command = helper("argv_recorder_helper");
+        command
+            .env(RECORD_ENV, &output)
+            .args(["--", "--config", "a=b", ""]);
+        let result = command
+            .stdout(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stdout)
+                .lines()
+                .any(|line| line == "running 1 test")
+        );
+        assert_eq!(
+            decode_recorded_args(&fs::read(output).unwrap()),
+            ["--config", "a=b", ""]
+        );
+    }
+
+    #[cfg(windows)]
     fn assert_batch_wrapper_preserves_exact_argv(wrapper: &str) {
         let dir = tempdir().unwrap();
         let shim_dir = dir.path().join("dir with space");
@@ -2824,12 +2854,13 @@ mod windows_tests {
             "trailing\\",
             "",
         ];
+        let recorder = helper_args("argv_recorder_helper").join(" ");
         let invocation = match wrapper {
             "npm" => format!(
-                "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\"{exe_text}\" argv_recorder_helper --nocapture -- %*\r\n"
+                "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\"{exe_text}\" {recorder} -- %*\r\n"
             ),
             "positional" => format!(
-                "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\"{exe_text}\" argv_recorder_helper --nocapture -- \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"\r\n"
+                "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\"{exe_text}\" {recorder} -- \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"\r\n"
             ),
             other => panic!("unknown batch wrapper fixture {other}"),
         };
@@ -2856,12 +2887,14 @@ mod windows_tests {
         assert_eq!(recorded, expected, "{wrapper} wrapper mangled exact argv");
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_batch_wrappers_preserve_exact_argv() {
         assert_batch_wrapper_preserves_exact_argv("npm");
         assert_batch_wrapper_preserves_exact_argv("positional");
     }
 
+    #[cfg(windows)]
     #[test]
     fn cmd_shim_arguments_are_quoted_and_cannot_inject_commands() {
         let dir = tempdir().unwrap();
@@ -2900,6 +2933,7 @@ mod windows_tests {
         assert!(recorded.contains("approval_policy"), "{recorded}");
     }
 
+    #[cfg(windows)]
     #[test]
     fn job_object_kills_descendant_tree_on_cancel_and_raii_drop() {
         let dir = tempdir().unwrap();

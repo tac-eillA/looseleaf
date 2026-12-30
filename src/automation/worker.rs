@@ -21,18 +21,54 @@ fn once() -> Result<()> {
         .lock()
         .take(MAX_REQUEST as u64 + 1)
         .read_to_end(&mut data)?;
+    let json = dispatch(&data, Operation::execute)?;
+    std::io::stdout().lock().write_all(json.as_bytes())?;
+    Ok(())
+}
+
+fn dispatch(
+    data: &[u8],
+    execute: impl FnOnce(&Operation, &Value, Option<&str>, &Path) -> Result<Value>,
+) -> Result<String> {
     ensure!(data.len() <= MAX_REQUEST);
     let (op, value, secret, root): (Operation, Value, Option<String>, PathBuf) =
-        serde_json::from_slice(&data)?;
+        serde_json::from_slice(data)?;
     let secret = secret.map(Zeroizing::new);
     let secret = secret.as_ref().map(|s| s.as_str());
     op.validate()?;
     ensure!(op.credential().is_some() == secret.is_some());
-    let result = op.execute(&value, secret, &root)?;
+    let result = execute(&op, &value, secret, &root)?;
     let json = serde_json::to_string(&result)?;
     ensure!(json.len() <= MAX_REPLY && !secret.is_some_and(|s| json.contains(s)));
-    std::io::stdout().lock().write_all(json.as_bytes())?;
-    Ok(())
+    Ok(json)
+}
+
+#[test]
+fn invalid_authority_is_rejected_before_dispatch() {
+    use serde_json::json;
+    let request = |op: Value, secret: Option<&str>| {
+        serde_json::to_vec(&(op, "public input", secret, Path::new("workspace"))).unwrap()
+    };
+    for data in [
+        request(json!({"op":"read_file", "path":"../outside.txt"}), None),
+        request(json!({"op":"format_json"}), Some("private-token")),
+        request(
+            json!({"op":"http_get", "url":"https://example.invalid", "credential":"private"}),
+            None,
+        ),
+    ] {
+        assert!(
+            dispatch(&data, |_, _, _, _| panic!(
+                "unauthorized operation reached execution"
+            ))
+            .is_err()
+        );
+    }
+    let valid = request(json!({"op":"format_json"}), None);
+    assert_eq!(
+        dispatch(&valid, |_, input, _, _| Ok(input.clone())).unwrap(),
+        r#""public input""#
+    );
 }
 
 pub fn main() -> i32 {

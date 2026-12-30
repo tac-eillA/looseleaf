@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import shutil
 import time
 import uuid
 
@@ -39,44 +38,6 @@ def two_adders():
 
 
 class DebuggerSmoke(SmokeRunner):
-    def scroll(self, x, y, direction, count):
-        self.move(x, y)
-        self.xdo("click", "--repeat", count, "--delay", 27, direction)
-        time.sleep(0.55)
-
-    def expect_screen(self, name, *phrases):
-        # The debugger deliberately does not write results to disk. Assert its
-        # actual labels and values without adding a test API to the application.
-        self.move(100, 320)
-        time.sleep(0.3)  # let any hover tip disappear before capturing labels
-        screenshot = self.artifacts / (name + ".png")
-        scaled = self.sandbox / "ocr.png"
-
-        def check():
-            self.tool_run(["import", "-window", str(self.win), str(screenshot)])
-            self.tool_run([
-                "magick", str(screenshot), "-resize", "300%", "-colorspace", "gray",
-                "-contrast-stretch", "1%x8%", str(scaled),
-            ])
-            # Sparse recognition can skip isolated lines and outlined buttons.
-            # Retry the same frame as a block without boosting the contrast.
-            readings = []
-            missing = list(phrases)
-            for mode in ("11", "6"):
-                if mode == "6":
-                    self.tool_run(["magick", str(screenshot), "-resize", "200%",
-                                   "-colorspace", "gray", str(scaled)])
-                result = self.tool_run(["tesseract", str(scaled), "stdout", "--psm", mode])
-                readings.append(result.stdout)
-                text = " ".join(result.stdout.lower().split())
-                missing = [s for s in missing if s.lower() not in text]
-                if not missing:
-                    break
-            (self.artifacts / (name + ".txt")).write_text("\n".join(readings))
-            return not missing, "missing %r in %s" % (missing, screenshot)
-
-        self.wait_for(name, check, timeout=7.0, interval=0.25)
-
     def run_debugger(self):
         self.build_fixture_env()
         self.start_xvfb()
@@ -138,10 +99,7 @@ def main():
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
         parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
-    for tool in ("magick", "import", "tesseract"):
-        if not shutil.which(tool):
-            parser.error("missing %s on PATH" % tool)
-    runner = DebuggerSmoke(require_preflight(args.binary), args.artifacts, False)
+    runner = DebuggerSmoke(require_preflight(args.binary, ocr=True), args.artifacts, False)
     try:
         runner.run_debugger()
     except SmokeFailure as failure:

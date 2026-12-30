@@ -177,10 +177,9 @@ def main():
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
         parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
-    for tool in ("magick", "import", "tesseract", "xclip"):
-        if not shutil.which(tool):
-            parser.error("missing %s on PATH" % tool)
-    runner = AutomationSmoke(require_preflight(args.binary), args.artifacts, False)
+    if not shutil.which("xclip"):
+        parser.error("missing xclip on PATH")
+    runner = AutomationSmoke(require_preflight(args.binary, ocr=True), args.artifacts, False)
     try:
         runner.run_automation()
     except SmokeFailure as failure:

@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      native_ui:
+        description: Run the Linux desktop suites on private Xvfb displays
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,9 +45,6 @@ jobs:
 
   native:
     name: ${{ matrix.name }}
-    # Scheduled runs only refresh the advisory audit above; push, pull_request
-    # and workflow_dispatch still run all four native builds and smoke gates.
-    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -90,13 +92,17 @@ jobs:
       #   libxkbcommon-dev, -x11-dev, xcb     -> xkbcommon crate's #[link] deps
       #     (libxcb1-dev + libxcb-xkb-dev cover libxkbcommon-x11's libxcb deps)
       #   build-essential, cmake, clang, perl -> aws-lc-sys (ureq -> rustls)
-      # libwayland-client, fontconfig, Vulkan, X11 and the portal are runtime
+      #   libvulkan-dev, glslc               -> transcribe.cpp Vulkan shaders
+      # libwayland-client, fontconfig, X11 and the portal are runtime
       # dependencies (loaded via dlopen or at run time), not build packages.
-      - name: Install Linux build dependencies
+      - &linux_build_dependencies
+        name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            libvulkan-dev glslc \
+            python3-pil attr \
             build-essential \
             pkg-config \
             cmake \
@@ -181,9 +187,7 @@ jobs:
           cargo --version
 
       # Cache only downloaded Cargo registry/git sources (not target build
-      # artifacts). Pull-request runs restore from caches but never save, so
-      # untrusted PR jobs cannot write cache entries; pushes and manual runs
-      # save on a miss for the exact Cargo.lock hash.
+      # artifacts). Keep cache writes disabled if PR runs are enabled later.
       - name: Restore Cargo download cache
         id: cargo-cache
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -205,6 +209,10 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      - name: Test native UI assertions without a display
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 -m unittest discover -s tests/native_ui
 
       - name: Save Cargo download cache
         if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -395,3 +403,30 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $dist -Recurse -Force -ErrorAction SilentlyContinue
           }
+
+  native-ui:
+    if: inputs.native_ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - *linux_build_dependencies
+      - name: Install X11, software Vulkan and OCR tools
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth xdotool xclip mesa-vulkan-drivers imagemagick \
+            tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+      - name: Build the desktop app
+        run: cargo build --locked
+      - name: Test the X11 tablet hook
+        run: |
+          LOOSELEAF_TABLET_X11_LIVE_TEST=1 xvfb-run -a \
+            cargo test --locked --bin looseleaf live_x11_hook -- --ignored
+      - name: Run native UI suites
+        env:
+          LOOSELEAF_NATIVE_UI_SMOKE: "1"
+        run: |
+          for suite in smoke functions projects voice automation debugger supervision; do
+            /usr/bin/python3 "tests/native_ui/run_$suite.py" --binary target/debug/looseleaf
+          done

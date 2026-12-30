@@ -14,6 +14,7 @@ Coordinate constants target the standard 1320x860 window.
 import argparse
 import ctypes
 import hashlib
+import io
 import json
 import os
 import random
@@ -26,6 +27,8 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+
+from PIL import Image, ImageDraw
 
 OPT_IN_ENV = "LOOSELEAF_NATIVE_UI_SMOKE"
 SCREEN_SIZE = "1600x1000x24"
@@ -102,7 +105,7 @@ def fail_with(message):
     raise SystemExit(2)
 
 
-def require_preflight(binary_arg):
+def require_preflight(binary_arg, *, ocr=False):
     binary = Path(binary_arg).expanduser()
     try:
         binary = binary.resolve(strict=True)
@@ -125,6 +128,12 @@ def require_preflight(binary_arg):
             "Install them or run inside an environment that provides them, then re-run with %s=1."
             % (", ".join(missing), OPT_IN_ENV)
         )
+    if ocr:
+        for tool in ("import", "tesseract"):
+            if not shutil.which(tool):
+                fail_with("missing required command on PATH: " + tool)
+        if not (shutil.which("magick") or shutil.which("convert")):
+            fail_with("install ImageMagick for the OCR checks")
     try:
         ctypes.CDLL("libX11.so.6")
     except OSError as error:
@@ -494,7 +503,7 @@ class SmokeRunner:
             time.sleep(0.05)
         return False
 
-    def start_xvfb(self):
+    def start_xvfb(self, *, auto_repeat=True):
         randomizer = random.SystemRandom()
         candidates = randomizer.sample(range(200, 900), 24)
         ambient_display = os.environ.get("DISPLAY", "")
@@ -555,6 +564,7 @@ class SmokeRunner:
                         "-nolisten",
                         "tcp",
                         "-noreset",
+                        *([] if auto_repeat else ["-r"]),
                         "-auth",
                         str(xauth),
                         "-dpi",
@@ -818,6 +828,44 @@ class SmokeRunner:
         self.xdo("click", "1")
         self.log("[input] click (%d,%d)" % (rx, ry))
         time.sleep(settle)
+
+    def scroll(self, x, y, direction, count):
+        self.move(x, y)
+        self.xdo("click", "--repeat", count, "--delay", 27, direction)
+        time.sleep(0.55)
+
+    def expect_screen(self, name, *phrases):
+        # Read actual UI results that intentionally stay out of persisted state.
+        self.move(100, 320)
+        time.sleep(0.3)  # let any hover tip disappear before capturing labels
+        screenshot = self.artifacts / (name + ".png")
+        scaled = self.sandbox / "ocr.png"
+        convert = shutil.which("magick") or "convert"
+
+        def check():
+            self.tool_run(["import", "-window", str(self.win), str(screenshot)])
+            self.tool_run([
+                convert, str(screenshot), "-resize", "300%", "-colorspace", "gray",
+                "-contrast-stretch", "1%x8%", str(scaled),
+            ])
+            # Sparse recognition can skip isolated lines and outlined buttons.
+            # Retry the same frame as a block without boosting the contrast.
+            readings = []
+            missing = list(phrases)
+            for mode in ("11", "6"):
+                if mode == "6":
+                    self.tool_run([convert, str(screenshot), "-resize", "200%",
+                                   "-colorspace", "gray", str(scaled)])
+                result = self.tool_run(["tesseract", str(scaled), "stdout", "--psm", mode])
+                readings.append(result.stdout)
+                text = " ".join(result.stdout.lower().split())
+                missing = [s for s in missing if s.lower() not in text]
+                if not missing:
+                    break
+            (self.artifacts / (name + ".txt")).write_text("\n".join(readings))
+            return not missing, "missing %r in %s" % (missing, screenshot)
+
+        self.wait_for(name, check, timeout=7.0, interval=0.25)
 
     def open_library(self):
         self.click(*COORD["add_with_sidebar"])
@@ -1111,6 +1159,34 @@ class SmokeRunner:
                 % Path(marker).read_text(encoding="utf-8", errors="replace").strip()[:2000]
             )
 
+    def assert_capture_pixels(self, data):
+        # The IHDR bounds have already been checked. Verify the chunk CRCs and
+        # then force a full decode (verify alone does not inflate the pixels).
+        try:
+            with Image.open(io.BytesIO(data), formats=["PNG"]) as png:
+                png.verify()
+            with Image.open(io.BytesIO(data), formats=["PNG"]) as png:
+                rgba = png.convert("RGBA")
+        except (OSError, SyntaxError, ValueError) as error:
+            self.fail("invalid PNG image data: %s" % error)
+        paper = Image.new("RGB", rgba.size, "white")
+        paper.paste(rgba, mask=rgba.getchannel("A"))
+        ink = paper.convert("L").point(lambda v: 255 if v < 190 else 0)
+        x, y, w, h = CAPTURE_RECT
+        # Compare in screen coordinates so viewport zoom and raster scale can
+        # vary. The broad stroke is dark on the capture renderer's light paper.
+        mask = ink.resize((w, h), Image.Resampling.NEAREST)
+        points = [(px - x, py - y) for px, py in INK_STROKE]
+        for px, py in points:
+            self.check(mask.crop((px - 5, py - 5, px + 6, py + 6)).getbbox(),
+                       "missing expected ink at %d,%d" % (px, py))
+        # Nothing else belongs in this crop, including the adjacent stroke.
+        draw = ImageDraw.Draw(mask)
+        draw.line(points, fill=0, width=24, joint="curve")
+        for px, py in points:
+            draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=0)
+        self.check(mask.getbbox() is None, "unexpected ink outside the selected stroke")
+
     def assert_capture_payload(self, records):
         self.assert_no_unexpected_provider_invocations()
         allowed = {"version", "list_models", "proposal"}
@@ -1304,6 +1380,7 @@ class SmokeRunner:
             "captured PNG %dx%d is not a uniform crop of the dragged %dx%d region"
             % (width, height, region_w, region_h),
         )
+        self.assert_capture_pixels(data)
         self.evidence["capture_png"] = {
             "saved": str(saved),
             "width": width,
@@ -1361,6 +1438,7 @@ class SmokeRunner:
             self.key("ctrl+k")
             self.type_text("replay setup")
             self.key("Return")
+            self.expect_screen("setup-replay", "Welcome to Looseleaf", "Skip setup")
             self.key("Escape")
             self.check(self.read_json(prefs) == settings, "setup replay reset user preferences")
             self.send_wm_delete(self.win)
@@ -1601,7 +1679,7 @@ class SmokeRunner:
                 "More menu did not save %s appearance" % mode,
             )
 
-        # Stage 1: draw one stroke and wait for autosave.
+        # Stage 1: draw one stroke inside the capture and one outside it.
         self.set_stage("draw")
         self.click(*COORD["draw_tool"], settle=0.6)
         self.click(*COORD["shelf_swap"])
@@ -1616,6 +1694,10 @@ class SmokeRunner:
         )
         self.validate_graph(baseline, "graph-after-draw")
         self.assert_stroke_from_drag(baseline, INK_STROKE, "graph-after-draw")
+        # A distinctive vertical mark just beyond the right edge must stay private.
+        self.drag([(527, 642), (527, 685), (527, 726)])
+        baseline = self.wait_graph("outside reference stroke", lambda g: len(g["strokes"]) == 2)
+        self.check(len(baseline["strokes"][1]["points"]) >= 3, "outside stroke was not drawn")
         self.save_snapshot("graph-after-draw.json", baseline)
         baseline_nodes = len(baseline["nodes"])
         baseline_edges = len(baseline["edges"])
@@ -1627,7 +1709,7 @@ class SmokeRunner:
         self.check(baseline_stroke["width"] == 8, "right-hand shelf did not select Broad")
         self.key("f")
         self.log(
-            "[draw] autosaved graph: %d nodes, %d edges, %d stroke (%d points), stroke confined to intended canvas/region"
+            "[draw] autosaved graph: %d nodes, %d edges, %d strokes (%d points inside the crop)"
             % (baseline_nodes, baseline_edges, len(baseline["strokes"]), len(baseline_stroke["points"]))
         )
 
@@ -1702,8 +1784,7 @@ class SmokeRunner:
             timeout=8.0,
         )
         self.validate_graph(appended, "graph-after-append")
-        self.check(len(appended["strokes"]) == 1, "Append changed the ink stroke count")
-        self.check(appended["strokes"][0] == baseline_stroke, "Append changed the existing ink stroke")
+        self.check(appended["strokes"] == baseline["strokes"], "Append changed the existing ink")
         appended_titles = self.node_titles(appended)
         for title, kind in PROPOSAL_TITLES.items():
             self.check(appended_titles.get(title) == kind, "appended graph missing %s node %r" % (kind, title))
@@ -1724,7 +1805,7 @@ class SmokeRunner:
         )
         self.save_snapshot("graph-after-append.json", appended)
         self.log(
-            "[append] saved graph: %d nodes, %d edges, 1 stroke"
+            "[append] saved graph: %d nodes, %d edges, both strokes preserved"
             % (len(appended["nodes"]), len(appended["edges"]))
         )
 
@@ -2014,7 +2095,11 @@ class SmokeRunner:
         self.check('"outputs":["sum"]' in call["prompt"], "missing original pin")
         library = self.xdg_data / "looseleaf" / "nodes.json"
         self.check(not library.exists(), "generation saved an unreviewed proposal")
+        self.click(492, 395)
+        self.key("ctrl+a")
+        self.type_text('{"a":17,"b":25}')
         self.click(807, 734, settle=0.6)  # Test locally, in the detached review.
+        self.expect_screen("local-test", "Last test", "outputs", '"total":42')
         self.check(not library.exists() and self.read_json(second_graph_path) == second_graph,
                    "testing the proposed Lua changed the library or canvas")
         self.click(913, 734)  # Use proposal puts new Lua and pins in the form.
@@ -2107,12 +2192,12 @@ class SmokeRunner:
                 "baseline_graph": {
                     "nodes": baseline_nodes,
                     "edges": baseline_edges,
-                    "strokes": 1,
+                    "strokes": len(baseline["strokes"]),
                 },
                 "appended_graph": {
                     "nodes": len(appended["nodes"]),
                     "edges": len(appended["edges"]),
-                    "strokes": 1,
+                    "strokes": len(baseline["strokes"]),
                     "proposal_titles": sorted(PROPOSAL_TITLES),
                 },
                 "canvases": [
@@ -2251,7 +2336,7 @@ def main():
             % OPT_IN_ENV
         )
         return 2
-    binary = require_preflight(args.binary)
+    binary = require_preflight(args.binary, ocr=not args.editor_only)
     info_sha = sha256_file(binary)
     runner = None
     try:

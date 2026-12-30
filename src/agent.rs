@@ -22,6 +22,8 @@ use std::{
 
 mod claude;
 mod codex;
+#[cfg(all(test, unix))]
+mod detached_tests;
 pub(crate) mod host;
 pub mod monitor;
 mod opencode;
@@ -31,8 +33,8 @@ mod usage;
 /// Exercise an installed CLI's argument parser without a model turn, login
 /// or access to the normal profile. Only used in opt-in compatibility tests.
 #[cfg(test)]
-fn isolated_help(mut command: Command, root: &std::path::Path) -> String {
-    command.env_clear().current_dir(root).arg("--help");
+fn isolated_cli(mut command: Command, root: &std::path::Path) -> Result<String> {
+    command.env_clear().current_dir(root);
     for name in ["PATH", "SystemRoot", "PATHEXT"] {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
@@ -55,13 +57,20 @@ fn isolated_help(mut command: Command, root: &std::path::Path) -> String {
     ] {
         command.env(name, root);
     }
-    let output = command.env("DISABLE_AUTOUPDATER", "1").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+    // No credentials, prompt or network service. Bound even a broken CLI's
+    // startup, and direct any optional background traffic at a closed port.
+    command
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    for name in [
+        "ANTHROPIC_BASE_URL",
+        "OPENAI_BASE_URL",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+    ] {
+        command.env(name, "http://127.0.0.1:1");
+    }
+    capture(command, Duration::from_secs(15))
 }
 
 /// How often the runner checks child exit and cancellation while streaming.
@@ -3701,6 +3710,7 @@ fn shared_key_env_validation_rejects_secret_shapes_without_echo() {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use super::detached_tests::Detached;
     use super::*;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -4458,14 +4468,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn capture_timeout_kills_detached_setsid_descendant_holding_pipes() {
-        let dir = tempdir().expect("tempdir");
-        let marker = dir.path().join("detached-timeout-survived");
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg(r#"(setsid sh -c 'sleep 0.5; printf alive > "$1"; sleep 2' sh "$1" &) & sleep 10"#)
-            .arg("sh")
-            .arg(&marker);
+        let fixture = Detached::new();
+        let command = fixture.command("sleep 10", false);
         let started = Instant::now();
         let error = capture(command, Duration::from_millis(250)).expect_err("must time out");
         assert!(format!("{error:#}").contains("timed out"), "{error:#}");
@@ -4474,11 +4478,7 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "detached descendant holding pipes wedged timeout cleanup: {elapsed:?}"
         );
-        std::thread::sleep(Duration::from_millis(650));
-        assert!(
-            !marker.exists(),
-            "setsid descendant survived timeout cleanup"
-        );
+        fixture.assert_killed();
     }
 
     #[test]
@@ -4750,10 +4750,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn capture_timeout_is_bounded_when_detached_descendant_keeps_pipes_open() {
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("setsid sh -c '(sleep 2 &); exit 0' & sleep 10");
+        let fixture = Detached::new();
+        let command = fixture.command("sleep 10", false);
         let started = Instant::now();
         let error = capture(command, Duration::from_millis(250))
             .expect_err("pipe-retaining leader must time out");
@@ -4767,15 +4765,14 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "detached pipe holder delayed capture timeout: {elapsed:?}"
         );
+        fixture.assert_ready();
     }
 
     #[cfg(unix)]
     #[test]
     fn capture_success_drains_output_without_waiting_for_detached_pipe_holder() {
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("setsid sh -c '(sleep 2 &); exit 0' & printf 'done\\n'");
+        let fixture = Detached::new();
+        let command = fixture.command("echo done", false);
         let started = Instant::now();
         let output = capture(command, Duration::from_secs(5))
             .expect("normal leader exit should succeed despite detached pipe holder");
@@ -4785,16 +4782,15 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "capture waited for detached pipe holder: {elapsed:?}"
         );
+        fixture.assert_ready();
     }
 
     #[cfg(unix)]
     #[test]
     fn stream_completes_without_waiting_for_detached_pipe_holder() {
         let (ctx, _rx, _shared) = context_with_secrets(Vec::new());
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("setsid sh -c '(sleep 2 &); exit 0' & printf 'started\\n'");
+        let fixture = Detached::new();
+        let command = fixture.command("echo started", false);
         let mut lines = Vec::new();
         let started = Instant::now();
         ctx.stream(command, None, |line| {
@@ -4808,6 +4804,7 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "stream waited for detached pipe holder: {elapsed:?}"
         );
+        fixture.assert_ready();
     }
 
     #[cfg(unix)]
@@ -4816,11 +4813,9 @@ mod tests {
         let (ctx, _rx, shared) = context_with_secrets(Vec::new());
         let worker_ctx = ctx.clone();
         let (line_tx, line_rx) = mpsc::channel();
+        let fixture = Detached::new();
+        let command = fixture.command("echo started; sleep 10", false);
         let handle = thread::spawn(move || {
-            let mut command = Command::new("sh");
-            command
-                .arg("-c")
-                .arg("setsid sh -c '(sleep 2 &); exit 0' & printf 'started\\n'; sleep 10");
             worker_ctx.stream(command, None, move |line| {
                 let _ = line_tx.send(line.to_string());
                 Ok(())
@@ -4840,16 +4835,15 @@ mod tests {
             "cancel waited for detached pipe holder: {:?}",
             started.elapsed()
         );
+        fixture.assert_ready();
     }
 
     #[cfg(unix)]
     #[test]
     fn stream_large_stdin_does_not_deadlock_on_detached_stdin_reader() {
         let (ctx, _rx, _shared) = context_with_secrets(Vec::new());
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg("setsid sh -c '(sleep 2 &); exit 0' & exit 0");
+        let fixture = Detached::new();
+        let command = fixture.command("exit 0", true);
         let input = vec![b'x'; 1024 * 1024];
         let started = Instant::now();
         ctx.stream(command, Some(input), |_| Ok(()))
@@ -4859,5 +4853,6 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "stdin writer stayed blocked on detached reader: {elapsed:?}"
         );
+        fixture.assert_ready();
     }
 }

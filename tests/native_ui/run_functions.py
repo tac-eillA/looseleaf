@@ -45,6 +45,7 @@ class FunctionSmoke(SmokeRunner):
         self.click(550, 385)  # open saved definition
         self.click(1144, 48)  # Details & test
         self.click(82, 183, settle=0.8)  # Test draft
+        self.expect_screen("draft-result", "1 of 1 executable nodes completed", '"result":24')
         self.xdo("windowsize", self.win, 520, 420)
         time.sleep(0.5)
         self.check(self.read_json(path) == [item], "testing modified the saved definition")
@@ -113,7 +114,7 @@ def main():
     args = parser.parse_args()
     if os.environ.get(OPT_IN_ENV) != "1":
         parser.error("set %s=1 to launch Looseleaf on a private Xvfb" % OPT_IN_ENV)
-    runner = FunctionSmoke(require_preflight(args.binary), args.artifacts, False)
+    runner = FunctionSmoke(require_preflight(args.binary, ocr=True), args.artifacts, False)
     try:
         runner.run_functions()
     except SmokeFailure as failure:

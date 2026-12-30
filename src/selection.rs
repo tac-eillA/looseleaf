@@ -299,6 +299,8 @@ struct LatestState<J, T> {
     active_id: Option<u64>,
     active_cancel: Option<Arc<AtomicBool>>,
     stopped: bool,
+    #[cfg(test)]
+    on_idle: Option<mpsc::Sender<()>>,
 }
 
 struct LatestInner<J, T> {
@@ -361,6 +363,8 @@ impl<J: Send + 'static, T: Send + 'static> LatestScheduler<J, T> {
                 active_id: None,
                 active_cancel: None,
                 stopped: false,
+                #[cfg(test)]
+                on_idle: None,
             }),
             ready: Condvar::new(),
         });
@@ -441,6 +445,10 @@ impl<J: Send + 'static, T: Send + 'static> LatestInner<J, T> {
                         state.active_id = Some(job.id);
                         state.active_cancel = Some(Arc::clone(&job.cancel));
                         break job;
+                    }
+                    #[cfg(test)]
+                    if let Some(ready) = state.on_idle.take() {
+                        let _ = ready.send(());
                     }
                     state = self.wait(state);
                 }
@@ -3313,8 +3321,43 @@ mod tests {
 
     #[test]
     fn dropping_idle_scheduler_wakes_and_joins_its_worker() {
-        let scheduler = LatestScheduler::new(|id: u32, _cancel: Arc<AtomicBool>| id);
-        drop(scheduler);
+        use std::sync::mpsc;
+
+        // Hold the worker at exit so that simply detaching it cannot pass.
+        struct ExitGate(mpsc::SyncSender<()>);
+        impl Drop for ExitGate {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (exiting, release) = mpsc::sync_channel(0);
+        let gate = ExitGate(exiting);
+        let scheduler = LatestScheduler::new(move |id: u32, _| {
+            let _keep_alive = &gate;
+            id
+        });
+        let (idle, ready) = mpsc::channel();
+        scheduler.inner.lock().on_idle = Some(idle);
+        scheduler.inner.ready.notify_one();
+        let timeout = Duration::from_secs(5);
+        ready
+            .recv_timeout(timeout)
+            .expect("worker never reached idle wait");
+        let (finished, done) = mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            drop(scheduler);
+            finished.send(()).unwrap();
+        });
+        assert!(matches!(
+            done.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        release
+            .recv_timeout(timeout)
+            .expect("idle worker was never woken");
+        done.recv_timeout(timeout)
+            .expect("scheduler failed to join worker");
+        dropper.join().unwrap();
     }
 
     #[test]

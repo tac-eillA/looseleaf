@@ -1148,7 +1148,7 @@ fn build_exec_command(
 /// features are disabled; runtime parser rejection is the final backstop.
 const PROPOSAL_CONFIG_OVERRIDES: &[&str] = &[
     "approval_policy=\"never\"",
-    "tools.web_search=\"disabled\"",
+    "web_search=\"disabled\"",
     "tools.experimental_request_user_input.enabled=false",
     "tools.update_plan.enabled=false",
     "features.shell_tool=false",
@@ -2434,15 +2434,27 @@ mod tests {
         let cli = CodexCli::from_process_with_home(Some(cwd.to_owned())).unwrap();
         let images = [cwd.join("example sketch.png")];
         let model = Some("example-model");
+        let help = isolated_cli(cli.command(["exec", "--help"]).unwrap(), cwd).unwrap();
+        assert!(help.contains("codex exec") && help.contains("--sandbox"));
+        // Codex parses option values and -c overrides before reading the prompt.
+        // EOF must be the specific reason a valid plan stopped.
+        let check_plan = |command| {
+            let error = isolated_cli(command, cwd).unwrap_err().to_string();
+            assert!(error.contains("No prompt provided via stdin"), "{error}");
+        };
         for access in [Access::Ask, Access::Build] {
             let request = sample_request(access, "example-model");
-            let command = build_exec_command(&cli, &request, cwd, model, &images).unwrap();
-            let help = crate::agent::isolated_help(command, cwd);
-            assert!(help.contains("codex exec") && help.contains("--sandbox"));
+            check_plan(build_exec_command(&cli, &request, cwd, model, &images).unwrap());
         }
-        let command = build_proposal_exec_command(&cli, cwd, model, &images).unwrap();
-        let help = crate::agent::isolated_help(command, cwd);
-        assert!(help.contains("codex exec") && help.contains("--sandbox"));
+        check_plan(build_proposal_exec_command(&cli, cwd, model, &images).unwrap());
+        let invalid = cli
+            .command(["exec", "--config", "missing-equals", "-"])
+            .unwrap();
+        let error = isolated_cli(invalid, cwd).unwrap_err().to_string();
+        assert!(
+            error.contains("Invalid override") && error.contains("missing-equals"),
+            "{error}"
+        );
     }
 
     fn collect_events(parser: &mut StreamParser, lines: &[&str]) -> Vec<(String, String)> {
@@ -3145,8 +3157,8 @@ mod tests {
             Some("approval_policy=\"never\"")
         );
         assert_eq!(
-            config("tools.web_search").as_deref(),
-            Some("tools.web_search=\"disabled\"")
+            config("web_search").as_deref(),
+            Some("web_search=\"disabled\"")
         );
         assert_eq!(
             config("tools.experimental_request_user_input.enabled").as_deref(),
@@ -4191,9 +4203,10 @@ esac
                 assert!(!exec.contains(&"--auto".to_string()));
                 let sandbox = exec.iter().position(|arg| arg == "--sandbox").unwrap();
                 assert_eq!(exec[sandbox + 1], "read-only");
-                assert!(exec.windows(2).any(
-                    |pair| pair[0] == "--config" && pair[1] == "tools.web_search=\"disabled\""
-                ));
+                assert!(
+                    exec.windows(2)
+                        .any(|pair| pair[0] == "--config" && pair[1] == "web_search=\"disabled\"")
+                );
                 assert!(!exec.iter().any(|arg| arg.contains("dangerously-bypass")));
             }
         }

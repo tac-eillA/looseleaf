@@ -24,20 +24,40 @@ fn invoke(root: &Path, op: Value, value: Value, secret: Option<&str>) -> Output 
 #[test]
 fn worker_revalidates_authority_and_silences_private_failures() {
     let temp = tempfile::tempdir().unwrap();
-    let root = looseleaf::disk::canonicalize(temp.path()).unwrap();
+    let inside = temp.path().join("workspace");
+    std::fs::create_dir(&inside).unwrap();
+    std::fs::write(inside.join("inside.txt"), "allowed").unwrap();
+    std::fs::write(temp.path().join("outside.txt"), "private sibling").unwrap();
+    let root = looseleaf::disk::canonicalize(&inside).unwrap();
+    let read = invoke(
+        &root,
+        json!({"op":"read_file","path":"inside.txt"}),
+        Value::Null,
+        None,
+    );
+    assert!(read.status.success() && read.stderr.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&read.stdout).unwrap(),
+        "allowed"
+    );
+
     let credential = "fake-private-token-for-test";
-    for (op, secret) in [
-        (json!({"op":"read_file","path":"../outside"}), None),
-        (json!({"op":"format_json"}), Some(credential)),
-        (json!({"op":"parse_json"}), None),
+    for (op, value, secret) in [
         (
-            json!({"op":"http_get","url":"https://example.invalid","credential":"private"}),
+            json!({"op":"read_file","path":"../outside.txt"}),
+            Value::Null,
             None,
         ),
-        (json!({"op":"unrecognized"}), None),
+        (
+            json!({"op":"format_json"}),
+            json!("public input"),
+            Some(credential),
+        ),
+        (json!({"op":"parse_json"}), json!(credential), None),
+        (json!({"op":"unrecognized"}), json!(credential), None),
     ] {
-        let result = invoke(&root, op, json!(credential), secret);
-        assert!(!result.status.success());
+        let result = invoke(&root, op, value, secret);
+        assert_eq!(result.status.code(), Some(1));
         assert!(result.stdout.is_empty() && result.stderr.is_empty());
     }
     let result = invoke(
