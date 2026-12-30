@@ -335,6 +335,7 @@ impl Editor {
         if self.graph == before {
             return Ok(());
         }
+        let change = self.graph.change_from(&before);
         self.history.record_with_fit(before, None, fit);
         if let Some(ids) = selection {
             if matches!(command, Duplicate | Paste | Delete) {
@@ -350,7 +351,7 @@ impl Editor {
         }
         self.hovered_port = None;
         self.hovered_edge = None;
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(change));
         Ok(())
     }
 
@@ -379,7 +380,7 @@ impl Editor {
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.sync_inputs(window, cx);
         window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         cx.notify();
     }
 

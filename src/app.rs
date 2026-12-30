@@ -399,6 +399,7 @@ pub struct LooseleafApp {
     transitions: transition::Coordinator,
     /// Monotonic id of the newest background build-preview compile.
     build_preview_seq: u64,
+    brief_cache: graph_tab::BriefCache,
     /// A background build-preview compile is in flight for graph/workspace.
     build_preview_pending: bool,
     /// The single background build-preview worker, if one is executing.
@@ -585,6 +586,7 @@ impl LooseleafApp {
             canvas_op: None,
             transitions: Default::default(),
             build_preview_seq: 0,
+            brief_cache: Default::default(),
             build_preview_pending: false,
             build_preview_running: None,
             build_preview_queued: None,

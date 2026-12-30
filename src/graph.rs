@@ -48,6 +48,8 @@ mod budget_tests;
 mod de;
 mod editing;
 pub use editing::{Bookmark, Frame, MAX_BOOKMARKS, NodeClipboard};
+mod projection;
+pub use projection::{BriefInputs, GraphChange};
 mod ink;
 pub use ink::{InkPoint, Stroke};
 

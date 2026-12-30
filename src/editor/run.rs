@@ -223,7 +223,7 @@ impl Editor {
             Ok(()) => {
                 self.history.record_optional(snapshot, coalesce);
                 self.inspector_error = None;
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
             }
             Err(e) => {
                 self.inspector_error = Some(e.to_string());

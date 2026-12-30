@@ -703,14 +703,8 @@ fn layout_bounds(kinds: &[NodeKind], positions: &[(f32, f32)]) -> Option<Bounds>
 /// stroke's half-width.
 fn existing_content_bounds(graph: &Graph) -> Option<Bounds> {
     let mut bounds = None;
-    for node in graph.nodes() {
-        include_rect(
-            &mut bounds,
-            node.x,
-            node.y,
-            node.x + NODE_W,
-            node.y + card_height(node.kind),
-        );
+    for (kind, x, y) in graph.card_positions() {
+        include_rect(&mut bounds, x, y, x + NODE_W, y + card_height(kind));
     }
     for stroke in graph.strokes() {
         include_stroke_bounds(&mut bounds, stroke);

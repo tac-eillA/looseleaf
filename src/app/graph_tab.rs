@@ -16,7 +16,7 @@ use looseleaf::design::{self as d, rgb};
 
 use crate::agent::{self, Access, Attachment};
 use crate::editor::EditorEvent;
-use crate::graph::{CompiledBrief, CompiledImage, Graph, ImageId, ImageMediaType};
+use crate::graph::{CompiledBrief, CompiledImage, Graph, GraphChange, ImageId, ImageMediaType};
 use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use crate::store::{AgentContext, ContextLimits};
@@ -31,6 +31,45 @@ use super::{LooseleafApp, PreviewCompletionGate, preview_completion_gate};
 const AGENT_MAX_IMAGES: usize = 16;
 const AGENT_MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const AGENT_MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// One successful compilation for the current editor. This moves into the
+/// single preview worker, and returns only after the exact guard passes.
+/// No workspace, model, prompt additions or authorization are cached.
+#[derive(Default)]
+pub(super) struct BriefCache {
+    entry: Option<(Graph, CompiledBrief)>,
+    #[cfg(test)]
+    compilations: usize,
+}
+
+impl BriefCache {
+    fn invalidate(&mut self, change: GraphChange) {
+        if change != GraphChange::Layout {
+            self.entry = None;
+        }
+    }
+
+    fn compile(&mut self, graph: Graph) -> Result<&CompiledBrief, String> {
+        // Compare the actual worker snapshot too, independent of event timing
+        // (in particular, throttled drag events). Never skip layout validation.
+        if self
+            .entry
+            .as_ref()
+            .is_some_and(|(prior, _)| prior.brief_inputs() == graph.brief_inputs())
+        {
+            graph.validate().map_err(|err| format!("{err:#}"))?;
+        } else {
+            self.entry = None;
+            #[cfg(test)]
+            {
+                self.compilations += 1;
+            }
+            let compiled = graph.compile().map_err(|err| format!("{err:#}"))?;
+            self.entry = Some((graph, compiled));
+        }
+        Ok(&self.entry.as_ref().expect("successful compilation").1)
+    }
+}
 
 /// Everything needed to preview and dispatch a graph build.
 struct BuildPreview {
@@ -674,7 +713,8 @@ impl LooseleafApp {
                 }
             }
             EditorEvent::NodeLibrary(target) => self.open_library(*target, cx),
-            EditorEvent::Changed => {
+            EditorEvent::Changed(change) => {
+                self.brief_cache.invalidate(*change);
                 let graph = self.editor.read(cx).graph();
                 self.document
                     .edited(graph, self.workspace.active().is_none());
@@ -992,6 +1032,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
     ) {
         self.invalidate_build_preview();
+        self.brief_cache = BriefCache::default();
         // A replacement document never inherits a job or a pending grant.
         self.automation = Default::default();
         if self.hub == Some(super::Hub::Automation) {
@@ -1721,11 +1762,13 @@ impl LooseleafApp {
             seq,
             cancel: Arc::clone(&cancel),
         });
+        let mut cache = std::mem::take(&mut self.brief_cache);
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
                 .background_spawn(async move {
                     let cancelled = || cancel.load(Ordering::Relaxed);
-                    compile_graph_preview_cancellable(&graph, &title, &cancelled)
+                    prepare_preview(graph, &title, &cancelled, &mut cache)
+                        .map(|preview| preview.map(|preview| (preview, cache)))
                 })
                 .await;
             let _ = weak.update_in(cx, |app, window, cx| {
@@ -1739,7 +1782,7 @@ impl LooseleafApp {
         &mut self,
         seq: u64,
         guard: BuildPreviewGuard,
-        result: Result<Option<BuildPreview>, String>,
+        result: Result<Option<(BuildPreview, BriefCache)>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1821,17 +1864,20 @@ impl LooseleafApp {
             return;
         }
         match result {
-            Ok(Some(preview)) => self.open_build_dialog_with_preview(
-                preview,
-                guard.expected_graph,
-                guard.canvas_id,
-                guard.model,
-                guard.local,
-                guard.guidance,
-                guard.memory,
-                window,
-                cx,
-            ),
+            Ok(Some((preview, cache))) => {
+                self.brief_cache = cache;
+                self.open_build_dialog_with_preview(
+                    preview,
+                    guard.expected_graph,
+                    guard.canvas_id,
+                    guard.model,
+                    guard.local,
+                    guard.guidance,
+                    guard.memory,
+                    window,
+                    cx,
+                )
+            }
             Ok(None) => {}
             Err(message) => {
                 self.show_message(window, "This graph isn't ready to build yet", message, cx);
@@ -2270,12 +2316,21 @@ fn compile_graph_preview(graph: &Graph, title: &str) -> Result<BuildPreview, Str
         .map(|preview| preview.expect("an uncancelled build preview always completes"))
 }
 
-/// Cancellable build-preview preparation. `Ok(None)` means a cancellation was
-/// observed between stages and no result (and no thumbnail decode) is kept.
+#[cfg(test)]
 fn compile_graph_preview_cancellable(
     graph: &Graph,
     title: &str,
     cancelled: &dyn Fn() -> bool,
+) -> Result<Option<BuildPreview>, String> {
+    prepare_preview(graph.clone(), title, cancelled, &mut BriefCache::default())
+}
+
+/// Cancellation discards both the preview and the worker's cache.
+fn prepare_preview(
+    graph: Graph,
+    title: &str,
+    cancelled: &dyn Fn() -> bool,
+    cache: &mut BriefCache,
 ) -> Result<Option<BuildPreview>, String> {
     if cancelled() {
         return Ok(None);
@@ -2283,11 +2338,11 @@ fn compile_graph_preview_cancellable(
     let stroke_count = graph.strokes().len();
     // Reject metadata over-budget graphs before Graph::compile renders ink,
     // copies image bytes or builds the Markdown brief.
-    preflight_build_images(graph)?;
+    preflight_build_images(&graph)?;
     if cancelled() {
         return Ok(None);
     }
-    let compiled = graph.compile().map_err(|err| format!("{err:#}"))?;
+    let compiled = cache.compile(graph)?;
     if cancelled() {
         return Ok(None);
     }
@@ -2300,14 +2355,14 @@ fn build_preview_from_compiled(
     stroke_count: usize,
     compiled: CompiledBrief,
 ) -> Result<BuildPreview, String> {
-    build_preview_from_compiled_cancellable(title, stroke_count, compiled, &|| false)
+    build_preview_from_compiled_cancellable(title, stroke_count, &compiled, &|| false)
         .map(|preview| preview.expect("an uncancelled build preview always completes"))
 }
 
 fn build_preview_from_compiled_cancellable(
     title: String,
     stroke_count: usize,
-    compiled: CompiledBrief,
+    compiled: &CompiledBrief,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<BuildPreview>, String> {
     if cancelled() {
@@ -2405,7 +2460,7 @@ fn build_preview_from_compiled_cancellable(
     Ok(Some(BuildPreview {
         graph_title: title,
         summary,
-        markdown: compiled.markdown,
+        markdown: compiled.markdown.clone(),
         attachments,
         image_infos: infos,
         node_count,
@@ -2473,6 +2528,87 @@ mod tests {
             base_url: "http://127.0.0.1:1/v1".to_string(),
             key_env: String::new(),
         }
+    }
+
+    #[test]
+    fn brief_cache_reuses_layout_edits_but_preserves_order_images_and_ink() {
+        use crate::graph::{Bookmark, GraphChange};
+        let mut graph = Graph::new();
+        let a = graph
+            .add_node(NodeKind::Function, "A", "first", 0., 0.)
+            .unwrap();
+        let b = graph
+            .add_node(NodeKind::Function, "B", "second", 1., 1.)
+            .unwrap();
+        let png = test_png();
+        let image = graph
+            .attach_image_bytes(a, Some("a.png".into()), &png)
+            .unwrap()
+            .image_id;
+        graph.attach_image_bytes(b, None, &png).unwrap();
+        let mut cache = super::BriefCache::default();
+        let original = graph.clone();
+        for step in 0..3 {
+            if step == 1 {
+                graph.move_nodes(&[(a, 900., 23.)]).unwrap();
+            } else if step == 2 {
+                graph.group_nodes(&[a, b]).unwrap();
+                graph.toggle_frame(a).unwrap();
+                graph
+                    .add_bookmark(Bookmark {
+                        x: 5.,
+                        y: 8.,
+                        zoom: 1.,
+                    })
+                    .unwrap();
+            }
+            cache.invalidate(graph.change_from(&original));
+            let preview = super::prepare_preview(graph.clone(), "Review", &|| false, &mut cache)
+                .unwrap()
+                .unwrap();
+            let fresh = graph.compile().unwrap();
+            assert_eq!(preview.markdown, fresh.markdown);
+            assert_eq!(preview.attachments.len(), 2);
+            assert_eq!(preview.attachments[1].bytes, png);
+            assert_eq!(cache.entry.as_ref().unwrap().1, fresh);
+            assert_eq!(fresh.node_order, [a, b]);
+        }
+        assert_eq!(
+            cache.compilations, 1,
+            "three previews, two avoided compilations"
+        );
+
+        // Exercise the worker's independent snapshot check without delivering
+        // any invalidation event, including a mixed layout/content edit.
+        graph.connect(b, a).unwrap();
+        graph.move_nodes(&[(b, -1., 2.)]).unwrap();
+        assert_eq!(graph.change_from(&original), GraphChange::Inputs);
+        let reordered = cache.compile(graph.clone()).unwrap();
+        assert_eq!(reordered, &graph.compile().unwrap());
+        assert_eq!(reordered.node_order, [b, a]);
+        assert_eq!(reordered.images[0].node_id, b);
+        graph.detach_image(b, image).unwrap();
+        assert_eq!(
+            cache.compile(graph.clone()).unwrap(),
+            &graph.compile().unwrap()
+        );
+        graph.add_stroke(sample_stroke()).unwrap();
+        let drawn = cache.compile(graph.clone()).unwrap().clone();
+        assert_eq!(drawn, graph.compile().unwrap());
+        assert_eq!(graph.position_change(), GraphChange::Inputs);
+        graph.move_nodes(&[(a, 3., 4.)]).unwrap();
+        let moved = cache.compile(graph.clone()).unwrap();
+        assert_ne!(moved.markdown, drawn.markdown);
+        assert_eq!(moved, &graph.compile().unwrap());
+        graph.clear_strokes();
+        graph.set_build_instruction(Some("Changed".into())).unwrap();
+        assert_eq!(
+            cache.compile(graph.clone()).unwrap(),
+            &graph.compile().unwrap()
+        );
+        assert_eq!(cache.compilations, 6);
+        cache.invalidate(GraphChange::Inputs);
+        assert!(cache.entry.is_none());
     }
 
     #[test]
@@ -2880,6 +3016,32 @@ mod tests {
                 false,
             ),
             None
+        );
+
+        let mut layout = graph.clone();
+        layout
+            .add_bookmark(crate::graph::Bookmark {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+            })
+            .unwrap();
+        assert_eq!(graph.brief_inputs(), layout.brief_inputs());
+        assert!(
+            guard
+                .stale_reason(
+                    &layout,
+                    Some(workspace_a),
+                    "Graph A",
+                    None,
+                    &sample_model("model-a"),
+                    &sample_local(),
+                    Some("guidance-a"),
+                    "memory-a",
+                    false
+                )
+                .unwrap()
+                .contains("graph changed")
         );
 
         let workspace_reason = guard

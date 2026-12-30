@@ -2925,7 +2925,7 @@ mod tests {
             bottom: 140.0,
         };
         assert_eq!(
-            capture_region_from_event(&EditorEvent::Changed),
+            capture_region_from_event(&EditorEvent::Changed(crate::graph::GraphChange::Inputs)),
             None,
             "ordinary graph changes must not start inference"
         );

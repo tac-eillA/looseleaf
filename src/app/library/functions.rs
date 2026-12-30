@@ -521,7 +521,7 @@ impl LooseleafApp {
                         draft.editor_note = Some(text.clone());
                     }
                 }
-                EditorEvent::Changed => {
+                EditorEvent::Changed(_) => {
                     if let Some(draft) = lib.functions.draft.as_mut() {
                         draft.confirm = None;
                         draft.editor_note = None;

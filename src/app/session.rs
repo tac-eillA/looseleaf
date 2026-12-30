@@ -928,6 +928,29 @@ mod tests {
     }
 
     #[test]
+    fn layout_only_edit_advances_the_document_and_saves_new_positions() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open_at(data.path()).unwrap();
+        let path = WorkspaceSession::default().target(Some(&store)).unwrap();
+        let mut doc = DocumentSession::new();
+        doc.bind_local(path.clone(), GraphRevision::missing());
+        let original = Graph::starter();
+        let mut graph = original.clone();
+        let before = doc.revision();
+        graph
+            .move_nodes(&[(graph.nodes()[0].id, 73., -41.)])
+            .unwrap();
+        assert_eq!(graph.brief_inputs(), original.brief_inputs());
+        doc.edited(&graph, true);
+        doc.mark_dirty();
+        assert!(doc.dirty());
+        assert_ne!(doc.revision(), before);
+        doc.flush_now(&path, &graph.to_json().unwrap()).unwrap();
+        assert_eq!(Graph::load_from_path(&path).unwrap(), graph);
+        assert!(!doc.dirty());
+    }
+
+    #[test]
     fn rescue_requires_intact_bytes_and_expires_on_edit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copy.json");

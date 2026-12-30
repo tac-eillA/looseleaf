@@ -74,7 +74,9 @@ use crate::editor::ink::{EraseMode, InkBaseCache, InkCacheKey, InkDraftCache};
 use crate::editor::inspector::InspectorControlsCache;
 use crate::editor::model::{NodeDisplayCache, ThumbnailCache, ThumbnailDiscovery};
 use crate::editor::region::{CapturedRegion, ContactEnd, ContactStart, RegionState};
-use crate::graph::{Edge, EdgeId, Graph, ImageId, InkPoint, NodeEdit, NodeId, NodeKind, Stroke};
+use crate::graph::{
+    Edge, EdgeId, Graph, GraphChange, ImageId, InkPoint, NodeEdit, NodeId, NodeKind, Stroke,
+};
 use crate::icons::{UiIcon, icon, inherited_icon};
 use crate::skin::{self, Tone};
 
@@ -265,7 +267,7 @@ pub enum EditorEvent {
     ChromeChanged,
     ShowPlan,
     /// The graph contents or layout changed; parents should schedule a save.
-    Changed,
+    Changed(GraphChange),
     NodeLibrary(Option<NodeId>),
     /// Human-readable feedback to surface in the status area / toast.
     Message(String),
@@ -1274,7 +1276,7 @@ impl Editor {
         }
 
         window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         cx.emit(EditorEvent::Message(
             "Applied the proposed graph — Undo restores the previous graph.".to_string(),
         ));
@@ -1525,7 +1527,7 @@ impl Editor {
         };
         if finished.emit_changed {
             self.lesson_moved();
-            cx.emit(EditorEvent::Changed);
+            cx.emit(EditorEvent::Changed(self.graph.position_change()));
         }
         cx.notify();
         true
@@ -1599,7 +1601,7 @@ impl Editor {
             Ok(()) => {
                 self.history.record_optional(snapshot, coalesce);
                 self.inspector_error = None;
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.notify();
             }
             Err(err) => {
@@ -1637,7 +1639,7 @@ impl Editor {
             Ok(()) => {
                 self.history.record_optional(snapshot, coalesce);
                 self.inspector_error = None;
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.notify();
             }
             Err(err) => {
@@ -1788,7 +1790,7 @@ impl Editor {
         self.history.record(snapshot, None);
         self.history.break_coalescing();
         self.ink_rev = self.ink_rev.wrapping_add(1);
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         cx.notify();
     }
 
@@ -1954,7 +1956,7 @@ impl Editor {
                             self.history.record(snapshot, None);
                             self.history.break_coalescing();
                             self.ink_rev = self.ink_rev.wrapping_add(1);
-                            cx.emit(EditorEvent::Changed);
+                            cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                             if let Some(region) = recognized
                                 && stroke_index < self.graph.strokes().len()
                             {
@@ -1977,7 +1979,7 @@ impl Editor {
                             self.history.record(snapshot, None);
                             self.history.break_coalescing();
                             self.ink_rev = self.ink_rev.wrapping_add(1);
-                            cx.emit(EditorEvent::Changed);
+                            cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                         }
                         Err(err) => {
                             self.ink_rev = self.ink_rev.wrapping_add(1);
@@ -2152,7 +2154,7 @@ impl Editor {
                     self.history.record(snapshot, None);
                     self.history.break_coalescing();
                     self.ink_rev = self.ink_rev.wrapping_add(1);
-                    cx.emit(EditorEvent::Changed);
+                    cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 }
                 Err(err) => {
                     self.region_state.cancel();
@@ -2220,7 +2222,7 @@ impl Editor {
                 self.hovered_edge = None;
                 self.drag = None;
                 self.set_selection(Selection::Node(id), window, cx);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 self.show_inspector(window);
                 // Let the user start typing the title immediately.
                 self.title_input
@@ -2264,7 +2266,7 @@ impl Editor {
         self.fit_view(cx);
         self.close_inspector(window, cx);
         window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         cx.notify();
     }
 
@@ -2326,7 +2328,7 @@ impl Editor {
             self.history.record(self.graph.clone(), None);
             self.replace_graph(next);
             self.after_graph_replaced(window, cx);
-            cx.emit(EditorEvent::Changed);
+            cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         }
         self.set_selection(Selection::Node(id), window, cx);
         if target.is_none() {
@@ -2373,7 +2375,7 @@ impl Editor {
                 } else {
                     String::new()
                 };
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.emit(EditorEvent::Message(format!(
                     "Removed {kind} “{name}”{detail}."
                 )));
@@ -2406,7 +2408,7 @@ impl Editor {
                 }
                 window.focus(&self.focus_handle);
                 self.sync_inputs(window, cx);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.emit(EditorEvent::Message(format!(
                     "Disconnected “{from_name}” → “{to_name}”. Both nodes are untouched."
                 )));
@@ -2444,7 +2446,7 @@ impl Editor {
             Ok(()) => {
                 self.history.record_optional(snapshot, coalesce);
                 self.lesson_moved();
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(self.graph.position_change()));
                 cx.notify();
             }
             Err(err) => {
@@ -2465,6 +2467,7 @@ impl Editor {
             cx.emit(EditorEvent::Message("Nothing to undo.".to_string()));
             return;
         };
+        let change = previous.change_from(&self.graph);
         self.replace_graph(previous);
         self.history.break_coalescing();
         self.after_graph_replaced(window, cx);
@@ -2475,7 +2478,7 @@ impl Editor {
             self.needs_fit = !self.fit_viewport_to_content();
             cx.notify();
         }
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(change));
         cx.emit(EditorEvent::Message("Undid the last change.".to_string()));
     }
 
@@ -2487,6 +2490,7 @@ impl Editor {
             cx.emit(EditorEvent::Message("Nothing to redo.".to_string()));
             return;
         };
+        let change = next.change_from(&self.graph);
         self.replace_graph(next);
         self.history.break_coalescing();
         self.after_graph_replaced(window, cx);
@@ -2495,7 +2499,7 @@ impl Editor {
             self.needs_fit = !self.fit_viewport_to_content();
             cx.notify();
         }
-        cx.emit(EditorEvent::Changed);
+        cx.emit(EditorEvent::Changed(change));
         cx.emit(EditorEvent::Message("Redid the change.".to_string()));
     }
 
@@ -2685,7 +2689,7 @@ impl Editor {
                 self.hovered_port = None;
                 self.hovered_edge = None;
                 self.set_selection(Selection::Edge(edge_id), window, cx);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.notify();
             }
             Err(err) => {
@@ -2843,7 +2847,7 @@ impl Editor {
         if outcome.attached > 0 {
             self.invalidate_thumbnail_discovery();
             self.history.record(snapshot, None);
-            cx.emit(EditorEvent::Changed);
+            cx.emit(EditorEvent::Changed(GraphChange::Inputs));
         }
         let still_selected = self.selection == Selection::Node(node_id);
         if outcome.errors.is_empty() {
@@ -2986,7 +2990,7 @@ impl Editor {
                 self.history.record(snapshot, None);
                 self.inspector_error = None;
                 window.focus(&self.focus_handle);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(GraphChange::Inputs));
                 cx.emit(EditorEvent::Message(format!(
                     "Removed “{name}” from {}.",
                     model::quoted_name(&self.graph, node_id)
@@ -3299,7 +3303,7 @@ impl Editor {
                         // throttled dirty refreshes while dragging; the final
                         // committed `Changed` is emitted when the drag ends.
                         if outcome.emit_changed {
-                            cx.emit(EditorEvent::Changed);
+                            cx.emit(EditorEvent::Changed(self.graph.position_change()));
                         }
                         cx.notify();
                     }
@@ -3621,7 +3625,7 @@ impl Editor {
         {
             if cancelled.moved {
                 self.sync_inputs(window, cx);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(EditorEvent::Changed(self.graph.position_change()));
                 cx.emit(EditorEvent::Message("Move cancelled.".to_string()));
             }
             cx.notify();
@@ -5152,6 +5156,25 @@ mod tests {
         let (back, fit) = history.step_undo(proposal).unwrap();
         assert!(fit);
         assert_eq!(back, original);
+    }
+
+    #[test]
+    fn layout_history_round_trips_without_changing_the_brief() {
+        let original = tiny_graph("move me");
+        let id = original.nodes()[0].id;
+        let mut history = History::new();
+        history.record(original.clone(), Some(Coalesce::Nudge(id)));
+        let mut moved = original.clone();
+        moved.move_nodes(&[(id, 42., -18.)]).unwrap();
+        assert_eq!(moved.change_from(&original), GraphChange::Layout);
+        assert_eq!(original.change_from(&moved), GraphChange::Layout);
+        assert_ne!(original.to_json().unwrap(), moved.to_json().unwrap());
+        assert_eq!(original.compile().unwrap(), moved.compile().unwrap());
+        let saved = Graph::from_json(&moved.to_json().unwrap()).unwrap();
+        assert_eq!(saved, moved);
+        let (back, _) = history.step_undo(moved.clone()).unwrap();
+        assert_eq!(back, original);
+        assert_eq!(history.step_redo(back).unwrap().0, saved);
     }
 
     #[test]
