@@ -14,6 +14,10 @@ var MINT: Color:
 var MUTED: Color:
 	get: return Color("#b0b0b0" if dark else "#595959")
 
+var navigation = preload("res://navigation.gd").new()
+var media = preload("res://media.gd").new()
+var automation = preload("res://automation.gd").new()
+var settings = preload("res://settings.gd").new()
 var chat_panel = preload("res://chat.gd").new()
 var sidebar = preload("res://workspace.gd").new()
 var inspector = preload("res://inspector.gd").new()
@@ -24,8 +28,10 @@ var popup := PopupMenu.new()
 var callbacks: Array[Callable] = []
 var title_button: Button
 var focused := false
+var capturing := false
 var png := FileDialog.new()
 var captured: Image
+var cards_by_id := {}
 const INK := [0x252525, 0x168fc1, 0xf59f21, 0x158761, 0xd74d44]
 const HINTS := {
 	"capture": "Drag a region to save as PNG",
@@ -48,6 +54,8 @@ var zoom_label: Label
 var tools := {}
 var tool := "select"
 var pen_options: HBoxContainer
+var erase_options: HBoxContainer
+var fit_button: Button
 var toast := Timer.new()
 var dirty := false
 var document_name := "Field recording"
@@ -81,9 +89,10 @@ func _ready() -> void:
 	_header()
 	_toolbar()
 	_dialogs()
-	for controller in [sidebar, inspector, chat_panel, library_panel, results]:
+	for controller in [sidebar, inspector, chat_panel, library_panel, results, navigation, media, automation]:
 		add_child(controller)
 		controller.setup(self)
+	canvas.navigation = navigation
 	add_child(popup)
 	popup.add_theme_constant_override("v_separation", 10)
 	popup.add_theme_constant_override("icon_max_width", 17)
@@ -108,6 +117,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--starter="):
 			_proceed("example:" + arg.trim_prefix("--starter="))
+	add_child(settings)
+	settings.setup(self)
 	canvas.fit.call_deferred()
 	if "--live" in OS.get_cmdline_user_args():
 		_watch_canvas()
@@ -241,6 +252,11 @@ func _toolbar() -> void:
 		swatch.add_theme_color_override("font_color", Color.hex((color << 8) | 255))
 	for w in [2,4,8]:
 		_button(pen_options, str(w), "Stroke width", func(): canvas.ink_width = w)
+	erase_options = _bar(PRESET_CENTER_TOP, Vector2(0,72), true)
+	_button(erase_options, "Whole stroke", "Remove entire strokes", navigation.set_segment.bind(false))
+	_button(erase_options, "Segment", "Trim the ink under the eraser", navigation.set_segment.bind(true))
+	erase_options.add_child(VSeparator.new())
+	_button(erase_options, "Clear ink…", "Review before clearing all ink", navigation.clear_ink)
 	var history := _bar(PRESET_BOTTOM_LEFT, Vector2(16, -16), true)
 	_button(history, "", "Undo  ·  Ctrl/Cmd Z", func(): _apply({"op":"undo"}), "undo")
 	_button(history, "", "Redo  ·  Ctrl/Cmd Shift Z", func(): _apply({"op":"redo"}), "redo")
@@ -260,16 +276,27 @@ func _toolbar() -> void:
 	zoom_label.add_theme_font_size_override("font_size",13)
 	zoom.add_child(zoom_label)
 	_button(zoom, "", "Zoom in", canvas.zoom_by.bind(1.25), "plus")
-	_button(zoom, "", "Fit canvas  ·  F", canvas.fit, "fit")
+	fit_button = _button(zoom, "", "Fit canvas", canvas.fit, "fit")
+	refresh_shortcuts()
 	zoom.add_child(VSeparator.new())
 	_button(zoom, "", "Inspector", inspect_panel, "inspector")
 	_button(zoom, "", "Focus mode  ·  Escape to return", _focus_mode, "eye")
 	_choose(tool)
 
+func refresh_shortcuts() -> void:
+	for key in tools:
+		var title: String = tools[key].tooltip_text.get_slice("  ·  ", 0)
+		tools[key].tooltip_text = title + "  ·  " + settings.hint(title)
+	fit_button.tooltip_text = "Fit canvas  ·  " + settings.hint("Fit canvas")
+
 func _choose(name_of_tool: String) -> void:
 	tool = name_of_tool
 	canvas.set_tool(tool)
-	pen_options.get_parent().visible = tool == "ink"
+	pen_options.get_parent().visible = not focused and tool == "ink"
+	erase_options.get_parent().visible = not focused and tool == "erase"
+	for i in 2:
+		var active: bool = bool(i) == navigation.segment
+		erase_options.get_child(i).add_theme_stylebox_override("normal", _style(hover if active else Color.TRANSPARENT, 8))
 	for key in tools:
 		var b: Button = tools[key]
 		b.add_theme_stylebox_override("normal", _style(hover if key == tool else Color.TRANSPARENT,8))
@@ -284,6 +311,8 @@ func _set_color(value: int) -> void:
 	canvas.ink_color = value
 
 func _message(text: String, error := false) -> void:
+	if settings.is_inside_tree():
+		settings.record(text, error)
 	status.text = text
 	status.show()
 	status.add_theme_color_override("font_color", Color("#ffb8ab") if error else Color.WHITE)
@@ -319,11 +348,26 @@ func _arrange() -> void:
 	if _apply({"op":"arrange"}):
 		canvas.fit()
 
+# Keep these entry points discoverable even without a keyboard.
 func _more_menu() -> void:
-	_menu(Vector2(size.x-225,70), [["Commands    Ctrl/Cmd K",commands.palette],["Library",library],["Inspector",inspect_panel],["Canvas outline",outline],["Arrange cards",_arrange],["Compile brief",brief],["Last results",desk.show_last],[],["Switch to light" if dark else "Switch to dark",toggle_theme],["Focus mode",_focus_mode],["Save as…",_save]])
+	_menu(Vector2(size.x - 246,70), [
+		["Commands    Ctrl/Cmd K", commands.palette, "keyboard"],
+		["Canvas editing", commands.section.bind("Edit"), "select"],
+		["Navigation and ink", commands.section.bind("View"), "pen"],
+		["Inspector", inspect_panel, "graph"],
+		["Compile brief", brief, "note"],
+		["Last results", desk.show_last, "play"], [],
+		["Project tools", commands.section.bind("Project"), "box"],
+		["Agent and Git", commands.section.bind("Agent"), "chat"],
+		["Voice and capture", _panel.bind(media), "mic"],
+		["Automation", _panel.bind(automation), "refresh"], [],
+		["Settings", _panel.bind(settings), "keyboard"],
+		["Help    F1", settings.help, "sparkles"],
+		["Save as…", _save, "save"]])
 
 func _focus_mode() -> void:
 	focused = not focused
+	canvas.queue_redraw()
 	_close_panels()
 	for bar in bars:
 		bar.visible = not focused
@@ -333,8 +377,8 @@ func _focus_mode() -> void:
 		_message("Press Escape to restore controls")
 
 func _close_panels() -> void:
-	for panel in [sidebar, inspector, chat_panel]:
-		if panel.is_open():
+	for panel in [sidebar, inspector, chat_panel, media, automation, settings]:
+		if panel.is_inside_tree() and panel.is_open():
 			panel.close()
 
 func _panel(panel) -> void:
@@ -356,16 +400,17 @@ func capture() -> void:
 	_choose("capture")
 
 func _capture_region(rect: Rect2) -> void:
-	_choose("select")
+	capturing = true
 	_close_panels()
 	for bar in bars:
 		bar.hide()
 	_hint()
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
+	capturing = false
 	for bar in bars:
 		bar.visible = not focused
-	pen_options.get_parent().hide()
+	_choose("select")
 	var area := Rect2i(rect.abs()).intersection(Rect2i(Vector2i.ZERO,image.get_size()))
 	if area.has_area():
 		captured = image.get_region(area)
@@ -375,7 +420,9 @@ func _capture_region(rect: Rect2) -> void:
 func toggle_theme() -> void:
 	dark = not dark
 	_apply_theme()
-	_close_panels()
+	# A color change must not cancel an active recording or provider run.
+	if chat_panel.is_open():
+		chat_panel._colors()
 	var old_zoom := zoom_label.text
 	for bar in bars:
 		remove_child(bar)
@@ -384,8 +431,12 @@ func toggle_theme() -> void:
 	_header()
 	_toolbar()
 	zoom_label.text = old_zoom
+	if focused:
+		for bar in bars:
+			bar.hide()
 	canvas.set_dark(dark)
 	_update_title()
+	settings.theme_changed()
 
 func _update_title() -> void:
 	get_window().title = document_name + (" •" if dirty else "") + " — Looseleaf"
@@ -393,20 +444,43 @@ func _update_title() -> void:
 	run_button.text = "Running…" if desk.running else ("Fetch & run" if graph.needs_live() else "Run canvas")
 	run_button.disabled = desk.running
 
+# Graph::move_nodes changes only positions. After Rust accepts the transaction,
+# update the same card dictionaries shared by the canvas, inspector and outline.
+func _move_view(command: Dictionary) -> void:
+	var positions: Array
+	if command.op == "move":
+		positions = [[command.id, command.x, command.y]]
+	else:
+		positions = command.positions
+	for move in positions:
+		var card: Dictionary = cards_by_id[move[0]]
+		var point := Vector2(move[1], move[2])
+		card.x = point.x
+		card.y = point.y
+
 func _apply(command: Dictionary) -> bool:
 	var error := str(graph.command(JSON.stringify(command, "", true, true)))
 	if error:
 		_message(error, true)
 		return false
 	var op: String = command.op
+	if op == "copy":
+		return true
 	if op != "save":
-		var data: Dictionary = JSON.parse_string(graph.snapshot())
-		canvas.set_graph(data)
-		desk.changed(data)
+		if op in ["move", "move_selection"]:
+			_move_view(command)
+			desk.changed(desk.data)
+		else:
+			var data: Dictionary = JSON.parse_string(graph.snapshot())
+			cards_by_id.clear()
+			for card in data.nodes:
+				cards_by_id[card.id] = card
+			canvas.set_graph(data)
+			desk.changed(data)
 		canvas.set_results({})
 		inspector.changed(op in ["open","demo","new"])
 		if op in ["add", "duplicate", "template", "create_function"]:
-			canvas.select_node(data.nodes.back().id)
+			canvas.select_node(desk.data.nodes.back().id)
 	if op in ["new", "demo", "open"]:
 		document_name = command.get("path", "Field recording" if op == "demo" else "Untitled").get_file()
 		_choose("select")
@@ -419,6 +493,10 @@ func _apply(command: Dictionary) -> bool:
 		_message("Saved " + document_name)
 	dirty = op not in ["new", "demo", "open", "save"]
 	sidebar.changed(op)
+	navigation.changed(op)
+	for controller in [automation, media, settings]:
+		if controller.is_inside_tree() and controller.has_method("changed"):
+			controller.changed(op)
 	_update_title()
 	return true
 
@@ -543,7 +621,19 @@ func _notification(what: int) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if commands.is_open() or library_panel.is_open() or results.is_open() or event.echo:
 		return
-	if get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
+	var focus := get_viewport().gui_get_focus_owner()
+	if (focus is LineEdit or focus is TextEdit) and event.keycode != KEY_ESCAPE:
+		return
+	if not (settings.is_open() or automation.is_open() or media.is_open()) and event.pressed and event.keycode == KEY_H and not event.is_command_or_control_pressed() and canvas.handle_key(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event.pressed and settings.handle_key(event):
+		get_viewport().set_input_as_handled()
+		return
+	if (media.is_open() and media.handle_key(event)) or (automation.is_open() and automation.handle_key(event)):
+		get_viewport().set_input_as_handled()
+		return
+	if settings.is_open() or automation.is_open() or media.is_open():
 		return
 	if event.keycode == KEY_SPACE:
 		if event.pressed:
@@ -555,6 +645,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if not event.pressed:
 		return
+	for controller in [sidebar, chat_panel, navigation, canvas]:
+		if controller.has_method("handle_key") and controller.handle_key(event):
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_command_or_control_pressed():
 		match event.keycode:
 			KEY_K: commands.palette()

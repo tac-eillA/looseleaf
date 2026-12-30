@@ -46,7 +46,13 @@ var _nodes := {}
 var _edges := []
 var _strokes := []
 var _tool := "select"
+var navigation
 var _selected := ""
+var _selection := {}
+var _frames := []
+var _membership := {}
+var _folded := {}
+var _stroke_bounds := []
 var _link := ""
 var _gesture := ""
 var _down := Vector2.ZERO
@@ -105,16 +111,47 @@ func set_graph(data: Dictionary) -> void:
 			_links[edge.to].pins[edge.input] = true
 	_edges = data.edges
 	_strokes = data.strokes
-	if not _nodes.has(_selected):
-		_selected = ""
+	_stroke_bounds.clear()
+	for stroke in _strokes:
+		var first: Array = stroke.points[0]
+		var bounds := Rect2(first[0], first[1], 0, 0)
+		for point in stroke.points:
+			bounds = bounds.expand(Vector2(point[0], point[1]))
+		_stroke_bounds.append(bounds.grow(stroke.width))
+	_frames = data.get("frames", [])
+	_membership.clear()
+	_folded.clear()
+	for frame in _frames:
+		for id in frame.nodes:
+			_membership[id] = frame
+			if frame.collapsed:
+				_folded[id] = frame.nodes[0]
+	_select(_selection.keys(), _selected)
 	if not _nodes.has(_link):
 		_link = ""
 	queue_redraw()
 
 
 func select_node(id: String) -> void:
-	_selected = id if _nodes.has(id) else ""
+	_select([id], id)
+
+
+func _select(ids: Array, primary := "") -> void:
+	_selection.clear()
+	for id in ids:
+		if not _nodes.has(id) or _selection.has(id):
+			continue
+		if _folded.has(id):
+			for member in _membership[id].nodes:
+				_selection[member] = true
+		else:
+			_selection[id] = true
+	_selected = primary if _selection.has(primary) else ("" if _selection.is_empty() else _selection.keys()[0])
 	queue_redraw()
+
+
+func selected_ids() -> Array:
+	return _selection.keys()
 
 
 func selected_id() -> String:
@@ -127,7 +164,7 @@ func focus_node(id: String) -> void:
 	_cancel()
 	select_node(id)
 	_zoom = clampf(_zoom, 1.0, 1.5)
-	_origin = size * 0.5 - _rect(id).get_center() * _zoom
+	_origin = size * 0.5 - _visible_rect(id).get_center() * _zoom
 	zoom_changed.emit(_zoom)
 
 
@@ -135,7 +172,10 @@ func _context(p: Vector2) -> void:
 	_cancel()
 	var id := _hit(_world(p))
 	if id != "":
-		select_node(id)
+		if not _selection.has(id):
+			select_node(id)
+		else:
+			_selected = id
 		context_requested.emit(_nodes[id], p)
 
 
@@ -178,15 +218,19 @@ func center_world() -> Vector2:
 func fit() -> void:
 	var bounds := Rect2()
 	var empty := true
-	for node in _nodes.values():
-		var rect := Rect2(Vector2(node.x, node.y), _dimensions(node))
+	for id in _nodes:
+		if _membership.has(id):
+			continue
+		var rect := _rect(id)
 		bounds = rect if empty else bounds.merge(rect)
 		empty = false
-	for stroke in _strokes:
-		for p in stroke.points:
-			var point := Vector2(p[0], p[1])
-			bounds = Rect2(point, Vector2.ZERO) if empty else bounds.expand(point)
-			empty = false
+	for frame in _frames:
+		var rect := _frame_rect(frame)
+		bounds = rect if empty else bounds.merge(rect)
+		empty = false
+	for area in _stroke_bounds:
+		bounds = area if empty else bounds.merge(area)
+		empty = false
 	var room := (size - Vector2(88, 152)).max(Vector2.ONE)
 	_zoom = clampf(minf(room.x / maxf(bounds.size.x, 1), room.y / maxf(bounds.size.y, 1)), 0.001, 1.08)
 	if empty:
@@ -207,7 +251,7 @@ func zoom_by(factor: float, anchor := size * 0.5) -> void:
 func _position(id: String) -> Vector2:
 	var node: Dictionary = _nodes[id]
 	var pos := Vector2(node.x, node.y)
-	return pos + _drag_delta if id == _selected else pos
+	return pos + _drag_delta if _selection.has(id) else pos
 
 
 func _dimensions(node: Dictionary) -> Vector2:
@@ -239,7 +283,7 @@ func _jack(id: String, output: bool, pin: String) -> Vector2:
 func _jack_at(p: Vector2, output: bool) -> Dictionary:
 	var reach := maxf(12, 6.5 * _zoom + 5.5) / _zoom
 	for id in _nodes:
-		if not _rect(id).grow(reach).has_point(p):
+		if _folded.has(id) or not _rect(id).grow(reach).has_point(p):
 			continue
 		var names := _names(_nodes[id], output)
 		for pin in (names if names else [""]):
@@ -249,29 +293,160 @@ func _jack_at(p: Vector2, output: bool) -> Dictionary:
 
 
 func _hit(p: Vector2) -> String:
-	if not _selected.is_empty() and _rect(_selected).has_point(p):
+	if not _selected.is_empty() and not _folded.has(_selected) and _rect(_selected).has_point(p):
 		return _selected
 	var ids := _nodes.keys()
 	ids.reverse()
 	for id in ids:
-		if _rect(id).has_point(p):
+		if not _folded.has(id) and _rect(id).has_point(p):
 			return id
 	return ""
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event.is_pressed() or event.is_echo() or event.is_command_or_control_pressed():
+func _select_all() -> void:
+	_select(_nodes.keys())
+
+
+func _batch(op: String) -> void:
+	requested.emit({"op":op, "ids":selected_ids()})
+
+
+func delete_selection() -> void:
+	_batch("delete_selection")
+
+
+func duplicate_selection() -> void:
+	_insert("duplicate_selection")
+
+
+func _insert(op: String) -> void:
+	# The host synchronously refreshes our snapshot on success.
+	var count := _nodes.size()
+	_batch(op)
+	if _nodes.size() <= count:
 		return
+	var added := _nodes.keys().slice(count)
+	_select(added)
+	var viewport := Rect2(_world(Vector2.ZERO), size / _zoom)
+	for id in added:
+		if viewport.intersects(_visible_rect(id)):
+			return
+	_origin = size * 0.5 - _visible_rect(_selected).get_center() * _zoom
+
+
+func _toggle_frame() -> void:
+	if _membership.has(_selected):
+		_select(_membership[_selected].nodes, _selected)
+	if _selected != "":
+		requested.emit({"op":"toggle_frame", "id":_selected})
+
+
+func actions() -> Array:
+	return [
+		["Select all nodes", _select_all],
+		["Copy selected nodes", _batch.bind("copy")],
+		["Paste nodes", _insert.bind("paste")],
+		["Duplicate selected nodes", duplicate_selection],
+		["Delete selection", delete_selection],
+		["Group into frame", _batch.bind("group")],
+		["Ungroup frame", _batch.bind("ungroup")],
+		["Collapse or expand frame", _toggle_frame],
+		["Align left", _arrange.bind(0, 0.0)],
+		["Align horizontal centers", _arrange.bind(0, 0.5)],
+		["Align right", _arrange.bind(0, 1.0)],
+		["Align top", _arrange.bind(1, 0.0)],
+		["Align vertical centers", _arrange.bind(1, 0.5)],
+		["Align bottom", _arrange.bind(1, 1.0)],
+		["Distribute horizontally", _arrange.bind(0, -1.0)],
+		["Distribute vertically", _arrange.bind(1, -1.0)],
+	]
+
+
+func handle_key(event: InputEventKey) -> bool:
+	if not event.pressed or event.echo or event.alt_pressed:
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is TextEdit or focus is LineEdit:
+		return false
 	if event.keycode == KEY_ESCAPE:
+		var handled := _gesture != "" or _link != "" or _selected != ""
 		_cancel()
 		select_node("")
-	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _selected != "":
-		edit_requested.emit(_nodes[_selected])
-	elif event.keycode in [KEY_DELETE, KEY_BACKSPACE] and _selected != "":
-		requested.emit({"op":"delete", "id":_selected})
+		return handled
+	if _gesture != "":
+		return false
+	if event.is_command_or_control_pressed():
+		match event.keycode:
+			KEY_A: _select_all()
+			KEY_C: _batch("copy")
+			KEY_V: _insert("paste")
+			KEY_D: duplicate_selection()
+			KEY_G: _batch("ungroup" if event.shift_pressed else "group")
+			_: return false
+	elif _selected == "":
+		return false
+	elif event.keycode == KEY_H and _membership.has(_selected):
+		_toggle_frame()
+	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		if _folded.has(_selected):
+			_toggle_frame()
+		else:
+			edit_requested.emit(_nodes[_selected])
+	elif event.keycode in [KEY_DELETE, KEY_BACKSPACE]:
+		delete_selection()
 	else:
+		return false
+	return true
+
+
+# Whole frames reserve their expanded footprint, including when collapsed.
+# Partial selections inside an expanded frame arrange their cards separately.
+func _arrange(axis: int, fraction: float) -> void:
+	var groups := {}
+	for frame in _frames:
+		if frame.nodes.all(func(id): return _selection.has(id)):
+			for id in frame.nodes:
+				groups[id] = frame.nodes[0]
+	var units := {}
+	var bounds := Rect2()
+	for id in _nodes:
+		if not _selection.has(id):
+			continue
+		var key: String = groups.get(id, id)
+		var rect := _rect(id)
+		bounds = rect if units.is_empty() else bounds.merge(rect)
+		if not units.has(key):
+			units[key] = {"rect":rect, "ids":[]}
+		var unit: Dictionary = units[key]
+		unit.rect = unit.rect.merge(rect)
+		unit.ids.append(id)
+	var ordered := units.values()
+	var distribute := fraction < 0
+	if ordered.size() < (3 if distribute else 2):
 		return
-	get_viewport().set_input_as_handled()
+	var cursor := 0.0
+	var gap := 0.0
+	if distribute:
+		ordered.sort_custom(func(a, b): return a.rect.position[axis] < b.rect.position[axis])
+		cursor = ordered.front().rect.position[axis]
+		var room: float = ordered.back().rect.end[axis] - cursor
+		for unit in ordered:
+			room -= unit.rect.size[axis]
+		gap = 26.0 if room < 0 else room / (ordered.size() - 1)
+	var positions := []
+	for unit in ordered:
+		var rect: Rect2 = unit.rect
+		var target := cursor if distribute else bounds.position[axis] + fraction * (bounds.size[axis] - rect.size[axis])
+		cursor += rect.size[axis] + gap
+		var delta := target - rect.position[axis]
+		if is_zero_approx(delta):
+			continue
+		for id in unit.ids:
+			var pos := _position(id)
+			pos[axis] += delta
+			positions.append([id, pos.x, pos.y])
+	if positions:
+		requested.emit({"op":"move_selection", "positions":positions})
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -283,7 +458,7 @@ func _gui_input(event: InputEvent) -> void:
 				zoom_by(1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12, event.position)
 		elif event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_MIDDLE:
 			if event.pressed:
-				_begin(event.position, event.double_click, event.button_index == MOUSE_BUTTON_MIDDLE)
+				_begin(event.position, event.double_click, event.button_index == MOUSE_BUTTON_MIDDLE, event.shift_pressed)
 			else:
 				_finish(event.position)
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
@@ -325,7 +500,7 @@ func _gui_input(event: InputEvent) -> void:
 			_motion(event.position, event.pressure)
 
 
-func _begin(p: Vector2, twice: bool, middle: bool) -> void:
+func _begin(p: Vector2, twice: bool, middle: bool, additive := false) -> void:
 	_down = p
 	_pointer = p
 	var world := _world(p)
@@ -342,7 +517,16 @@ func _begin(p: Vector2, twice: bool, middle: bool) -> void:
 	else:
 		var jack := _jack_at(world, true)
 		var id: String = jack.get("id", _hit(world))
-		select_node(id)
+		if _tool == "select" and not jack:
+			var frame := _frame_at(world) if id == "" else {}
+			if frame or additive:
+				_select_gesture(id, frame, twice, additive)
+				_update_cursor()
+				return
+		if id == "" or not _selection.has(id) or jack or twice or _tool == "connect":
+			select_node(id)
+		else:
+			_selected = id
 		if jack and _tool == "select":
 			_link = id
 			_link_pin = jack.pin
@@ -365,6 +549,37 @@ func _begin(p: Vector2, twice: bool, middle: bool) -> void:
 	queue_redraw()
 
 
+func _select_gesture(id: String, frame: Dictionary, twice: bool, additive: bool) -> void:
+	if id == "" and not frame:
+		_gesture = "box"
+		return
+	var members: Array = frame.nodes if frame else [id]
+	if additive:
+		var ids := _selection.duplicate()
+		var remove := members.all(func(member): return ids.has(member))
+		for member in members:
+			if remove:
+				ids.erase(member)
+			else:
+				ids[member] = true
+		_select(ids.keys())
+		return
+	_select(members)
+	if twice or _world(_down).x < _frame_rect(frame).position.x + 32:
+		_toggle_frame()
+	else:
+		_gesture = "move"
+
+
+func _move_delta(p: Vector2) -> Vector2:
+	var delta := (p - _down) / _zoom
+	if navigation and _selected != "":
+		var node: Dictionary = _nodes[_selected]
+		var base := Vector2(node.x, node.y)
+		return navigation.snap(_selected, base + delta) - base
+	return delta
+
+
 func _connect_nodes(source: String, target: String) -> void:
 	if _has_ports(_nodes[source]) or _has_ports(_nodes[target]):
 		wire_requested.emit(_nodes[source], _nodes[target])
@@ -380,7 +595,7 @@ func _motion(p: Vector2, pressure: float) -> void:
 	var world := _world(p)
 	match _gesture:
 		"move":
-			_drag_delta = (p - _down) / _zoom
+			_drag_delta = _move_delta(p)
 		"pan":
 			_origin += p - _pointer
 		"ink":
@@ -392,7 +607,7 @@ func _motion(p: Vector2, pressure: float) -> void:
 			_points.append([world.x, world.y, value])
 		"erase":
 			_erase(world)
-		"capture":
+		"capture", "box":
 			pass
 		_:
 			if _link == "":
@@ -411,7 +626,14 @@ func _finish(p: Vector2) -> void:
 	var op := _gesture
 	_gesture = ""
 	_drag_delta = Vector2.ZERO
-	if op == "capture":
+	if op == "box" and p.distance_to(_down) >= 3:
+		var rect := Rect2(_world(_down), (p - _down) / _zoom).abs()
+		var ids := selected_ids()
+		for id in _nodes:
+			if _folded.get(id, id) == id and rect.intersects(_visible_rect(id), true):
+				ids.append(id)
+		_select(ids)
+	elif op == "capture":
 		var rect := Rect2(_down, p - _down).abs().intersection(Rect2(Vector2.ZERO, size))
 		if rect.size.x >= 4 and rect.size.y >= 4:
 			capture_requested.emit(rect)
@@ -427,8 +649,17 @@ func _finish(p: Vector2) -> void:
 			select_node(target)
 		_link = ""
 	elif op == "move" and not tapped and _selected != "" and p.distance_to(_down) > 2:
-		var pos := _position(_selected) + (p - _down) / _zoom
-		requested.emit({"op":"move", "id":_selected, "x":pos.x, "y":pos.y})
+		var delta := _move_delta(p)
+		if not delta.is_zero_approx():
+			if _selection.size() == 1:
+				var pos := _position(_selected) + delta
+				requested.emit({"op":"move", "id":_selected, "x":pos.x, "y":pos.y})
+			else:
+				var positions := []
+				for id in _selection:
+					var pos := _position(id) + delta
+					positions.append([id, pos.x, pos.y])
+				requested.emit({"op":"move_selection", "positions":positions})
 	elif op == "ink":
 		requested.emit({"op":"ink", "points":_points, "width":ink_width, "color":ink_color})
 		_points = []
@@ -437,7 +668,11 @@ func _finish(p: Vector2) -> void:
 
 
 func _erase(p: Vector2) -> void:
+	if navigation and navigation.erase_at(p):
+		return
 	for i in range(_strokes.size() - 1, -1, -1):
+		if not _stroke_bounds[i].grow(9 / _zoom).has_point(p):
+			continue
 		var stroke: Dictionary = _strokes[i]
 		var last := Vector2(stroke.points[0][0], stroke.points[0][1])
 		for sample in stroke.points:
@@ -449,26 +684,97 @@ func _erase(p: Vector2) -> void:
 			last = next
 
 
+func _frame_rect(frame: Dictionary) -> Rect2:
+	var bounds := _rect(frame.nodes[0])
+	for id in frame.nodes:
+		bounds = bounds.merge(_rect(id))
+	if frame.collapsed:
+		return Rect2(bounds.position, Vector2(CARD.x, 64))
+	return bounds.grow_individual(18, 44, 18, 18)
+
+
+func _visible_rect(id: String) -> Rect2:
+	return _frame_rect(_membership[id]) if _folded.has(id) else _rect(id)
+
+
+func _frame_at(world: Vector2) -> Dictionary:
+	for i in range(_frames.size() - 1, -1, -1):
+		var frame: Dictionary = _frames[i]
+		var rect := _frame_rect(frame)
+		if rect.has_point(world) and (frame.collapsed or world.y < rect.position.y + 36):
+			return frame
+	return {}
+
+
+func _draw_frame(frame: Dictionary, area: Rect2) -> void:
+	var rect := Rect2(_origin + area.position * _zoom, area.size * _zoom)
+	if not rect.intersects(Rect2(Vector2.ZERO, size)):
+		return
+	var active: bool = frame.nodes.all(func(id): return _selection.has(id))
+	var tint: Color = ACCENT.function[int(_dark)] if active else _secondary
+	var box := StyleBoxFlat.new()
+	box.set_corner_radius_all(maxi(2, roundi(12 * _zoom)))
+	box.bg_color = _body_color if frame.collapsed else Color(tint, 0.055)
+	box.border_color = Color(tint, 0.95 if active else 0.38)
+	box.set_border_width_all(2 if active else 1)
+	draw_style_box(box, rect)
+	if _zoom < 0.25:
+		return
+	var center := rect.position + Vector2(18, 32 if frame.collapsed else 19) * _zoom
+	var arrow := PackedVector2Array()
+	for point in [Vector2(-5, -2), Vector2(0, 3), Vector2(5, -2)]:
+		arrow.append(center + (point.rotated(-PI / 2) if frame.collapsed else point) * _zoom)
+	draw_polyline(arrow, tint, maxf(1.5, 2 * _zoom), true)
+	_label("Frame  ·  %d nodes" % frame.nodes.size(), center + Vector2(16 * _zoom, 0),
+		rect.size.x - 44 * _zoom, maxi(9, roundi(14 * _zoom)), tint)
+
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#181818") if _dark else PAPER)
 	_grid()
+	var folded_rects := {}
+	for frame in _frames:
+		var area := _frame_rect(frame)
+		if frame.collapsed:
+			folded_rects[frame.nodes[0]] = area
+		else:
+			_draw_frame(frame, area)
 	for edge in _edges:
-		var a := _jack(edge.from, true, edge.get("output", ""))
-		var b := _jack(edge.to, false, edge.get("input", ""))
-		_wire(a, b, _accent(edge.from), _selected in [edge.from, edge.to])
+		var source: String = _folded.get(edge.from, "")
+		var target: String = _folded.get(edge.to, "")
+		if source != "" and source == target:
+			continue
+		var a: Vector2
+		var b: Vector2
+		if source != "":
+			var rect: Rect2 = folded_rects[source]
+			a = Vector2(rect.end.x, rect.get_center().y)
+		else:
+			a = _jack(edge.from, true, edge.get("output", ""))
+		if target != "":
+			var rect: Rect2 = folded_rects[target]
+			b = Vector2(rect.position.x, rect.get_center().y)
+		else:
+			b = _jack(edge.to, false, edge.get("input", ""))
+		_wire(a, b, _accent(edge.from), _selection.has(edge.from) or _selection.has(edge.to))
+	for id in folded_rects:
+		_draw_frame(_membership[id], folded_rects[id])
 	if _link != "":
 		_wire(_jack(_link, true, _link_pin), _world(_pointer), _accent(_link), true)
 	for id in _nodes:
-		if id != _selected:
+		if id != _selected and not _folded.has(id):
 			_card(id)
-	if _selected != "":
+	if _selected != "" and not _folded.has(_selected):
 		_card(_selected)
 	draw_set_transform(_origin, 0, Vector2.ONE * _zoom)
-	for stroke in _strokes:
-		_ink(stroke.points, stroke.color, stroke.width)
+	var visible_area := Rect2(_world(Vector2.ZERO), size / _zoom).grow(2 / _zoom)
+	for i in _strokes.size():
+		if visible_area.intersects(_stroke_bounds[i]):
+			var stroke: Dictionary = _strokes[i]
+			_ink(stroke.points, stroke.color, stroke.width)
 	if not _points.is_empty():
 		_ink(_points, ink_color, ink_width)
-	if _gesture == "capture":
+	if _gesture in ["capture", "box"]:
 		draw_set_transform(Vector2.ZERO)
 		var rect := Rect2(_down, _pointer - _down).abs()
 		var tint: Color = ACCENT.function[int(_dark)]
@@ -509,18 +815,27 @@ func _wire(start: Vector2, end: Vector2, color: Color, active: bool) -> void:
 	var reach := clampf(delta.x * 0.55, 44, 180) if delta.x >= 0 else clampf(
 		-delta.x * 0.35 + 70 + absf(delta.y) * 0.08, 90, 240)
 	var handle := Vector2(reach, 0)
+	# A cubic stays inside the bounds of its endpoints and handles.
+	var bounds := Rect2(start, delta).abs().expand(start + handle).expand(end - handle)
+	if not Rect2(_world(Vector2.ZERO), size / _zoom).grow(12 / _zoom).intersects(bounds, true):
+		return
+	# At overview scale a short connection needs only a few segments.
+	var extent := bounds.size.length() * _zoom
+	var segments := 4 if extent < 20 else (12 if extent < 80 else 32)
 	var points := PackedVector2Array()
-	for i in 33:
-		var p := start.bezier_interpolate(start + handle, end - handle, end, i / 32.0)
-		points.append(_origin + p * _zoom)
+	points.resize(segments + 1)
+	for i in segments + 1:
+		var p := start.bezier_interpolate(start + handle, end - handle, end, float(i) / segments)
+		points[i] = _origin + p * _zoom
 	var tint := Color(color, 1.0 if active else 0.72)
 	draw_polyline(points, tint, 2.25 if active else 1.75, true)
 	var length := 9.0 if active else 7.0
 	if delta.length() * _zoom > 4.5 * length:
-		var axis := points[15].direction_to(points[17]) * length
-		var back := points[16] - axis * 0.55
+		var mid := segments >> 1
+		var axis := points[mid - 1].direction_to(points[mid + 1]) * length
+		var back := points[mid] - axis * 0.55
 		var wing := axis.orthogonal() * 0.68
-		draw_polyline([back + wing, points[16] + axis * 0.55, back - wing], tint, length * 0.38, true)
+		draw_polyline([back + wing, points[mid] + axis * 0.55, back - wing], tint, length * 0.38, true)
 
 
 func _label(text: String, at: Vector2, width: float, pixels: int, color: Color, right := false) -> void:
@@ -549,11 +864,15 @@ func _card(id: String) -> void:
 	if not Rect2(Vector2.ZERO, size).intersects(rect.grow(16)):
 		return
 	var accent := _accent(id)
+	if _zoom < 0.14:
+		draw_rect(rect, _body_color)
+		draw_rect(rect, accent if _selection.has(id) else _divider, false, 1.0)
+		return
 	var box := StyleBoxFlat.new()
 	box.set_corner_radius_all(maxi(6, roundi(12 * _zoom)))
-	box.set_border_width_all(2 if _selected == id else 1)
+	box.set_border_width_all(2 if _selection.has(id) else 1)
 	box.border_color = Color("#515151") if _dark else Color("#c8c8c8")
-	if _selected == id:
+	if _selection.has(id):
 		box.border_color = accent
 	elif _hover == id:
 		box.border_color = Color("#898989") if _dark else Color("#808080")
@@ -562,8 +881,6 @@ func _card(id: String) -> void:
 	box.shadow_size = 14
 	box.shadow_offset = Vector2(0, 3)
 	draw_style_box(box, rect)
-	if _zoom < 0.14:
-		return
 	var w := rect.size.x
 	var pos := rect.position
 	var pad := maxf(7, 14 * _zoom)

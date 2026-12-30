@@ -22,6 +22,21 @@ if ! command -v make >/dev/null && command -v nix-build >/dev/null; then
     make_dir="$(nix-build '<nixpkgs>' -A gnumake --no-out-link)"
     export PATH="$make_dir/bin:$PATH"
 fi
+# Make already-installed Nix tools visible without fetching voice models or
+# making the optional audio stack a prerequisite for editing a canvas.
+if command -v nix-instantiate >/dev/null; then
+    for tool in whisper-cli ffmpeg; do
+        if ! command -v "$tool" >/dev/null; then
+            package=$tool
+            if [[ $tool == whisper-cli ]]; then package=whisper-cpp; fi
+            path=$(nix-instantiate --eval --strict -E "(import <nixpkgs> {}).$package.outPath" 2>/dev/null || true)
+            path=${path//\"/}
+            if [[ $path == /nix/store/* && -x "$path/bin/$tool" ]]; then
+                export PATH="$path/bin:$PATH"
+            fi
+        fi
+    done
+fi
 cargo build --locked --manifest-path "$bridge/Cargo.toml" --target-dir "$bridge/target"
 mkdir -p "$project/bin" "$project/icons"
 # Replace the file atomically in case another preview still maps it.

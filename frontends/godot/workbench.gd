@@ -201,7 +201,7 @@ func _start(live: bool) -> void:
 	var report: Dictionary = JSON.parse_string(reply)
 	last_result = report
 	app.canvas.set_results(report)
-	if modal.visible or app.editor.visible or app.files.visible or app.confirm.visible or images.visible or app.commands.is_open() or app.library_panel.is_open() or app.png.visible:
+	if modal.visible or app.editor.visible or app.files.visible or app.confirm.visible or images.visible or app.commands.is_open() or app.library_panel.is_open() or app.automation.is_open() or app.png.visible:
 		app._message("Run finished  ·  Ctrl/Cmd K → Last results")
 		return
 	_results(report)
@@ -219,11 +219,12 @@ func context(node: Dictionary, at: Vector2) -> void:
 	if node.get("code", "") != "":
 		_action("Inputs", inspect.bind(node))
 		_action("Edit function", _code.bind(node))
+	_action("Save as function…", app.library_panel.save_cards.bind(node.id))
 	_action("Edit card", app._edit.bind(node))
 	_action("Attach image…", attach.bind(node.id))
 	if node.images.size():
 		_action("View images (%d)" % node.images.size(), gallery.bind(node))
-	_action("Duplicate", app._apply.bind({"op":"duplicate", "id":node.id}))
+	_action("Duplicate", app.canvas.duplicate_selection)
 	for edge in data.edges:
 		if edge.from == node.id or edge.to == node.id:
 			var other = edge.from if edge.to == node.id else edge.to
@@ -233,7 +234,7 @@ func context(node: Dictionary, at: Vector2) -> void:
 					_action("Disconnect " + peer.title.left(32) + pin, app._apply.bind({"op":"disconnect", "id":edge.id}))
 					break
 	context_menu.add_separator()
-	_action("Delete", app._apply.bind({"op":"delete", "id":node.id}))
+	_action("Delete", app.canvas.delete_selection)
 	context_menu.popup(Rect2i(Vector2i(at), Vector2i.ZERO))
 
 func inspect(node: Dictionary) -> void:

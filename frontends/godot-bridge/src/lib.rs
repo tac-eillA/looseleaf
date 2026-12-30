@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 mod ask;
+mod automation;
+mod editing;
 mod library;
+mod navigation;
 mod run;
 use looseleaf_runtime::NodeTemplate;
 use std::collections::BTreeMap;
@@ -145,6 +148,34 @@ enum Command {
         id: NodeId,
         image_id: ImageId,
     },
+    Navigation {
+        action: navigation::Action,
+    },
+    InsertFunction {
+        document: String,
+    },
+    Copy {
+        ids: Vec<NodeId>,
+    },
+    Paste,
+    DuplicateSelection {
+        ids: Vec<NodeId>,
+    },
+    DeleteSelection {
+        ids: Vec<NodeId>,
+    },
+    MoveSelection {
+        positions: Vec<(NodeId, f32, f32)>,
+    },
+    Group {
+        ids: Vec<NodeId>,
+    },
+    Ungroup {
+        ids: Vec<NodeId>,
+    },
+    ToggleFrame {
+        id: NodeId,
+    },
     Arrange,
     Instruction {
         text: String,
@@ -190,6 +221,7 @@ struct Session {
     graph: Graph,
     undo: Vec<Graph>,
     redo: Vec<Graph>,
+    clipboard: editing::Clipboard,
 }
 
 impl Default for Session {
@@ -199,16 +231,19 @@ impl Default for Session {
             graph: Graph::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            clipboard: Default::default(),
         }
     }
 }
 
 impl Session {
-    // The view omits e.g. embedded images, frames and bookmarks. It is
+    // The view omits e.g. embedded image bytes. It is
     // deliberately never used to reconstruct the document when saving.
     fn snapshot(&self) -> String {
         #[derive(Serialize)]
-        struct View {
+        struct View<'a> {
+            frames: &'a [looseleaf_domain::graph::Frame],
+            bookmarks: &'a [looseleaf_domain::graph::Bookmark],
             instruction: String,
             nodes: Vec<serde_json::Value>,
             edges: Vec<serde_json::Value>,
@@ -221,6 +256,8 @@ impl Session {
             width: f32,
         }
         let view = View {
+            frames: self.graph.frames(),
+            bookmarks: self.graph.bookmarks(),
             instruction:self.graph.build_instruction().unwrap_or_default().into(),
             nodes: self
                 .graph
@@ -269,6 +306,7 @@ impl Session {
         use Command::*;
         let command = serde_json::from_str(request)?;
         match command {
+            Copy { ids } => self.clipboard.copy(&self.graph, &ids),
             Save { path } => self.graph.save_to_path(path),
             Open { .. } | Demo | New => {
                 let graph = match command {
@@ -278,6 +316,7 @@ impl Session {
                 };
                 *self = Self {
                     graph,
+                    clipboard: std::mem::take(&mut self.clipboard),
                     ..Self::default()
                 };
                 Ok(())
@@ -295,6 +334,20 @@ impl Session {
             change => {
                 let mut next = self.graph.clone();
                 match change {
+                    Navigation { action } => {
+                        navigation::apply(&mut next, action)?;
+                        if next == self.graph {
+                            return Ok(());
+                        }
+                    }
+                    InsertFunction { document } => next = automation::insert(&next, &document)?,
+                    Paste => self.clipboard.paste(&mut next)?,
+                    DuplicateSelection { ids } => editing::duplicate(&mut next, &ids)?,
+                    DeleteSelection { ids } => next.delete_nodes(&ids)?,
+                    MoveSelection { positions } => next.move_nodes(&positions)?,
+                    Group { ids } => next.group_nodes(&ids)?,
+                    Ungroup { ids } => next.ungroup_nodes(&ids)?,
+                    ToggleFrame { id } => next.toggle_frame(id)?,
                     Arrange => library::arrange(&mut next)?,
                     Instruction { text } => next.set_build_instruction(Some(text))?,
                     Attach { id, path } => {

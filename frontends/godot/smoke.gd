@@ -58,7 +58,7 @@ func _run() -> void:
 	DirAccess.remove_absolute(target)
 	print("Looseleaf Godot round trip passed")
 	var success = await _exercise_workflows(app)
-	if not success:
+	if not success or not await _exercise_tools(app):
 		quit(1)
 		return
 	quit()
@@ -151,4 +151,77 @@ func _exercise_workflows(app):
 	assert(app._apply({"op":"detach","id":note.id,"image_id":note.images.front()}))
 	assert(desk.data.nodes.front().images.is_empty())
 	print("Library, local runs, commands and images passed")
+	return true
+
+func _exercise_tools(app):
+	var desk = app.desk
+	app.settings.prefs.keys["Draw"] = "Shift+Q"
+	app.refresh_shortcuts()
+	assert(app.tools.ink.tooltip_text.ends_with("Shift+Q"))
+	app.commands.wheel(Vector2(300,300))
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_B
+	app.commands._input(key)
+	assert(app.commands.is_open())
+	key.shift_pressed = true
+	key.keycode = KEY_Q
+	app.commands._input(key)
+	assert(not app.commands.is_open() and app.tool == "ink")
+	app.settings.prefs.keys.clear()
+	app.refresh_shortcuts()
+	for section in ["Edit", "Library", "Project", "Agent", "View", "Media", "Automation", "Settings"]:
+		app.commands.section(section)
+		assert(not app.commands.buttons.is_empty())
+		app.commands.close()
+	assert(app._apply({"op":"demo"}))
+	var ids := [desk.data.nodes[0].id, desk.data.nodes[1].id]
+	assert(app._apply({"op":"copy", "ids":ids}) and not app.dirty)
+	assert(app._apply({"op":"paste"}))
+	assert(desk.data.nodes.size() == 6 and desk.data.edges.size() == 5)
+	assert(app._apply({"op":"undo"}) and desk.data.nodes.size() == 4)
+	assert(app._apply({"op":"group", "ids":ids}))
+	assert(app._apply({"op":"toggle_frame", "id":ids[0]}))
+	assert(app._apply({"op":"move_selection", "positions":[[ids[0],123,456],[ids[1],789,654]]}))
+	assert(app.canvas._nodes[ids[1]].x == 789 and desk.data.nodes[0].y == 456)
+	assert(app._apply({"op":"ungroup", "ids":ids}))
+	assert(app._apply({"op":"move", "id":ids[0],"x":321,"y":333}))
+	assert(app.canvas._nodes[ids[0]].x == 321 and desk.data.nodes[0].y == 333)
+	assert(JSON.parse_string(app.graph.snapshot()).nodes[0].x == 321)
+	assert(app._apply({"op":"undo"}) and desk.data.nodes[0].x == 123)
+	assert(app._apply({"op":"redo"}) and desk.data.nodes[0].x == 321)
+	app.navigation.add_bookmark()
+	assert(desk.data.bookmarks.size() == 1)
+	app.navigation.remove_bookmark()
+	assert(desk.data.bookmarks.is_empty())
+	app.navigation.set_segment(true)
+	assert(app.tool == "erase")
+	app.media.open()
+	app.media.transcript.text = "Test recording draft"
+	app.media._send_note()
+	assert(desk.data.nodes.back().body == "Test recording draft")
+	app.settings.open()
+	assert(app.settings.is_open())
+	app.settings.close()
+	app.automation.open()
+	assert(app.automation.is_open())
+	app.automation.close()
+	assert(app._apply({"op":"new"}))
+	desk._place("kits", "clean-list")
+	await desk.run_canvas()
+	var expected: String = desk.last_result.results.back().text
+	app.results.close()
+	var local := LooseleafLocal.new()
+	var reply: Dictionary = JSON.parse_string(local.capture(app.graph, "Clean", "Test", "[]", false))
+	assert(reply.has("document"))
+	var count: int = desk.data.nodes.size()
+	assert(app._apply({"op":"insert_function","document":reply.document}))
+	assert(desk.data.nodes.size() == count * 2)
+	assert(local.start_offline(reply.document).is_empty())
+	var report := ""
+	while report.is_empty():
+		await create_timer(0.02).timeout
+		report = local.poll()
+	assert(JSON.parse_string(report).results.back().text == expected)
+	print("Canvas tools, panels, function insertion and offline job passed")
 	return true

@@ -13,9 +13,18 @@ var line: Color
 var ink: Color
 var muted: Color
 var entries := {}
+const FUNCTIONS := "user://functions"
+const JOBS := "user://jobs"
+var local := LooseleafLocal.new()
+var picker := FileDialog.new()
+var exporting := ""
 
 func setup(host) -> void:
 	app = host
+	add_child(picker)
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["*.json ; Looseleaf function"])
+	picker.file_selected.connect(_picked)
 	var layer := CanvasLayer.new()
 	layer.layer = 9
 	add_child(layer)
@@ -143,6 +152,8 @@ func open() -> void:
 	var bar := _row(column, 55)
 	_gap(bar, 10)
 	footer = _label(bar, "", true)
+	footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	shade.show()
 	_page("Nodes")
 
@@ -177,7 +188,9 @@ func _page(section: String) -> void:
 		footer.text = "Choose a workflow or node to add a copy to this canvas."
 	else:
 		var search := LineEdit.new()
-		search.placeholder_text = "Search function templates…"
+		var tools := _row(content, 36)
+		search.placeholder_text = "Search functions…"
+		search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		search.clear_button_enabled = true
 		search.custom_minimum_size.y = 36
 		search.add_theme_color_override("font_color", ink)
@@ -187,7 +200,9 @@ func _page(section: String) -> void:
 		style.set_content_margin_all(8)
 		search.add_theme_stylebox_override("normal", style)
 		search.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		content.add_child(search)
+		tools.add_child(search)
+		_button(tools, "Save cards…", save_cards).custom_minimum_size = Vector2(96, 32)
+		_button(tools, "Import…", _import).custom_minimum_size = Vector2(78, 32)
 		search.text_changed.connect(_filter)
 		search.text_submitted.connect(_first)
 		search.grab_focus()
@@ -202,6 +217,19 @@ func _page(section: String) -> void:
 	list.add_theme_constant_override("separation", 14)
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
+	if section == "Functions":
+		for item in records(FUNCTIONS):
+			var row := _row(list, 60)
+			var card := _button(row, item.name + "\n" + item.description.replace("\n", " "), _review.bind(item))
+			card.custom_minimum_size.y = 58
+			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			card.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var style := _surface(soft, line)
+			style.set_content_margin_all(10)
+			card.add_theme_stylebox_override("normal", style)
+			_button(row, "Export…", _export.bind(item)).custom_minimum_size = Vector2(74, 32)
+			entries[card] = (item.name + " " + item.description).to_lower()
 	var templates: Array = catalog.templates
 	for index in templates.size():
 		if templates[index].title == "Clamp value":
@@ -254,8 +282,10 @@ func _filter(query: String) -> void:
 	var found := false
 	for button in entries:
 		button.visible = entries[button].contains(query.strip_edges().to_lower())
+		if button.get_parent() is HBoxContainer:
+			button.get_parent().visible = button.visible
 		found = found or button.visible
-	footer.text = "Press Enter to add the first match." if found else "No matching functions."
+	footer.text = "Press Enter to choose the first match." if found else "No matching functions."
 
 func _first(_query: String) -> void:
 	for button in entries:
@@ -271,3 +301,164 @@ func _input(event: InputEvent) -> void:
 func _unhandled_key_input(_event: InputEvent) -> void:
 	if is_open():
 		get_viewport().set_input_as_handled()
+
+func actions() -> Array:
+	return [["Library · Saved functions", functions], ["Save cards as function…", save_cards],
+		["Import function…", _import]]
+
+func functions() -> void:
+	app.library()
+	_page("Functions")
+
+func records(folder: String) -> Array:
+	var items := []
+	if not DirAccess.dir_exists_absolute(folder):
+		return items
+	var files := DirAccess.get_files_at(folder)
+	files.reverse()
+	for file in files:
+		if not file.ends_with(".json"):
+			continue
+		var path := folder.path_join(file)
+		var result: Dictionary = JSON.parse_string(local.read_document(ProjectSettings.globalize_path(path)))
+		if result.has("error"):
+			continue
+		var doc: Dictionary = JSON.parse_string(result.document)
+		items.append({"name":doc.name, "description":doc.description, "path":path})
+	return items
+
+func store_document(folder: String, document: String) -> String:
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		return "Could not create the local library."
+	var file := "%d-%d.json" % [int(Time.get_unix_time_from_system() * 1000), randi()]
+	return local.write_document(ProjectSettings.globalize_path(folder.path_join(file)), document)
+
+func save_cards(endpoint := "", job := false) -> void:
+	close()
+	var desk = app.desk
+	desk._page("Save local job" if job else "Save as function", Vector2i(560, 430))
+	var title := LineEdit.new()
+	title.placeholder_text = "Name"
+	desk.content.add_child(title)
+	var scope := OptionButton.new()
+	var selected: Array = app.canvas.selected_ids()
+	if endpoint.is_empty() and not job:
+		endpoint = app.canvas.selected_id()
+	if not endpoint.is_empty():
+		for node in desk.data.nodes:
+			if node.id == endpoint:
+				title.text = node.title
+		if selected.size() > 1:
+			scope.add_item("Selection · %d cards" % selected.size(), 3)
+		scope.add_item("Current card", 1)
+		scope.add_item("Current card and its dependencies", 2)
+	scope.add_item("All cards on this canvas", 0)
+	desk.content.add_child(scope)
+	var description: TextEdit = desk._text(desk.content, "", true)
+	description.placeholder_text = "Description (optional)"
+	desk._label(desk.content, "Includes stored inputs, code, wires and attached images. Excludes ink and build instructions. Saving grants no permission to run.")
+	desk._primary(desk._row(desk.content), "Save job" if job else "Save function", func():
+		var ids := []
+		match scope.get_selected_id():
+			1, 2: ids = [endpoint]
+			3: ids = selected
+		var reply: Dictionary = JSON.parse_string(local.capture(app.graph, title.text, description.text, JSON.stringify(ids), scope.get_selected_id() == 2))
+		var error: String = reply.get("error", "")
+		if error.is_empty():
+			error = store_document(JOBS if job else FUNCTIONS, reply.document)
+		if error:
+			desk.feedback.text = error
+			desk.feedback.show()
+			return
+		desk.modal.hide()
+		if job:
+			app.automation.open()
+		else:
+			functions())
+	title.grab_focus()
+	title.select_all()
+
+func _import() -> void:
+	exporting = ""
+	picker.title = "Import a copy · No code will run"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.current_file = ""
+	picker.popup_centered_ratio(0.7)
+
+func _export(item: Dictionary) -> void:
+	var reply: Dictionary = JSON.parse_string(local.read_document(ProjectSettings.globalize_path(item.path)))
+	if reply.has("error"):
+		footer.text = reply.error
+		return
+	exporting = reply.document
+	picker.title = "Export function with stored inputs and images"
+	picker.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	picker.current_file = item.name.validate_filename() + ".json"
+	picker.popup_centered_ratio(0.7)
+
+func _picked(path: String) -> void:
+	var error := ""
+	if exporting:
+		error = local.write_document(path, exporting)
+		exporting = ""
+		if error.is_empty():
+			footer.text = "Exported " + path.get_file()
+	else:
+		var reply: Dictionary = JSON.parse_string(local.read_document(path))
+		error = reply.get("error", "")
+		if error.is_empty():
+			error = store_document(FUNCTIONS, reply.document)
+		if error.is_empty():
+			functions()
+			footer.text = "Imported a local copy. Review its code before running."
+	if error:
+		if is_open():
+			footer.text = error
+		else:
+			app._message(error, true)
+
+func review_text(doc: Dictionary) -> String:
+	var parts := PackedStringArray()
+	var names := {}
+	for node in doc.graph.nodes:
+		names[node.id] = node.title
+	for edge in doc.graph.edges:
+		var output := "." + str(edge.output) if edge.has("output") else ""
+		var input := "." + str(edge.input) if edge.has("input") else ""
+		parts.append(names[edge.from] + output + "  →  " + names[edge.to] + input)
+	for node in doc.graph.nodes:
+		parts.append(node.title + "\n" + node.body)
+		if node.has("blueprint") and node.blueprint:
+			parts.append("Inputs  " + JSON.stringify(node.get("input_values", {})) + "\n" + node.blueprint.code)
+	return "\n\n".join(parts)
+
+func _review(item: Dictionary) -> void:
+	var reply: Dictionary = JSON.parse_string(local.read_document(ProjectSettings.globalize_path(item.path)))
+	if reply.has("error"):
+		footer.text = reply.error
+		return
+	close()
+	var doc: Dictionary = JSON.parse_string(reply.document)
+	var desk = app.desk
+	desk._page("Saved function", Vector2i(690, 520))
+	desk._label(desk.content, doc.name.left(100), app.fg, 17)
+	desk._label(desk.content, "%d cards  ·  %d connections  ·  Review before running" % [doc.graph.nodes.size(), doc.graph.edges.size()])
+	desk._text(desk.content, review_text(doc), false)
+	var row: HBoxContainer = desk._row(desk.content)
+	desk._primary(row, "Add a copy", func():
+		if desk._commit({"op":"insert_function", "document":reply.document}):
+			app._choose("select")
+			app.canvas.fit())
+	app._button(row, "Back", "", func():
+		desk.modal.hide()
+		functions())
+	app._button(row, "Delete…", "", func():
+		desk._page("Delete saved function?", Vector2i(470, 220))
+		desk._label(desk.content, "Remove “%s” from the library? Canvas copies will remain." % doc.name.left(70))
+		desk._primary(desk._row(desk.content), "Delete permanently", func():
+			if DirAccess.remove_absolute(item.path) != OK:
+				desk.feedback.text = "Could not remove this function."
+				desk.feedback.show()
+				return
+			desk.modal.hide()
+			functions()))
