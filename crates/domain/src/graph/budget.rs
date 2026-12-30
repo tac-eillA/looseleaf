@@ -4,14 +4,14 @@
 //! Pretty-printed JSON is larger than compact JSON because of indentation and
 //! newlines, so capacity is always accounted in the canonical compact form
 //! (including the trailing newline), and [`super::Graph::to_json`] falls back
-//! to compact JSON when the pretty form would exceed the limit.
+//! to compact JSON when formatting is expensive or would exceed the limit.
 //!
 //! The accounting mirrors `serde_json`'s compact representation exactly:
 //! struct field order, JSON string escaping, base64 length, integer digits, and
 //! `serde_json`'s float formatting. Mutations update a cached running length
 //! from only the changed component, which keeps drag and keystroke edits O(1)
-//! in the rest of the graph. Validation and serialization recompute the exact
-//! length from the graph so a near-limit graph cannot slip past the limit.
+//! in the rest of the graph. Validation recomputes the exact length once per
+//! save from the graph so a near-limit graph cannot slip past the limit.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -515,9 +515,10 @@ struct LimitedWriter {
 
 impl LimitedWriter {
     fn new(expected_len: usize, limit: usize) -> Self {
+        // Reserve the newline up front, but keep it outside the JSON writer’s budget.
         Self {
-            bytes: Vec::with_capacity(expected_len.min(limit)),
-            limit,
+            bytes: Vec::with_capacity(expected_len),
+            limit: limit - 1,
             exceeded: false,
         }
     }
@@ -559,8 +560,7 @@ fn serialize_graph_json_with_format(
             "graph JSON is {expected_len} bytes, exceeding the {limit} byte graph file limit; remove content or images to reduce its size"
         );
     }
-    let max_json_bytes = limit - 1;
-    let mut writer = LimitedWriter::new(expected_len - 1, max_json_bytes);
+    let mut writer = LimitedWriter::new(expected_len, limit);
     let result = if pretty {
         serde_json::to_writer_pretty(&mut writer, graph)
     } else {
@@ -588,17 +588,19 @@ fn serialize_graph_json_with_format(
 ///
 /// Capacity is pre-sized to the exact computed length and the writer refuses
 /// to grow past `limit`, so a whole oversized JSON document is never allocated
-/// before its size is known. Pretty output is used when it fits; otherwise the
-/// canonical compact encoding is emitted.
+/// before its size is known. Keep ordinary files readable while bounding
+/// whitespace rewritten on every edit of a large drawing.
 pub(super) fn serialize_graph_json(graph: &Graph, limit: usize) -> Result<String> {
-    let compact_len = graph_encoded_len(graph);
+    let compact_len = graph.validated_json_len(false)?;
     if compact_len > limit {
         bail!(
             "graph JSON is {compact_len} bytes, exceeding the {limit} byte graph file limit; remove content or images to reduce its size"
         );
     }
-    let pretty_len = compact_len.saturating_add(pretty_overhead(graph));
-    if pretty_len <= limit {
+    const MAX_FORMATTING_BYTES: usize = 1024 * 1024;
+    let overhead = pretty_overhead(graph);
+    let pretty_len = compact_len.saturating_add(overhead);
+    if overhead <= MAX_FORMATTING_BYTES && pretty_len <= limit {
         serialize_graph_json_with_format(graph, true, pretty_len, limit)
     } else {
         serialize_graph_json_with_format(graph, false, compact_len, limit)

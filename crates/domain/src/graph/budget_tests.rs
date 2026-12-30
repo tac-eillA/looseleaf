@@ -132,6 +132,38 @@ fn size_accounting_matches_serde_json_for_escaped_fields_images_and_ink() {
 }
 
 #[test]
+fn save_uses_fresh_size_even_if_edit_accounting_drifts() {
+    let mut graph = Graph::starter();
+    graph.add_stroke(tiny_stroke()).unwrap();
+    let compact = serde_json::to_string(&graph).unwrap() + "\n";
+    let pretty = serde_json::to_string_pretty(&graph).unwrap() + "\n";
+    for stale in [0, MAX_GRAPH_FILE_BYTES + 1] {
+        graph.encoded_len = stale;
+        assert_eq!(graph.to_json().unwrap(), pretty);
+        assert_eq!(
+            budget::serialize_graph_json(&graph, compact.len()).unwrap(),
+            compact
+        );
+        assert!(budget::serialize_graph_json(&graph, compact.len() - 1).is_err());
+    }
+}
+
+#[test]
+fn large_drawing_resaves_legacy_pretty_json_as_portable_compact_json() {
+    let mut graph = Graph::starter();
+    let mut stroke = tiny_stroke();
+    stroke.points.resize(25_000, stroke.points[0]);
+    graph.add_stroke(stroke).unwrap();
+    let legacy = serde_json::to_string_pretty(&graph).unwrap() + "\n";
+    let saved = Graph::from_json(&legacy).unwrap().to_json().unwrap();
+    assert!(legacy.len() - saved.len() > 1024 * 1024);
+    assert_eq!(saved, serde_json::to_string(&graph).unwrap() + "\n");
+    let reopened = Graph::from_json(&saved).unwrap();
+    assert_eq!(reopened, graph);
+    assert_eq!(reopened.to_json().unwrap(), saved);
+}
+
+#[test]
 fn compact_fallback_is_bounded_exact_and_schema_identical() {
     let mut graph = Graph::new();
     let node = graph

@@ -2042,10 +2042,11 @@ impl Graph {
     /// empty graph (no nodes) and blank titles/bodies are valid editing states
     /// here; [`Graph::compile`] rejects those as build errors.
     pub fn validate(&self) -> Result<()> {
-        self.validate_with_image_checks(false)
+        self.validated_json_len(false).map(|_| ())
     }
 
-    fn validate_with_image_checks(&self, deep_images: bool) -> Result<()> {
+    /// Return the freshly checked compact size so a save needs only one sizing pass.
+    fn validated_json_len(&self, deep_images: bool) -> Result<usize> {
         if self.version != GRAPH_SCHEMA_VERSION {
             bail!(unsupported_version_message(u64::from(self.version)));
         }
@@ -2078,7 +2079,8 @@ impl Graph {
                 bail!("build_instruction is blank whitespace; remove it or write an instruction");
             }
         }
-        check_graph_json_size("graph JSON", budget::graph_encoded_len(self))?;
+        let compact_len = budget::graph_encoded_len(self);
+        check_graph_json_size("graph JSON", compact_len)?;
 
         ink::validate_strokes(&self.strokes)?;
         self.validate_links()?;
@@ -2260,20 +2262,17 @@ impl Graph {
                 self.format_node_chain(&cycle)
             );
         }
-        Ok(())
+        Ok(compact_len)
     }
 
     // -- Persistence --------------------------------------------------------
 
     /// Validate and serialize the graph as JSON ending in a newline.
     ///
-    /// Ordinary graphs are pretty-printed for readability. When pretty output
-    /// would exceed the graph file limit but the canonical compact encoding
-    /// fits (which every accepted graph satisfies), compact JSON is emitted
-    /// instead, so a valid loaded graph is always saveable. Image bytes are
-    /// stored as base64 strings in either form, and the schema is identical.
+    /// Ordinary graphs are pretty-printed for readability. Use compact JSON
+    /// if formatting adds over 1 MiB or would exceed the graph file limit.
+    /// Both encodings use the same schema and embedded base64 images.
     pub fn to_json(&self) -> Result<String> {
-        self.validate()?;
         budget::serialize_graph_json(self, MAX_GRAPH_FILE_BYTES)
     }
 
@@ -3127,7 +3126,7 @@ impl<'de> Deserialize<'de> for Graph {
             .map_err(<D::Error as serde::de::Error>::custom)?;
         let graph = Self::from_data(data).map_err(<D::Error as serde::de::Error>::custom)?;
         graph
-            .validate_with_image_checks(true)
+            .validated_json_len(true)
             .map_err(<D::Error as serde::de::Error>::custom)?;
         Ok(graph)
     }

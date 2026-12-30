@@ -2965,6 +2965,42 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_edit_preserves_portable_graph_with_shared_image_and_ink() -> Result<()> {
+        let (mut graph, _) = full_graph();
+        graph.attach_image_bytes(graph.nodes()[1].id, None, &png_bytes(7))?;
+        assert_eq!(graph.image_count(), 1);
+        let backup = tempdir()?;
+        let path = backup.path().join("backup.json");
+        {
+            let (_data, workspace, store) = setup();
+            let book = CanvasBook::open(&store, workspace.path())?;
+            let handle = book.graph_handle(book.active_id())?;
+            let original = graph.to_json()?;
+            handle.commit(original.as_bytes())?;
+            drop(handle.prepare_commit(Graph::new().to_json()?.as_bytes())?);
+            assert_eq!(fs::read(handle.path())?, original.as_bytes());
+            book.export_project(&graph, &path)?;
+        }
+
+        // The original profile and workspace are gone. Only the archive travels.
+        let (data, workspace, store) = setup();
+        let relocated = data.path().join("moved.json");
+        fs::copy(path, &relocated)?;
+        let mut book = CanvasBook::open(&store, workspace.path())?;
+        let imported = book.import_project(&projects::Transfer::load(&relocated)?)?;
+        assert_eq!(
+            book.open_canvas_graph(imported.canvas.id)?.graph,
+            Some(graph)
+        );
+
+        let mut damaged: serde_json::Value = serde_json::from_slice(&fs::read(&relocated)?)?;
+        damaged["canvases"][0]["graph"]["images"] = serde_json::json!([]);
+        fs::write(&relocated, serde_json::to_vec(&damaged)?)?;
+        assert!(projects::Transfer::load(&relocated).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn duplicate_copies_full_graph_images_and_ink_into_isolated_files() {
         let (_data, workspace, store) = setup();
         let ws = workspace.path();
