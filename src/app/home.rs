@@ -131,12 +131,12 @@ impl LooseleafApp {
         let scroll = skin::pane_scroll("home-position", 0, window, cx);
         let graph = self.editor.read(cx).graph();
         let title = self
-            .canvas_book
-            .as_ref()
-            .map_or(self.graph_doc.title.as_str(), |b| b.active().name.as_str());
+            .workspace
+            .book()
+            .map_or(self.document.title(), |b| b.active().name.as_str());
         let workspace = self
             .workspace
-            .as_ref()
+            .active()
             .map_or("On this device", |ws| ws.name.as_str());
         let mut top = div().flex().items_center().gap(px(8.)).child(
             div()
@@ -145,7 +145,7 @@ impl LooseleafApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Home"),
         );
-        if self.workspace.is_some() {
+        if self.workspace.active().is_some() {
             top = top
                 .child(
                     action(
@@ -193,7 +193,7 @@ impl LooseleafApp {
                 cx,
             ));
         }
-        if self.graph_doc.error.is_some() {
+        if self.document.error().is_some() {
             resume = resume.child(action(
                 "home-rescue",
                 "Save as…",
@@ -225,7 +225,7 @@ impl LooseleafApp {
                     .child(title.to_owned()),
             )
             .child(secondary(counts(graph)))
-            .when(self.graph_doc.error.is_some(), |s| {
+            .when(self.document.error().is_some(), |s| {
                 s.child(
                     secondary("Autosave failed. Save a copy to protect your work.")
                         .text_color(col(d::DANGER)),
@@ -308,7 +308,7 @@ impl LooseleafApp {
             recent = recent.child(div().w_full().p(px(14.)).child(secondary("Open a trusted folder for chats and named canvases. Your recent folders will appear here.").whitespace_normal()));
         }
         for (index, path) in self.recents.iter().take(8).enumerate() {
-            let active = self.workspace.as_ref().is_some_and(|ws| ws.path == *path);
+            let active = self.workspace.active().is_some_and(|ws| ws.path == *path);
             let name = path
                 .file_name()
                 .unwrap_or(path.as_os_str())

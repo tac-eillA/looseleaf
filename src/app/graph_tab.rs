@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -21,9 +21,7 @@ use crate::icons::{UiIcon, icon};
 use crate::skin::{self, Tone};
 use crate::store::{AgentContext, ContextLimits};
 
-use super::canvas_ops::{
-    GraphSaveOutcome, PendingGraphSave, needs_graph_flush, perform_graph_save,
-};
+use super::canvas_ops::{GraphSaveOutcome, PendingGraphSave, perform_graph_save};
 use super::chrome::{self, with_focus};
 use super::persist::{self, CommitOutcome};
 use super::state::*;
@@ -261,151 +259,7 @@ impl DocumentSnapshot {
     }
 }
 
-/// Result of applying an asynchronous graph save outcome to `GraphDoc`.
-#[derive(Debug)]
-pub(super) enum AsyncGraphSaveStatus {
-    /// The captured graph was committed (or the document was already clean).
-    Saved,
-    /// A newer edit landed, or another write superseded this one. The current
-    /// edits remain dirty and must be autosaved again.
-    Retry,
-    /// The save failed or conflicted; local edits stay in memory.
-    Failed(String),
-}
-
-/// State-only result of applying one graph-save outcome to a [`GraphDoc`].
-struct AppliedGraphSaveOutcome {
-    status: AsyncGraphSaveStatus,
-    clear_carried_draft: bool,
-    notify: bool,
-}
-
-/// Apply a save outcome to document state only. Shared by autosave, transition
-/// and canvas-op completion paths so cancelled/close-failed transitions settle
-/// exactly like live ones without installing any transition UI.
-fn apply_graph_save_outcome_to_doc(
-    doc: &mut GraphDoc,
-    save_seq: u64,
-    saved_change_seq: u64,
-    outcome: GraphSaveOutcome,
-) -> AppliedGraphSaveOutcome {
-    if doc.write_seq != Some(save_seq) {
-        // Another save/flush replaced us. Proceed only if the graph is
-        // already clean for the current revision.
-        let status = if !doc.dirty && doc.write_seq.is_none() && doc.error.is_none() {
-            AsyncGraphSaveStatus::Saved
-        } else if let Some(err) = doc.error.clone() {
-            AsyncGraphSaveStatus::Failed(err)
-        } else {
-            AsyncGraphSaveStatus::Retry
-        };
-        return AppliedGraphSaveOutcome {
-            status,
-            clear_carried_draft: false,
-            notify: false,
-        };
-    }
-    match outcome {
-        GraphSaveOutcome::Committed => {
-            doc.last_saved = Some(Instant::now());
-            if doc.change_seq == saved_change_seq {
-                doc.saved_seq = saved_change_seq;
-                doc.dirty = false;
-                doc.write_seq = None;
-                doc.error = None;
-                AppliedGraphSaveOutcome {
-                    status: AsyncGraphSaveStatus::Saved,
-                    clear_carried_draft: true,
-                    notify: true,
-                }
-            } else {
-                // An edit landed after the commit; keep the newer graph dirty
-                // so it is never lost or overwritten.
-                doc.write_seq = None;
-                doc.dirty = true;
-                AppliedGraphSaveOutcome {
-                    status: AsyncGraphSaveStatus::Retry,
-                    clear_carried_draft: false,
-                    notify: true,
-                }
-            }
-        }
-        GraphSaveOutcome::CommittedWithWarning(warning) => {
-            let message = format!(
-                "Saved with a durability warning: {warning}. Your edits are on disk, but the save may not survive a crash or power loss; try saving again."
-            );
-            doc.last_saved = Some(Instant::now());
-            doc.error = Some(message.clone());
-            doc.dirty = true;
-            doc.write_seq = None;
-            AppliedGraphSaveOutcome {
-                status: AsyncGraphSaveStatus::Failed(message),
-                clear_carried_draft: false,
-                notify: true,
-            }
-        }
-        GraphSaveOutcome::Conflict(message) => {
-            let message = format!("Save conflict: {message}");
-            doc.error = Some(message.clone());
-            doc.dirty = true;
-            doc.write_seq = None;
-            AppliedGraphSaveOutcome {
-                status: AsyncGraphSaveStatus::Failed(message),
-                clear_carried_draft: false,
-                notify: true,
-            }
-        }
-        GraphSaveOutcome::Superseded => {
-            doc.write_seq = None;
-            if doc.change_seq == saved_change_seq && !doc.dirty && doc.error.is_none() {
-                AppliedGraphSaveOutcome {
-                    status: AsyncGraphSaveStatus::Saved,
-                    clear_carried_draft: false,
-                    notify: false,
-                }
-            } else {
-                doc.dirty = true;
-                AppliedGraphSaveOutcome {
-                    status: AsyncGraphSaveStatus::Retry,
-                    clear_carried_draft: false,
-                    notify: true,
-                }
-            }
-        }
-        GraphSaveOutcome::Failed(err) => {
-            doc.write_seq = None;
-            doc.dirty = true;
-            doc.error = Some(err.clone());
-            AppliedGraphSaveOutcome {
-                status: AsyncGraphSaveStatus::Failed(err),
-                clear_carried_draft: false,
-                notify: true,
-            }
-        }
-    }
-}
-
-/// Settle a cancelled/mismatched transition's save result only when this save
-/// sequence is still the live document's outstanding write. This prevents a
-/// close-failed early return from wedging `write_seq` forever while ensuring a
-/// stale result can never mutate a newer document or a newer in-flight write.
-fn settle_cancelled_doc_save(
-    doc: &mut GraphDoc,
-    save_seq: u64,
-    saved_change_seq: u64,
-    outcome: GraphSaveOutcome,
-) -> Option<AppliedGraphSaveOutcome> {
-    if doc.write_seq != Some(save_seq) {
-        return None;
-    }
-    Some(apply_graph_save_outcome_to_doc(
-        doc,
-        save_seq,
-        saved_change_seq,
-        outcome,
-    ))
-}
-
+use super::session::{AsyncGraphSaveStatus, graph_is_pristine};
 /// One interactive New/Open graph replacement waiting for the current dirty
 /// graph to be saved off the UI thread.
 pub(super) struct PendingGraphReplace {
@@ -444,13 +298,6 @@ fn decode_build_thumbnail(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![frame])))
 }
 
-/// The untouched baseline is the starter graph or an empty graph. Any ink
-/// counts as content even when there are no nodes, so a graphics-only draft is
-/// never treated as pristine or silently discarded.
-pub(super) fn graph_is_pristine(graph: &Graph) -> bool {
-    graph.strokes().is_empty() && (*graph == Graph::starter() || *graph == Graph::new())
-}
-
 pub(super) fn build_tools_note(source: &agent::Source) -> &'static str {
     match source {
         agent::Source::Pi | agent::Source::Local => {
@@ -467,9 +314,6 @@ pub(super) fn build_tools_note(source: &agent::Source) -> &'static str {
         }
     }
 }
-
-/// App-user file that preserves graph edits made before a workspace exists.
-const LOCAL_DRAFT_FILE: &str = "draft-graph.json";
 
 /// Append optional extra instructions after the compiled brief, exactly as the
 /// dialog preview and the dispatched prompt do.
@@ -643,17 +487,17 @@ impl LooseleafApp {
     /// Keep file controls reachable at every width. The save icon carries the
     /// full state and the last exported file name even in the icon-only layout.
     pub(super) fn render_document_actions(&self, cx: &mut Context<Self>) -> Div {
-        let local = self.workspace.is_none();
-        let error = self.graph_doc.error.is_some();
-        let (save_icon, tint, mut status) = if let Some(err) = &self.graph_doc.error {
+        let local = self.workspace.active().is_none();
+        let error = self.document.error().is_some();
+        let (save_icon, tint, mut status) = if let Some(err) = self.document.error() {
             (
                 UiIcon::Warning,
                 d::DANGER,
                 format!("{err}  ·  Click to retry"),
             )
-        } else if self.graph_doc.dirty || self.graph_doc.write_seq.is_some() {
+        } else if self.document.dirty() || self.document.writing() {
             (UiIcon::Refresh, d::WARNING, "Saving…".to_string())
-        } else if local && self.graph_doc.pristine && !self.local_draft_loaded {
+        } else if local && self.document.pristine() && !self.document.local_draft_loaded() {
             (
                 UiIcon::Info,
                 d::TERTIARY,
@@ -664,15 +508,10 @@ impl LooseleafApp {
         } else {
             (UiIcon::Check, d::SUCCESS, "Saved in workspace".to_string())
         };
-        if let Some(name) = self
-            .graph_doc
-            .external_path
-            .as_ref()
-            .and_then(|p| p.file_name())
-        {
+        if let Some(name) = self.document.external_path().and_then(|p| p.file_name()) {
             status.push_str(&format!("  ·  {}", name.to_string_lossy()));
         }
-        let title = self.graph_doc.title.clone();
+        let title = self.document.title().to_owned();
         let save_state = div()
             .id("graph-save-status")
             .flex_none()
@@ -689,7 +528,7 @@ impl LooseleafApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(d::HOVER)))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        if this.graph_doc.error.is_some() {
+                        if this.document.error().is_some() {
                             this.retry_autosave(cx);
                         } else {
                             this.toggle_workspace_menu(cx);
@@ -717,7 +556,7 @@ impl LooseleafApp {
             &self.focus_doc_new,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            if this.workspace.is_some() {
+            if this.workspace.active().is_some() {
                 this.new_graph_flow(window, cx);
             } else {
                 this.choose_workspace_folder(window, cx);
@@ -734,7 +573,7 @@ impl LooseleafApp {
             &self.focus_doc_open,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            if this.workspace.is_some() {
+            if this.workspace.active().is_some() {
                 this.open_graph_file(window, cx);
             } else {
                 this.choose_workspace_folder(window, cx);
@@ -780,7 +619,7 @@ impl LooseleafApp {
             dictate
         };
 
-        let help = if self.workspace.is_none() {
+        let help = if self.workspace.active().is_none() {
             "Choose a workspace before building"
         } else if self
             .routed(crate::routing::Role::Build)
@@ -814,7 +653,7 @@ impl LooseleafApp {
                 |this, _: &ClickEvent, window, cx| {
                     // Missing prerequisites lead directly to setup. Never start
                     // a build or bypass the explicit prompt review after setup.
-                    if this.workspace.is_none() {
+                    if this.workspace.active().is_none() {
                         this.toggle_workspace_menu(cx);
                     } else if this
                         .routed(crate::routing::Role::Build)
@@ -872,18 +711,9 @@ impl LooseleafApp {
             EditorEvent::NodeLibrary(target) => self.open_library(*target, cx),
             EditorEvent::Changed => {
                 let graph = self.editor.read(cx).graph();
-                self.graph_doc.pristine = graph_is_pristine(graph);
-                // Any edit after Save As invalidates the rescue copy until the
-                // current revision is exported again.
-                self.graph_doc.clear_rescue_copy();
-                // A pending background build preview is for an older graph.
+                self.document
+                    .edited(graph, self.workspace.active().is_none());
                 self.invalidate_build_preview();
-                if self.workspace.is_none()
-                    && !self.graph_doc.pristine
-                    && self.graph_doc.title != "Local draft"
-                {
-                    self.graph_doc.title = "Local draft".to_string();
-                }
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
                 self.sync_rail(cx);
             }
@@ -899,25 +729,11 @@ impl LooseleafApp {
 
     /// File used to keep pre-workspace edits safe until a workspace takes over.
     pub(super) fn local_draft_path(&self) -> Option<PathBuf> {
-        self.store
-            .as_ref()
-            .map(|store| store.root().join(LOCAL_DRAFT_FILE))
+        super::session::WorkspaceSession::local_draft_path(self.store.as_ref())
     }
 
-    /// Where the next autosave write must go: the workspace graph slot, or the
-    /// local draft file when no workspace is open.
     fn autosave_target(&self) -> Result<PathBuf, String> {
-        let Some(store) = self.store.as_ref() else {
-            return Err("local storage is unavailable".to_string());
-        };
-        if let Some(ws) = self.workspace.as_ref() {
-            if let Some(book) = self.canvas_book.as_ref() {
-                return Ok(book.active_path());
-            }
-            store.graph_path(&ws.path).map_err(|err| format!("{err:#}"))
-        } else {
-            Ok(store.root().join(LOCAL_DRAFT_FILE))
-        }
+        self.workspace.target(self.store.as_ref())
     }
 
     /// Restore a pre-workspace local draft on startup (before any workspace is opened).
@@ -925,24 +741,17 @@ impl LooseleafApp {
         let Some(path) = self.local_draft_path() else {
             return;
         };
-        let lock_path = persist::local_draft_lock_path(&path);
+
         let snapshot = persist::read_local_draft_snapshot(&path);
         let (bytes, expected) = match snapshot {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => {
-                self.autosave_gate.set_local_draft_authority(
-                    path,
-                    lock_path,
-                    GraphRevision::missing(),
-                );
+                self.document.bind_local(path, GraphRevision::missing());
                 return;
             }
             Err(err) => {
-                self.autosave_gate.set_local_draft_authority(
-                    path.clone(),
-                    lock_path,
-                    GraphRevision::missing(),
-                );
+                self.document
+                    .bind_local(path.clone(), GraphRevision::missing());
                 self.set_banner(
                     BannerKind::Error,
                     format!(
@@ -954,8 +763,7 @@ impl LooseleafApp {
                 return;
             }
         };
-        self.autosave_gate
-            .set_local_draft_authority(path.clone(), lock_path, expected);
+        self.document.bind_local(path.clone(), expected);
         let graph = match std::str::from_utf8(&bytes)
             .map_err(|err| anyhow::anyhow!("invalid UTF-8 ({err})"))
             .and_then(Graph::from_json)
@@ -977,27 +785,7 @@ impl LooseleafApp {
             return;
         }
         self.install_editor(graph, window, cx);
-        let mut doc = GraphDoc::fresh("Local draft", None);
-        doc.dirty = false;
-        self.graph_doc = doc;
-        self.local_draft_loaded = true;
-    }
-
-    /// Delete the carried draft once the workspace autosave has committed it.
-    /// Deletion requires the locked file to still equal the exact carried
-    /// revision; a newer draft from another window/process is preserved.
-    pub(super) fn clear_carried_draft(&mut self) {
-        if !self.draft_to_clear_on_save {
-            return;
-        }
-        self.draft_to_clear_on_save = false;
-        self.local_draft_loaded = false;
-        let Some(carried) = self.graph_doc.carried_draft.take() else {
-            return;
-        };
-        let _ = persist::remove_local_draft_if_revision(&carried.path, &carried.revision);
-        self.autosave_gate
-            .forget_local_draft_ownership(&carried.revision);
+        self.document.restore_draft();
     }
 
     /// Discard any in-flight background build preview (graph, workspace,
@@ -1020,16 +808,13 @@ impl LooseleafApp {
         if self.store.is_none() {
             return;
         }
-        let seq = self.autosave_gate.begin();
-        self.graph_doc.change_seq = seq;
-        self.graph_doc.dirty = true;
-        self.graph_doc.error = None;
+        let seq = self.document.mark_dirty();
         self.spawn_autosave(seq, delay_ms, cx);
         cx.notify();
     }
 
     fn spawn_autosave(&mut self, seq: u64, delay_ms: u64, cx: &mut Context<Self>) {
-        let gate = self.autosave_gate.clone();
+        let gate = self.document.worker_gate();
         cx.spawn(async move |weak, cx| {
             if delay_ms > 0 {
                 cx.background_executor()
@@ -1061,25 +846,9 @@ impl LooseleafApp {
     /// the UI thread and hands it to a background task for serialisation.
     fn begin_autosave(&mut self, seq: u64, cx: &mut Context<Self>) -> Option<(PathBuf, Graph)> {
         self.store.as_ref()?;
-        if self.graph_doc.change_seq != seq || self.graph_doc.saved_seq == seq {
-            return None;
-        }
-        if self.graph_doc.write_seq.is_some() {
-            // A write is in flight; `finish_autosave` will reschedule if needed.
-            return None;
-        }
-        let path = match self.autosave_target() {
-            Ok(path) => path,
-            Err(err) => {
-                self.graph_doc.error = Some(err);
-                cx.notify();
-                return None;
-            }
-        };
-        let graph = self.editor.read(cx).graph().clone();
-        self.graph_doc.write_seq = Some(seq);
+        let path = self.document.begin_autosave(seq, self.autosave_target());
         cx.notify();
-        Some((path, graph))
+        Some((path?, self.editor.read(cx).graph().clone()))
     }
 
     fn finish_autosave(
@@ -1088,70 +857,15 @@ impl LooseleafApp {
         result: anyhow::Result<CommitOutcome>,
         cx: &mut Context<Self>,
     ) {
-        if self.graph_doc.write_seq != Some(seq) {
-            // A newer transition, close flush or autosave superseded us.
+        let Some(completion) = self.document.finish_autosave(seq, result) else {
             return;
-        }
-        self.graph_doc.write_seq = None;
-        let superseded = matches!(result, Ok(CommitOutcome::Superseded));
-        let mut committed_current = false;
-        let mut banner: Option<String> = None;
-        match result {
-            Ok(CommitOutcome::Committed) => {
-                self.graph_doc.last_saved = Some(Instant::now());
-                if self.graph_doc.change_seq == seq {
-                    self.graph_doc.saved_seq = seq;
-                    self.graph_doc.dirty = false;
-                    self.graph_doc.error = None;
-                    committed_current = true;
-                }
-            }
-            Ok(CommitOutcome::CommittedWithWarning(warning)) => {
-                // The exact bytes are on disk, but the directory sync failed.
-                // Warn honestly and keep the document dirty so a retry can make
-                // the save durable; never mark newer edits as saved.
-                self.graph_doc.last_saved = Some(Instant::now());
-                if self.graph_doc.change_seq == seq {
-                    self.graph_doc.saved_seq = seq;
-                    self.graph_doc.dirty = true;
-                    let message = format!(
-                        "Autosaved with a durability warning: {warning}. Your edits are on disk, but the save may not survive a crash or power loss; click to retry a durable save."
-                    );
-                    self.graph_doc.error = Some(message.clone());
-                    banner = Some(message);
-                }
-            }
-            Ok(CommitOutcome::Conflict(message)) => {
-                // Another workspace instance changed or deleted this canvas.
-                // Keep every local edit and leave the document dirty; Save As
-                // remains available while a retry cannot overwrite the winner.
-                self.graph_doc.dirty = true;
-                let banner_message = format!("Autosave conflict: {message}");
-                self.graph_doc.error = Some(banner_message.clone());
-                banner = Some(banner_message);
-            }
-            Ok(CommitOutcome::Superseded) => {}
-            Err(err) => {
-                self.graph_doc.error = Some(format!("{err:#}"));
-                self.graph_doc.dirty = true;
-            }
-        }
-        if committed_current {
-            self.clear_carried_draft();
-        }
-
-        if self.graph_doc.dirty
-            && self.graph_doc.error.is_none()
-            && self.graph_doc.write_seq.is_none()
+        };
+        if let Some(latest) = completion.retry
             && self.store.is_some()
-            && (self.graph_doc.change_seq != seq || superseded)
         {
-            let latest = self.graph_doc.change_seq;
-            if latest != seq {
-                self.spawn_autosave(latest, 140, cx);
-            }
+            self.spawn_autosave(latest, 140, cx);
         }
-        if let Some(message) = banner {
+        if let Some(message) = completion.banner {
             self.error(message, cx);
         }
         cx.notify();
@@ -1161,10 +875,7 @@ impl LooseleafApp {
         if self.store.is_none() {
             return;
         }
-        let seq = self.autosave_gate.begin();
-        self.graph_doc.change_seq = seq;
-        self.graph_doc.dirty = true;
-        self.graph_doc.error = None;
+        let seq = self.document.mark_dirty();
         self.spawn_autosave(seq, 0, cx);
         cx.notify();
     }
@@ -1190,42 +901,20 @@ impl LooseleafApp {
         self.begin_async_graph_flush_impl(true, cx)
     }
 
-    fn begin_async_graph_flush_impl(
+    pub(super) fn begin_async_graph_flush_impl(
         &mut self,
         materialize: bool,
         cx: &mut Context<Self>,
     ) -> Result<Option<PendingGraphSave>, String> {
-        let dirty = self.graph_doc.dirty;
-        let writing = self.graph_doc.write_seq.is_some();
-        let has_error = self.graph_doc.error.is_some();
-        let materialize_path = if materialize {
-            Some(self.autosave_target()?)
-        } else {
-            None
-        };
-        let target_exists = materialize_path.as_ref().is_some_and(|path| path.exists());
-        if !needs_graph_flush(dirty, writing, has_error, materialize, target_exists) {
-            return Ok(None);
+        let job = self.document.begin_flush(
+            materialize,
+            self.autosave_target(),
+            self.editor.read(cx).graph(),
+        )?;
+        if job.is_some() {
+            cx.notify();
         }
-        let path = match materialize_path {
-            Some(path) => path,
-            None => self.autosave_target()?,
-        };
-        // A fresh sequence makes any older debounce/autosave or transition
-        // write stale before it can touch the destination.
-        let save_seq = self.autosave_gate.begin();
-        let change_seq = self.graph_doc.change_seq;
-        let graph = self.editor.read(cx).graph().clone();
-        self.graph_doc.write_seq = Some(save_seq);
-        self.graph_doc.dirty = true;
-        self.graph_doc.error = None;
-        cx.notify();
-        Ok(Some(PendingGraphSave {
-            save_seq,
-            change_seq,
-            path,
-            graph,
-        }))
+        Ok(job)
     }
 
     /// Apply the outcome of one asynchronous graph save to the live document.
@@ -1239,15 +928,9 @@ impl LooseleafApp {
         outcome: GraphSaveOutcome,
         cx: &mut Context<Self>,
     ) -> AsyncGraphSaveStatus {
-        let applied = apply_graph_save_outcome_to_doc(
-            &mut self.graph_doc,
-            save_seq,
-            saved_change_seq,
-            outcome,
-        );
-        if applied.clear_carried_draft {
-            self.clear_carried_draft();
-        }
+        let applied = self
+            .document
+            .finish_flush(save_seq, saved_change_seq, outcome);
         if applied.notify {
             cx.notify();
         }
@@ -1265,15 +948,13 @@ impl LooseleafApp {
         outcome: GraphSaveOutcome,
         cx: &mut Context<Self>,
     ) {
-        let Some(applied) =
-            settle_cancelled_doc_save(&mut self.graph_doc, save_seq, saved_change_seq, outcome)
+        let Some(status) = self
+            .document
+            .settle_cancelled(save_seq, saved_change_seq, outcome)
         else {
             return;
         };
-        if applied.clear_carried_draft {
-            self.clear_carried_draft();
-        }
-        if matches!(applied.status, AsyncGraphSaveStatus::Retry) {
+        if matches!(status, AsyncGraphSaveStatus::Retry) {
             self.ensure_autosave_scheduled(cx);
         }
         cx.notify();
@@ -1282,15 +963,9 @@ impl LooseleafApp {
     /// Ensure a dirty graph whose transition save was superseded still gets a
     /// debounced autosave, without overwriting a conflict/error state.
     pub(super) fn ensure_autosave_scheduled(&mut self, cx: &mut Context<Self>) {
-        if self.store.is_none()
-            || !self.graph_doc.dirty
-            || self.graph_doc.error.is_some()
-            || self.graph_doc.write_seq.is_some()
+        if self.store.is_some()
+            && let Some(latest) = self.document.retry_revision()
         {
-            return;
-        }
-        let latest = self.graph_doc.change_seq;
-        if latest != self.graph_doc.saved_seq {
             self.spawn_autosave(latest, 140, cx);
         }
     }
@@ -1298,10 +973,7 @@ impl LooseleafApp {
     /// Write the graph synchronously. Used when the window is closing (and for
     /// non-interactive startup/action materialization).
     pub(super) fn flush_graph(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if !self.graph_doc.dirty
-            && self.graph_doc.write_seq.is_none()
-            && self.graph_doc.error.is_none()
-        {
+        if !self.document.pending() {
             return Ok(());
         }
         self.write_active_graph_now(cx)
@@ -1315,58 +987,9 @@ impl LooseleafApp {
             .graph()
             .to_json()
             .map_err(|err| format!("{err:#}"))?;
-        match self.autosave_gate.flush(&path, &json) {
-            Ok(CommitOutcome::Committed) => {
-                let seq = self.graph_doc.change_seq;
-                self.graph_doc.dirty = false;
-                self.graph_doc.write_seq = None;
-                self.graph_doc.saved_seq = seq;
-                self.graph_doc.error = None;
-                self.graph_doc.last_saved = Some(Instant::now());
-                self.clear_carried_draft();
-                cx.notify();
-                Ok(())
-            }
-            Ok(CommitOutcome::CommittedWithWarning(warning)) => {
-                // New bytes are on disk and verified, but not durably synced.
-                // Keep the document dirty so a retry can finish the job, and
-                // do not clear a carried draft until a durable commit succeeds.
-                let message = format!(
-                    "Saved with a durability warning: {warning}. Your edits are on disk, but the save may not survive a crash or power loss; try saving again."
-                );
-                self.graph_doc.last_saved = Some(Instant::now());
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                Err(message)
-            }
-            Ok(CommitOutcome::Conflict(message)) => {
-                let message = format!("Save conflict: {message}");
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                Err(message)
-            }
-            Ok(CommitOutcome::Superseded) => {
-                let message =
-                    "The save was superseded by a newer write; your edits were kept.".to_string();
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                Err(message)
-            }
-            Err(err) => {
-                let message = format!("{err:#}");
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                Err(message)
-            }
-        }
+        let result = self.document.flush_now(&path, &json);
+        cx.notify();
+        result
     }
 
     // -- Graph document actions ---------------------------------------------
@@ -1377,33 +1000,33 @@ impl LooseleafApp {
     }
 
     fn default_graph_dir(&self) -> Option<PathBuf> {
-        if let Some(path) = self.graph_doc.external_path.as_ref()
+        if let Some(path) = self.document.external_path()
             && let Some(parent) = path.parent()
             && parent.is_dir()
         {
             return Some(parent.to_path_buf());
         }
-        self.workspace.as_ref().map(|ws| ws.path.clone())
+        self.workspace.active().map(|ws| ws.path.clone())
     }
 
     fn document_snapshot(&self, cx: &Context<Self>) -> DocumentSnapshot {
         DocumentSnapshot {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
-            title: self.graph_doc.title.clone(),
+            change_seq: self.document.revision(),
+            title: self.document.title().to_owned(),
             graph: self.editor.read(cx).graph().clone(),
         }
     }
 
     fn document_identity(&self) -> DocumentIdentity {
         DocumentIdentity {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
-            title: self.graph_doc.title.clone(),
+            change_seq: self.document.revision(),
+            title: self.document.title().to_owned(),
         }
     }
 
@@ -1453,7 +1076,7 @@ impl LooseleafApp {
             self.info("Close the captured region before starting a new graph.", cx);
             return;
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             self.info("Choose a workspace folder before starting a new graph.", cx);
             return;
         }
@@ -1462,7 +1085,7 @@ impl LooseleafApp {
             self.modal_sub = None;
             self.modal = Some(Modal::Confirm(ConfirmDialog {
                 kind: ConfirmKind::NewGraph {
-                    current_title: self.graph_doc.title.clone(),
+                    current_title: self.document.title().to_owned(),
                 },
             }));
             self.focus_handle.focus(window);
@@ -1545,7 +1168,7 @@ impl LooseleafApp {
         self.workspace_menu_open = false;
         self.focus_handle.focus(window);
         self.info(detail.to_string(), cx);
-        let gate = self.autosave_gate.clone();
+        let gate = self.document.worker_gate();
         let save_seq = job.save_seq;
         let saved_change_seq = job.change_seq;
         let path = job.path;
@@ -1664,12 +1287,11 @@ impl LooseleafApp {
                 let graph = Graph::new();
                 self.install_editor(graph, window, cx);
                 let title = self
-                    .canvas_book
-                    .as_ref()
+                    .workspace
+                    .book()
                     .map(|book| book.active().name.clone())
                     .unwrap_or_else(|| "Untitled graph".to_string());
-                self.graph_doc = GraphDoc::fresh(title, None);
-                self.graph_doc.pristine = true;
+                self.document.replace(title, None, true);
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
                 self.sync_rail(cx);
                 self.focus_active_panel_in(window, cx);
@@ -1684,7 +1306,7 @@ impl LooseleafApp {
                     .file_name()
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| "graph.json".to_string());
-                if self.workspace.is_none() {
+                if self.workspace.active().is_none() {
                     return Err(format!(
                         "No workspace is open any more. “{file_name}” was not applied and nothing was changed."
                     ));
@@ -1696,15 +1318,14 @@ impl LooseleafApp {
                     .unwrap_or("Opened graph")
                     .to_string();
                 let title = self
-                    .canvas_book
-                    .as_ref()
+                    .workspace
+                    .book()
                     .map(|book| book.active().name.clone())
                     .unwrap_or(stem);
-                self.draft_to_clear_on_save = false;
+
                 self.install_editor(graph, window, cx);
                 let empty = graph_is_pristine(self.editor.read(cx).graph());
-                self.graph_doc = GraphDoc::fresh(title, Some(path));
-                self.graph_doc.pristine = empty;
+                self.document.replace(title, Some(path), empty);
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
                 self.sync_rail(cx);
                 self.focus_active_panel_in(window, cx);
@@ -1778,7 +1399,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             self.info("Choose a workspace folder before opening a graph file.", cx);
             return;
         }
@@ -1873,7 +1494,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             self.error(
                 format!(
                     "“{file_name}” was loaded, but no workspace is open any more. Nothing was changed."
@@ -1921,7 +1542,7 @@ impl LooseleafApp {
                 kind: ConfirmKind::OpenGraph {
                     path,
                     name,
-                    current_title: self.graph_doc.title.clone(),
+                    current_title: self.document.title().to_owned(),
                     graph: Box::new(graph),
                 },
             }));
@@ -2014,8 +1635,8 @@ impl LooseleafApp {
         // the async picker can run. Whatever happens while the dialog or write
         // is pending, this export belongs only to this launch snapshot.
         let origin = self.document_snapshot(cx);
-        let copy_guard = self.autosave_gate.save_copy_guard();
-        let suggested = suggested_file_name(&self.graph_doc.title);
+        let copy_guard = self.document.copy_guard();
+        let suggested = suggested_file_name(self.document.title());
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_title("Save graph as")
             .add_filter("Looseleaf graph", &["json"])
@@ -2074,41 +1695,21 @@ impl LooseleafApp {
                 let exact_current = origin.same_current(&current, &saved_graph);
                 let rail_busy = self.rail_dialog_open(cx);
                 let can_record = exact_current && !rail_busy;
-                if self.workspace.is_some() && can_record {
-                    let stem = path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .filter(|stem| !stem.trim().is_empty())
-                        .unwrap_or("Graph")
-                        .to_string();
-                    self.graph_doc.external_path = Some(path.clone());
-                    // Named canvases keep their tab name; the exported file
-                    // name is shown beside it rather than replacing it.
-                    self.graph_doc.title = self
-                        .canvas_book
-                        .as_ref()
-                        .map(|book| book.active().name.clone())
-                        .unwrap_or(stem);
-                    self.graph_doc.pristine = !self.graph_has_content(cx);
-                }
-                let in_autosave_slot = self
-                    .autosave_target()
-                    .ok()
-                    .is_some_and(|slot| persist::same_file_path(&slot, &path));
                 let rescued = can_record
-                    && self.graph_doc.record_rescue_copy(
+                    && self.document.record_export(
                         path.clone(),
                         saved_graph,
                         &current.graph,
-                        in_autosave_slot,
+                        self.workspace.book().map(|book| book.active().name.clone()),
+                        self.autosave_target()
+                            .ok()
+                            .is_some_and(|slot| persist::same_file_path(&slot, &path)),
                     );
-                let autosave_pending = self.graph_doc.dirty
-                    || self.graph_doc.error.is_some()
-                    || self.graph_doc.write_seq.is_some();
+                let autosave_pending = self.document.pending();
                 let mut warning_message = None;
                 let mut info_only = false;
                 let message = if rescued && autosave_pending {
-                    let slot = if self.workspace.is_some() {
+                    let slot = if self.workspace.active().is_some() {
                         "workspace autosave slot"
                     } else {
                         "local draft slot"
@@ -2179,20 +1780,7 @@ impl LooseleafApp {
     /// Closing may bypass an unwritable autosave slot only when a successful
     /// Save As copy of the exact current graph is still intact on disk.
     pub(super) fn rescue_copy_is_intact(&self, cx: &Context<Self>) -> Result<(), String> {
-        let Some(rescue) = self.graph_doc.rescue.as_ref() else {
-            return Err("no external copy of this graph has been saved yet".to_string());
-        };
-        let current = self.editor.read(cx).graph();
-        if !rescue.covers(current) {
-            return Err(
-                "the saved copy is from a different graph revision than the current edits"
-                    .to_string(),
-            );
-        }
-        let expected = current
-            .to_json()
-            .map_err(|err| format!("the current graph could not be serialized: {err:#}"))?;
-        persist::verify_rescue_copy_bytes(&rescue.path, &expected)
+        self.document.verify_rescue(self.editor.read(cx).graph())
     }
 
     // -- Build authorization ------------------------------------------------
@@ -2246,7 +1834,7 @@ impl LooseleafApp {
             return;
         }
         self.close_workspace_menu_with_focus(window, cx);
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             self.info(
                 "Choose a trusted workspace folder before building the graph.",
                 cx,
@@ -2262,9 +1850,9 @@ impl LooseleafApp {
             return;
         }
 
-        let title = self.graph_doc.title.clone();
+        let title = self.document.title().to_owned();
         let snapshot_graph = self.editor.read(cx).graph().clone();
-        let canvas_id = self.canvas_book.as_ref().map(|book| book.active_id());
+        let canvas_id = self.workspace.book().map(|book| book.active_id());
         let guard = BuildPreviewGuard {
             expected_graph: snapshot_graph.clone(),
             workspace,
@@ -2401,14 +1989,14 @@ impl LooseleafApp {
         let (model, local) = self.routed(crate::routing::Role::Build);
         if let Some(reason) = guard.stale_reason(
             self.editor.read(cx).graph(),
-            self.workspace.as_ref().map(|ws| ws.path.as_path()),
-            &self.graph_doc.title,
-            self.canvas_book.as_ref().map(|book| book.active_id()),
+            self.workspace.active().map(|ws| ws.path.as_path()),
+            self.document.title(),
+            self.workspace.book().map(|book| book.active_id()),
             &model,
             &local,
             self.guidance.as_deref(),
             self.workspace
-                .as_ref()
+                .active()
                 .map(|ws| ws.memory.as_str())
                 .unwrap_or(""),
             self.memory_save.is_some(),
@@ -2464,7 +2052,7 @@ impl LooseleafApp {
         {
             return;
         }
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             self.info(
                 "Choose a trusted workspace folder before building the graph.",
                 cx,
@@ -2576,7 +2164,7 @@ impl LooseleafApp {
             );
             return;
         };
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             self.error("No workspace is open, so the build was not sent.", cx);
             return;
         };
@@ -2600,7 +2188,7 @@ impl LooseleafApp {
             self.focus_prompt(window, cx);
             return;
         }
-        if self.canvas_book.as_ref().map(|book| book.active_id()) != dialog.source_canvas_id {
+        if self.workspace.book().map(|book| book.active_id()) != dialog.source_canvas_id {
             self.error(
                 "The active canvas changed while this dialog was open, so the build was not sent. Press Review build to try again.",
                 cx,
@@ -2609,7 +2197,7 @@ impl LooseleafApp {
             return;
         }
         if self.editor.read(cx).graph() != &dialog.source_graph
-            || self.graph_doc.title != dialog.graph_title
+            || self.document.title() != dialog.graph_title
         {
             self.error(
                 "The graph changed while this dialog was open, so the build was not sent. Press Review build to try again.",
@@ -2745,7 +2333,7 @@ impl LooseleafApp {
             return;
         }
 
-        if let Some(ws) = self.workspace.as_mut() {
+        if let Some(ws) = self.workspace.active_mut() {
             // Incremental summary update: avoid reparsing every other chat
             // file when creating a dedicated build chat, and never let a
             // corrupt sibling block the list refresh.
@@ -3016,16 +2604,15 @@ fn build_preview_from_compiled_cancellable(
 #[cfg(test)]
 mod tests {
     use super::{
-        AGENT_MAX_IMAGE_BYTES, AGENT_MAX_IMAGES, AGENT_MAX_TOTAL_IMAGE_BYTES, AsyncGraphSaveStatus,
-        BuildImageSource, BuildPreviewGuard, DocumentMismatch, DocumentSnapshot,
-        build_authorized_request, build_dialog_context_stale_reason, build_dialog_dispatch_prompt,
-        build_dialog_preview, check_image_count, check_image_size, check_image_total,
-        compile_graph_preview, compile_graph_preview_cancellable, graph_build_entry,
-        graph_is_pristine, preflight_turn_entry, settle_cancelled_doc_save,
+        AGENT_MAX_IMAGE_BYTES, AGENT_MAX_IMAGES, AGENT_MAX_TOTAL_IMAGE_BYTES, BuildImageSource,
+        BuildPreviewGuard, DocumentMismatch, DocumentSnapshot, build_authorized_request,
+        build_dialog_context_stale_reason, build_dialog_dispatch_prompt, build_dialog_preview,
+        check_image_count, check_image_size, check_image_total, compile_graph_preview,
+        compile_graph_preview_cancellable, graph_build_entry, graph_is_pristine,
+        preflight_turn_entry,
     };
     use crate::agent;
-    use crate::app::canvas_ops::GraphSaveOutcome;
-    use crate::app::state::GraphDoc;
+
     use crate::graph::{Graph, InkPoint, NodeKind, Stroke};
     use crate::store::{AgentContext, ContextLimits, ConversationLimits};
     use std::path::{Path, PathBuf};
@@ -3896,120 +3483,5 @@ mod tests {
         // current content, so no external/rescue state is recorded.
         assert!(!origin.same_content(&same, &second));
         assert!(origin.same_content(&same, &first));
-    }
-
-    #[test]
-    fn close_failure_cancelled_transition_settles_conflict_and_failure_without_wedging() {
-        // Replay: a transition started an async flush (write_seq Some), close
-        // cancelled the transition, then an earlier chat/memory flush failed
-        // and kept the window open. Its late completion must still settle the
-        // document's outstanding write, including conflicts/failures, while
-        // installing no transition UI.
-        let mut doc = GraphDoc::starter();
-        doc.dirty = true;
-        doc.change_seq = 7;
-        doc.saved_seq = 5;
-        doc.write_seq = Some(41);
-
-        let conflict = settle_cancelled_doc_save(
-            &mut doc,
-            41,
-            7,
-            GraphSaveOutcome::Conflict("remote changed".to_string()),
-        )
-        .expect("cancelled transition still owns the live write");
-        let AsyncGraphSaveStatus::Failed(message) = conflict.status else {
-            panic!("conflict must surface as a failed settle status");
-        };
-        assert!(
-            message.contains("Save conflict: remote changed"),
-            "{message}"
-        );
-        assert_eq!(doc.write_seq, None, "write_seq must be cleared");
-        assert!(doc.dirty, "local edits stay dirty for retry");
-        assert!(
-            doc.error.is_some(),
-            "conflict remains visible for manual retry"
-        );
-        assert!(!conflict.clear_carried_draft);
-
-        // A failure outcome likewise clears the in-flight slot rather than
-        // wedging begin_autosave forever.
-        doc.error = None;
-        doc.write_seq = Some(42);
-        let failed = settle_cancelled_doc_save(
-            &mut doc,
-            42,
-            7,
-            GraphSaveOutcome::Failed("disk full".to_string()),
-        )
-        .expect("cancelled transition failure settles");
-        assert!(matches!(failed.status, AsyncGraphSaveStatus::Failed(_)));
-        assert_eq!(doc.write_seq, None);
-        assert!(doc.dirty);
-        assert!(
-            doc.error
-                .as_deref()
-                .is_some_and(|e| e.contains("disk full")),
-            "{:?}",
-            doc.error
-        );
-    }
-
-    #[test]
-    fn cancelled_transition_settles_newer_edits_for_retry_and_ignores_mismatched_write() {
-        let mut doc = GraphDoc::starter();
-        doc.dirty = true;
-        doc.change_seq = 9;
-        doc.saved_seq = 6;
-        doc.write_seq = Some(50);
-
-        // The saved revision committed, but a newer edit landed; the old
-        // outcome must keep the newer graph dirty and make autosave retry live.
-        let committed = settle_cancelled_doc_save(&mut doc, 50, 6, GraphSaveOutcome::Committed)
-            .expect("same document+write sequence settles");
-        assert!(matches!(committed.status, AsyncGraphSaveStatus::Retry));
-        assert_eq!(doc.write_seq, None);
-        assert!(doc.dirty);
-        assert_eq!(doc.change_seq, 9);
-        assert!(doc.error.is_none());
-
-        // Superseded with newer dirty edits also yields a retryable state.
-        doc.write_seq = Some(51);
-        let superseded = settle_cancelled_doc_save(&mut doc, 51, 6, GraphSaveOutcome::Superseded)
-            .expect("matching superseded write settles");
-        assert!(matches!(superseded.status, AsyncGraphSaveStatus::Retry));
-        assert_eq!(doc.write_seq, None);
-        assert!(doc.dirty);
-        assert!(doc.error.is_none());
-
-        // An older outcome arriving while a newer write owns write_seq must be
-        // ignored entirely: no state, error, or write-sequence mutation.
-        doc.write_seq = Some(52);
-        doc.dirty = true;
-        doc.error = None;
-        let stale = settle_cancelled_doc_save(
-            &mut doc,
-            51,
-            6,
-            GraphSaveOutcome::Failed("stale failure".to_string()),
-        );
-        assert!(stale.is_none());
-        assert_eq!(doc.write_seq, Some(52));
-        assert!(doc.dirty);
-        assert!(doc.error.is_none());
-
-        // Exact current commit clears dirty and authorizes carried-draft cleanup.
-        doc.change_seq = 10;
-        doc.saved_seq = 9;
-        doc.write_seq = Some(53);
-        let clean = settle_cancelled_doc_save(&mut doc, 53, 10, GraphSaveOutcome::Committed)
-            .expect("exact current commit settles");
-        assert!(matches!(clean.status, AsyncGraphSaveStatus::Saved));
-        assert!(clean.clear_carried_draft);
-        assert_eq!(doc.write_seq, None);
-        assert!(!doc.dirty);
-        assert_eq!(doc.saved_seq, 10);
-        assert!(doc.error.is_none());
     }
 }

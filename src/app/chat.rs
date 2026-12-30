@@ -31,8 +31,8 @@ use super::canvas_ops::{
     CanvasOpGuard, CanvasState, GraphSaveOutcome, perform_graph_save, stale_canvas_completion,
 };
 use super::chrome::{model_description, relative_time};
-use super::graph_tab::AsyncGraphSaveStatus;
 use super::persist;
+use super::session::AsyncGraphSaveStatus;
 use super::state::*;
 use super::ui::{self, LooseleafStyled as _};
 
@@ -1641,7 +1641,7 @@ impl LooseleafApp {
             self.chat_render.sidebar_collapsed,
         );
         let root = div().size_full().min_h(px(0.)).flex().bg(token(d::SHELL));
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             return root.child(self.render_chat_without_workspace(cx));
         }
         if layout.compact_history && self.chat_render.history_open {
@@ -1699,7 +1699,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
         layout: ChatLayout,
     ) -> impl IntoElement {
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return div();
         };
         let has_memory = !ws.memory.trim().is_empty();
@@ -2011,7 +2011,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
         layout: ChatLayout,
     ) -> impl IntoElement {
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return div();
         };
         let name = ws
@@ -2172,14 +2172,14 @@ impl LooseleafApp {
 
     fn visible_live_run(&self) -> Option<&ActiveRun> {
         self.run.as_ref().filter(|run| {
-            self.workspace.as_ref().is_some_and(|ws| {
+            self.workspace.active().is_some_and(|ws| {
                 ws.path == run.workspace && ws.active_conv == Some(run.conversation)
             })
         })
     }
 
     fn sync_transcript_view(&self) -> usize {
-        let ws = self.workspace.as_ref();
+        let ws = self.workspace.active();
         let workspace_path = ws.map(|ws| ws.path.as_path());
         let conversation = ws.and_then(|ws| ws.active_conv);
         let history_key = history_key_for(ws);
@@ -2203,13 +2203,13 @@ impl LooseleafApp {
         match source {
             RowSource::Stored(index) => self
                 .workspace
-                .as_ref()
+                .active()
                 .and_then(|ws| ws.conversation.as_ref())
                 .and_then(|conversation| conversation.entries.get(index))
                 .map(|entry| entry.text.as_str()),
             RowSource::Pending(index) => self
                 .workspace
-                .as_ref()
+                .active()
                 .and_then(|ws| ws.pending_for_active().get(index))
                 .map(|entry| entry.text.as_str()),
             RowSource::LiveUser => self
@@ -3092,7 +3092,7 @@ impl LooseleafApp {
         layout: ChatLayout,
     ) -> impl IntoElement {
         let running = self.is_running();
-        let has_workspace = self.workspace.is_some();
+        let has_workspace = self.workspace.active().is_some();
         let input_value = self.prompt_input.read(cx).value();
         let input_empty = input_value.is_empty();
         let has_text = !input_value.trim().is_empty();
@@ -3112,7 +3112,7 @@ impl LooseleafApp {
             .unwrap_or(self.composer_mode);
         let graph_build_history = self
             .workspace
-            .as_ref()
+            .active()
             .and_then(|ws| ws.conversation.as_ref())
             .is_some_and(|conversation| {
                 has_build_history(&conversation.name, &conversation.entries)
@@ -3454,7 +3454,7 @@ impl LooseleafApp {
     }
 
     pub(super) fn focus_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.is_none() || self.modal.is_some() {
+        if self.workspace.active().is_none() || self.modal.is_some() {
             return;
         }
         self.chat_render.close_history();
@@ -3582,7 +3582,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             self.info("Choose a workspace folder before sending a message.", cx);
             return;
         }
@@ -3604,7 +3604,7 @@ impl LooseleafApp {
         if prompt.is_empty() {
             return;
         }
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return;
         };
         if ws.active_conv.is_none() {
@@ -3640,7 +3640,7 @@ impl LooseleafApp {
         // flush_pending may have rotated this chat to a continuation. Re-read
         // the active conversation before Build confirmation or Ask dispatch,
         // while keeping the original workspace stale guard and draft intact.
-        let conv_id = match rebind_active_conversation(self.workspace.as_ref(), &ws_path) {
+        let conv_id = match rebind_active_conversation(self.workspace.active(), &ws_path) {
             Ok(id) => id,
             Err(err) => {
                 self.error(err, cx);
@@ -3654,7 +3654,7 @@ impl LooseleafApp {
         // file on the UI thread; the same AgentContext/ContextLimits compaction
         // is applied.
         let context = {
-            let Some(ws) = self.workspace.as_ref() else {
+            let Some(ws) = self.workspace.active() else {
                 self.error(
                     "No workspace is open, so the message wasn't sent. Your draft is still in the composer.",
                     cx,
@@ -3789,7 +3789,7 @@ impl LooseleafApp {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             self.info("Choose a workspace folder to start chatting.", cx);
             return;
         };
@@ -3919,7 +3919,7 @@ impl LooseleafApp {
     ) {
         if self
             .workspace
-            .as_ref()
+            .active()
             .is_none_or(|ws| ws.path != workspace)
         {
             if let Ok((conversation, _warning)) = result {
@@ -3930,7 +3930,7 @@ impl LooseleafApp {
         }
         match result {
             Ok((conversation, warning)) => {
-                if let Some(ws) = self.workspace.as_mut() {
+                if let Some(ws) = self.workspace.active_mut() {
                     ws.activate_conversation(conversation);
                 }
                 // A new chat always starts in read-only Ask mode.
@@ -4021,7 +4021,7 @@ impl LooseleafApp {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return;
         };
         if ws.active_conv == Some(id) {
@@ -4039,7 +4039,7 @@ impl LooseleafApp {
             );
             return;
         }
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return;
         };
         let ws_path = ws.path.clone();
@@ -4080,7 +4080,7 @@ impl LooseleafApp {
     ) {
         if self
             .workspace
-            .as_ref()
+            .active()
             .is_none_or(|ws| ws.path != workspace)
         {
             cx.notify();
@@ -4088,7 +4088,7 @@ impl LooseleafApp {
         }
         match result {
             Ok(conversation) => {
-                if let Some(ws) = self.workspace.as_mut() {
+                if let Some(ws) = self.workspace.active_mut() {
                     ws.activate_conversation(conversation);
                 }
                 // Build authorization is per chat; a different chat always starts in Ask.
@@ -4145,7 +4145,7 @@ impl LooseleafApp {
         }
         let Some(summary) = self
             .workspace
-            .as_ref()
+            .active()
             .and_then(|ws| ws.convs.iter().find(|chat| chat.id == id).cloned())
         else {
             return;
@@ -4229,7 +4229,7 @@ impl LooseleafApp {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return;
         };
         let ws_path = ws.path.clone();
@@ -4253,7 +4253,7 @@ impl LooseleafApp {
             cx.notify();
             return;
         }
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return;
         };
         if ws.path != ws_path {
@@ -4338,7 +4338,7 @@ impl LooseleafApp {
     ) {
         if self
             .workspace
-            .as_ref()
+            .active()
             .is_none_or(|ws| ws.path != workspace)
         {
             cx.notify();
@@ -4355,7 +4355,7 @@ impl LooseleafApp {
         };
         let changed_active = self
             .workspace
-            .as_mut()
+            .active_mut()
             .is_some_and(|ws| ws.apply_delete_chat_recovery(id, &recovery));
         if changed_active {
             // Build authorization never carries over to a different chat.
@@ -4449,7 +4449,7 @@ impl LooseleafApp {
             return;
         }
         self.close_workspace_menu_with_focus(window, cx);
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             self.info("Choose a workspace folder to edit its memory.", cx);
             return;
         };
@@ -4552,7 +4552,7 @@ impl LooseleafApp {
         };
         let same_workspace = self
             .workspace
-            .as_ref()
+            .active()
             .is_some_and(|ws| ws.path == flight.workspace);
         match result {
             Ok(()) => {
@@ -4561,7 +4561,7 @@ impl LooseleafApp {
                 self.failed_memory_drafts.clear(&flight.workspace);
                 if same_workspace {
                     let chars = flight.text.trim().chars().count();
-                    if let Some(ws) = self.workspace.as_mut() {
+                    if let Some(ws) = self.workspace.active_mut() {
                         ws.memory = flight.text;
                     }
                     if chars == 0 {
@@ -4668,7 +4668,7 @@ impl LooseleafApp {
         self.failed_memory_drafts.clear(&dialog.workspace);
         let saved = self
             .workspace
-            .as_ref()
+            .active()
             .filter(|ws| ws.path == dialog.workspace)
             .map(|ws| ws.memory.clone())
             .unwrap_or_default();
@@ -4845,7 +4845,7 @@ impl LooseleafApp {
             Ok(canonical) => {
                 if self
                     .workspace
-                    .as_ref()
+                    .active()
                     .is_some_and(|ws| ws.path == canonical)
                 {
                     self.persist_prefs_best_effort(cx);
@@ -5003,7 +5003,7 @@ impl LooseleafApp {
     /// workspace is active so a lingering pre-workspace draft can still be
     /// carried only if its locked bytes are unchanged.
     fn local_draft_carry_source(&self) -> Option<(PathBuf, GraphRevision)> {
-        let revision = self.autosave_gate.owned_local_draft_revision()?;
+        let revision = self.document.draft_revision()?;
         let path = self.local_draft_path()?;
         Some((path, revision))
     }
@@ -5017,7 +5017,7 @@ impl LooseleafApp {
         match loaded {
             LocalDraftCarryLoad::Ready(draft) => (Some(draft), None),
             LocalDraftCarryLoad::Changed { expected } => {
-                self.autosave_gate.forget_local_draft_ownership(&expected);
+                self.document.forget_draft(&expected);
                 (
                     None,
                     Some(
@@ -5038,21 +5038,21 @@ impl LooseleafApp {
 
     fn workspace_guard(&self) -> CanvasOpGuard {
         CanvasOpGuard {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            active_canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            active_canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
+            change_seq: self.document.revision(),
         }
     }
 
     fn workspace_state(&self) -> CanvasState {
         CanvasState {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            active_canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            active_canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
-            dirty: self.graph_doc.dirty,
-            writing: self.graph_doc.write_seq.is_some(),
+            change_seq: self.document.revision(),
+            dirty: self.document.dirty(),
+            writing: self.document.writing(),
         }
     }
 
@@ -5070,7 +5070,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.check_workspace_open_allowed(cx)?;
-        let previous_path = self.workspace.as_ref().map(|ws| ws.path.clone());
+        let previous_path = self.workspace.active().map(|ws| ws.path.clone());
         if previous_path.as_ref() == Some(&bundle.canonical) {
             self.persist_prefs_best_effort(cx);
             return Ok(());
@@ -5082,7 +5082,7 @@ impl LooseleafApp {
                 "The latest reply in the current chat couldn't be saved, so Looseleaf kept the current workspace open.\n\n{err}"
             ));
         }
-        let in_workspace = self.workspace.is_some();
+        let in_workspace = self.workspace.active().is_some();
         let save_job = match self.begin_async_graph_flush(cx) {
             Ok(job) => job,
             Err(message) => {
@@ -5115,7 +5115,7 @@ impl LooseleafApp {
         self.workspace_menu_open = false;
         self.focus_handle.focus(window);
         self.info("Saving the current graph before switching workspaces…", cx);
-        let gate = self.autosave_gate.clone();
+        let gate = self.document.worker_gate();
         let save_seq = job.save_seq;
         let saved_change_seq = job.change_seq;
         let path = job.path;
@@ -5205,7 +5205,7 @@ impl LooseleafApp {
                 cx.notify();
             }
             AsyncGraphSaveStatus::Failed(message) => {
-                let text = if self.workspace.is_some() {
+                let text = if self.workspace.active().is_some() {
                     format!(
                         "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
                     )
@@ -5252,7 +5252,7 @@ impl LooseleafApp {
                 ));
             }
         }
-        let previous_path = self.workspace.as_ref().map(|ws| ws.path.clone());
+        let previous_path = self.workspace.active().map(|ws| ws.path.clone());
         if previous_path.as_ref() == Some(&bundle.canonical) {
             self.persist_prefs_best_effort(cx);
             return Ok(());
@@ -5341,9 +5341,8 @@ impl LooseleafApp {
         }
         let state = self.workspace_state();
         let stale = stale_canvas_completion(&guard, &state).or_else(|| {
-            self.graph_doc
-                .error
-                .as_ref()
+            self.document
+                .error()
                 .map(|_| "the graph has an unsaved error")
         });
         if stale.is_some() {
@@ -5413,7 +5412,7 @@ impl LooseleafApp {
                 "The latest reply in the current chat couldn't be saved, so Looseleaf kept the current workspace open.\n\n{err}"
             ));
         }
-        if self.workspace.is_some() {
+        if self.workspace.active().is_some() {
             if let Err(message) = self.flush_graph(cx) {
                 return Err(format!(
                     "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
@@ -5440,7 +5439,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.check_workspace_open_allowed(cx)?;
-        let previous_path = self.workspace.as_ref().map(|ws| ws.path.clone());
+        let previous_path = self.workspace.active().map(|ws| ws.path.clone());
         if previous_path.as_ref() == Some(&bundle.canonical) {
             self.persist_prefs_best_effort(cx);
             return Ok(());
@@ -5493,9 +5492,6 @@ impl LooseleafApp {
         } = bundle;
         let active_canvas_name = book.active().name.clone();
 
-        self.autosave_gate.set_workspace_authority(graph_handle);
-        self.draft_to_clear_on_save = carried_draft;
-        self.canvas_book = Some(book);
         let project_settings_error = bundle.project_settings.is_err();
         self.project_settings = bundle.project_settings.unwrap_or_default();
         // A workspace load may finish while a utility page is open. Drop its
@@ -5505,39 +5501,33 @@ impl LooseleafApp {
         }
         self.projects = Default::default();
         self.install_editor(graph, window, cx);
-        let editor_graph = self.editor.read(cx).graph();
-        let mut doc = GraphDoc::starter();
-        doc.pristine = super::graph_tab::graph_is_pristine(editor_graph);
-        // Workspace documents are named by their active canvas tab; Open/Save
-        // As display their external filename separately.
-        doc.title = active_canvas_name;
-        if carried_draft {
-            // The draft now belongs to this workspace; do not keep labeling it
-            // as a pre-workspace local draft. Remember its exact revision so
-            // cleanup never removes a newer draft written by another process.
-            doc.pristine = false;
-            doc.dirty = true;
-            doc.carried_draft = carried_ownership;
-        }
-        self.graph_doc = doc;
+        self.document.load_canvas(
+            active_canvas_name,
+            self.editor.read(cx).graph(),
+            Some(graph_handle),
+            carried_ownership,
+        );
+        let display_name = persist::workspace_display_name(&canonical);
+        self.invalidate_chat_navigation();
+        self.workspace.open(
+            WorkspaceState {
+                path: canonical.clone(),
+                name: display_name.clone(),
+                memory,
+                convs,
+                active_conv: Some(active_id),
+                conversation: Some(conversation),
+                pending_entries: Vec::new(),
+                pending_conv: None,
+            },
+            book,
+        );
         if carried_draft {
             // Adopt the draft into this workspace; the draft file is removed
             // only after this autosave commits.
             self.mark_graph_changed(0, cx);
         }
 
-        let display_name = persist::workspace_display_name(&canonical);
-        self.invalidate_chat_navigation();
-        self.workspace = Some(WorkspaceState {
-            path: canonical.clone(),
-            name: display_name.clone(),
-            memory,
-            convs,
-            active_conv: Some(active_id),
-            conversation: Some(conversation),
-            pending_entries: Vec::new(),
-            pending_conv: None,
-        });
         self.expanded.clear();
         self.workspace_menu_open = false;
         debug_assert!(
@@ -5549,7 +5539,7 @@ impl LooseleafApp {
         self.sync_rail(cx);
         // Build authorization never carries over into another workspace.
         self.composer_mode = ComposerMode::Ask;
-        self.local_draft_loaded = carried_draft;
+
         self.chat_render.scroll_transcript_to_bottom();
 
         let input = self.prompt_input.clone();
@@ -6211,7 +6201,7 @@ fn load_local_draft_for_carry_path(path: &Path, expected: &GraphRevision) -> Loc
                     };
                 }
             };
-            if super::graph_tab::graph_is_pristine(&graph) {
+            if super::session::graph_is_pristine(&graph) {
                 return LocalDraftCarryLoad::NotCarryable;
             }
             LocalDraftCarryLoad::Ready(CarriedDraft {

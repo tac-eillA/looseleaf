@@ -278,7 +278,7 @@ impl LooseleafApp {
                 .child(info_row(UiIcon::Code, "Workspace access", "Ask can read project files. Each Build needs approval to edit files and run commands. Stopping cannot undo changes.")),
             2 => self.setup_tools(cx),
             _ => div().flex().flex_col().gap(px(8.))
-                .when(!self.setup.prefs.complete && self.workspace.is_none() && self.graph_doc.pristine && *self.editor.read(cx).graph() == Graph::starter(), |body| {
+                .when(!self.setup.prefs.complete && self.workspace.active().is_none() && self.document.pristine() && *self.editor.read(cx).graph() == Graph::starter(), |body| {
                     body.child(self.setup_link(2, UiIcon::FilePlus, "Start blank", "Create an empty canvas for your first workflow.", HubAction::NewGraph, cx))
                 })
                 .child(self.setup_link(0, UiIcon::Code, "Add Clamp value", "Run offline. Change the input from 15 to 7 and compare the results.", HubAction::Clamp, cx))

@@ -2,9 +2,6 @@
 //! through `load_workspace_bundle`, while this module owns canvas lifecycle,
 //! safe tab switching, pin/unpin persistence, and rail event dispatch.
 
-use std::path::PathBuf;
-use std::time::Instant;
-
 use gpui::*;
 use uuid::Uuid;
 
@@ -21,18 +18,12 @@ use super::canvas_ops::{
     CanvasWorkContext, CreateOutcome, CreateResult, DeleteOutcome, DeleteResult, DuplicateOutcome,
     DuplicateResult, GraphSaveOutcome, PendingCanvasOp, PendingGraphSave, PinResult, RenameResult,
     RenameSuccess, SelectOutcome, SelectResult, UnpinResult, execute_canvas_mutation,
-    needs_graph_flush, perform_graph_save, stale_canvas_completion,
+    perform_graph_save, stale_canvas_completion,
 };
-use super::state::{GraphDoc, MainView};
+use super::state::MainView;
 use super::ui::{self, LooseleafStyled as _};
 
-/// Result of applying the background graph-save phase to the app state.
-enum GraphSaveStatus {
-    Clean,
-    Retry,
-    Failed(String),
-}
-
+use super::session::AsyncGraphSaveStatus;
 /// Owned rail intent so the entity callback can defer onto a Window safely.
 enum RailCommand {
     Select(Uuid),
@@ -59,7 +50,7 @@ impl LooseleafApp {
         self.rail_sub = None;
         self.rail = None;
         self.rail_dialog_open_state = false;
-        let Some(book) = self.canvas_book.clone() else {
+        let Some(book) = self.workspace.book().cloned() else {
             cx.notify();
             return;
         };
@@ -76,7 +67,7 @@ impl LooseleafApp {
     /// Push the authoritative book and active graph into the rail after every
     /// parent change (including graph edits, CRUD, pin/unpin, and run start).
     pub(super) fn sync_rail(&mut self, cx: &mut Context<Self>) {
-        let (Some(book), Some(rail)) = (self.canvas_book.clone(), self.rail.clone()) else {
+        let (Some(book), Some(rail)) = (self.workspace.book().cloned(), self.rail.clone()) else {
             return;
         };
         self.rail_dialog_open_state = rail.update(cx, |rail, cx| {
@@ -100,7 +91,7 @@ impl LooseleafApp {
                     .gap(px(4.))
                     .child(crate::rail::section_header("Canvases", cx))
                     .child(crate::rail::canvas_row(
-                        &self.graph_doc.title,
+                        self.document.title(),
                         true,
                         false,
                         cx,
@@ -317,7 +308,7 @@ impl LooseleafApp {
         if self.lock_or_report(window, cx) {
             return;
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             self.info("Choose a workspace folder to use named canvases.", cx);
             self.focus_handle.focus(window);
             return;
@@ -343,7 +334,7 @@ impl LooseleafApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.lock_or_report(window, cx) || self.workspace.is_none() {
+        if self.lock_or_report(window, cx) || self.workspace.active().is_none() {
             return;
         }
         self.begin_canvas_op(
@@ -361,7 +352,7 @@ impl LooseleafApp {
         if self.lock_or_report(window, cx) {
             return;
         }
-        if self.workspace.is_none() || self.canvas_book.is_none() {
+        if self.workspace.book().is_none() {
             self.info("Choose a workspace folder before creating a canvas.", cx);
             self.focus_handle.focus(window);
             return;
@@ -405,7 +396,7 @@ impl LooseleafApp {
         if self.lock_or_report(window, cx) {
             return;
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             self.info("Choose a workspace folder to duplicate a canvas.", cx);
             self.focus_handle.focus(window);
             return;
@@ -434,7 +425,7 @@ impl LooseleafApp {
         if self.lock_or_report(window, cx) {
             return;
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             return;
         };
         let Some(target) = book.canvases().iter().find(|c| c.id == canvas_id).cloned() else {
@@ -469,7 +460,7 @@ impl LooseleafApp {
         if self.lock_or_report(window, cx) {
             return;
         }
-        if self.workspace.is_none() || self.canvas_book.is_none() {
+        if self.workspace.book().is_none() {
             self.info("Choose a workspace folder before pinning an action.", cx);
             self.focus_handle.focus(window);
             return;
@@ -498,17 +489,6 @@ impl LooseleafApp {
         );
     }
 
-    fn canvas_doc(&self, name: &str, graph: &Graph, dirty: bool) -> GraphDoc {
-        let mut doc = GraphDoc::starter();
-        doc.title = name.to_string();
-        doc.pristine = super::graph_tab::graph_is_pristine(graph);
-        if dirty {
-            doc.pristine = false;
-            doc.dirty = true;
-        }
-        doc
-    }
-
     // -- Guarded asynchronous canvas operations -----------------------------
 
     /// True while a canvas create/select/rename/duplicate/delete/pin/unpin
@@ -520,12 +500,12 @@ impl LooseleafApp {
 
     fn canvas_state(&self) -> CanvasState {
         CanvasState {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            active_canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            active_canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
-            dirty: self.graph_doc.dirty,
-            writing: self.graph_doc.write_seq.is_some(),
+            change_seq: self.document.revision(),
+            dirty: self.document.dirty(),
+            writing: self.document.writing(),
         }
     }
 
@@ -580,66 +560,6 @@ impl LooseleafApp {
         )
     }
 
-    /// Same target selection as graph-tab autosave: active canvas slot,
-    /// legacy workspace graph, or the pre-workspace local draft file.
-    fn canvas_graph_save_target(&self) -> Result<PathBuf, String> {
-        let Some(store) = self.store.as_ref() else {
-            return Err("local storage is unavailable".to_string());
-        };
-        if let Some(ws) = self.workspace.as_ref() {
-            if let Some(book) = self.canvas_book.as_ref() {
-                return Ok(book.active_path());
-            }
-            store.graph_path(&ws.path).map_err(|err| format!("{err:#}"))
-        } else {
-            self.local_draft_path()
-                .ok_or_else(|| "local storage is unavailable".to_string())
-        }
-    }
-
-    /// Prepare the background save phase for an operation. Mirroring
-    /// `flush_graph` / `materialize_current_graph`, a clean graph needs no
-    /// write unless `materialize` requires the starter file to exist.
-    fn begin_canvas_graph_save(
-        &mut self,
-        materialize: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<Option<PendingGraphSave>, String> {
-        let dirty = self.graph_doc.dirty;
-        let writing = self.graph_doc.write_seq.is_some();
-        let has_error = self.graph_doc.error.is_some();
-        if materialize {
-            let target = self.canvas_graph_save_target()?;
-            if !needs_graph_flush(dirty, writing, has_error, true, target.exists()) {
-                return Ok(None);
-            }
-            Ok(Some(self.start_canvas_save_job(target, cx)))
-        } else if needs_graph_flush(dirty, writing, has_error, false, false) {
-            let target = self.canvas_graph_save_target()?;
-            Ok(Some(self.start_canvas_save_job(target, cx)))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn start_canvas_save_job(&mut self, path: PathBuf, cx: &mut Context<Self>) -> PendingGraphSave {
-        // Register a fresh gate sequence; any in-flight autosave becomes
-        // stale and its completion is ignored by `finish_autosave`.
-        let save_seq = self.autosave_gate.begin();
-        let change_seq = self.graph_doc.change_seq;
-        let graph = self.editor.read(cx).graph().clone();
-        self.graph_doc.write_seq = Some(save_seq);
-        self.graph_doc.dirty = true;
-        self.graph_doc.error = None;
-        cx.notify();
-        PendingGraphSave {
-            save_seq,
-            change_seq,
-            path,
-            graph,
-        }
-    }
-
     fn begin_canvas_op(
         &mut self,
         request: CanvasOpRequest,
@@ -652,7 +572,7 @@ impl LooseleafApp {
             self.show_message(window, request.window_title(), message, cx);
             return;
         }
-        let save_job = match self.begin_canvas_graph_save(materialize, cx) {
+        let save_job = match self.begin_async_graph_flush_impl(materialize, cx) {
             Ok(job) => job,
             Err(message) => {
                 let text = request.graph_save_failure(&message);
@@ -668,10 +588,10 @@ impl LooseleafApp {
         self.canvas_op_seq = self.canvas_op_seq.wrapping_add(1);
         let seq = self.canvas_op_seq;
         let guard = CanvasOpGuard {
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
-            active_canvas_id: self.canvas_book.as_ref().map(|book| book.active_id()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
+            active_canvas_id: self.workspace.book().map(|book| book.active_id()),
             editor_id: self.editor.entity_id().as_u64(),
-            change_seq: self.graph_doc.change_seq,
+            change_seq: self.document.revision(),
         };
         self.canvas_op = Some(PendingCanvasOp {
             seq,
@@ -698,7 +618,7 @@ impl LooseleafApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let gate = self.autosave_gate.clone();
+        let gate = self.document.worker_gate();
         let save_seq = job.save_seq;
         let saved_change_seq = job.change_seq;
         let path = job.path;
@@ -736,23 +656,23 @@ impl LooseleafApp {
             self.settle_cancelled_transition_save(save_seq, saved_change_seq, outcome, cx);
             return;
         }
-        match self.apply_canvas_graph_save(save_seq, saved_change_seq, outcome, cx) {
-            GraphSaveStatus::Clean => {
+        match self.apply_async_graph_save_outcome(save_seq, saved_change_seq, outcome, cx) {
+            AsyncGraphSaveStatus::Saved => {
                 if let Some(pending) = self.canvas_op.as_mut()
                     && pending.seq == seq
                 {
                     pending.phase = CanvasOpPhase::Applying;
-                    pending.guard.change_seq = self.graph_doc.change_seq;
+                    pending.guard.change_seq = self.document.revision();
                 }
                 self.spawn_canvas_mutation(seq, window, cx);
                 cx.notify();
             }
-            GraphSaveStatus::Retry => {
+            AsyncGraphSaveStatus::Retry => {
                 let materialize = self
                     .canvas_op
                     .as_ref()
                     .is_some_and(|pending| pending.seq == seq && pending.materialize_graph);
-                match self.begin_canvas_graph_save(materialize, cx) {
+                match self.begin_async_graph_flush_impl(materialize, cx) {
                     Ok(Some(job)) => {
                         if let Some(pending) = self.canvas_op.as_mut()
                             && pending.seq == seq
@@ -767,7 +687,7 @@ impl LooseleafApp {
                             && pending.seq == seq
                         {
                             pending.phase = CanvasOpPhase::Applying;
-                            pending.guard.change_seq = self.graph_doc.change_seq;
+                            pending.guard.change_seq = self.document.revision();
                         }
                         self.spawn_canvas_mutation(seq, window, cx);
                         cx.notify();
@@ -775,7 +695,7 @@ impl LooseleafApp {
                     Err(message) => self.fail_canvas_op_save(seq, &message, window, cx),
                 }
             }
-            GraphSaveStatus::Failed(message) => {
+            AsyncGraphSaveStatus::Failed(message) => {
                 self.fail_canvas_op_save(seq, &message, window, cx);
             }
         }
@@ -803,89 +723,6 @@ impl LooseleafApp {
         cx.notify();
     }
 
-    fn apply_canvas_graph_save(
-        &mut self,
-        save_seq: u64,
-        saved_change_seq: u64,
-        outcome: GraphSaveOutcome,
-        cx: &mut Context<Self>,
-    ) -> GraphSaveStatus {
-        if self.graph_doc.write_seq != Some(save_seq) {
-            // Another save/flush replaced us. Proceed only if the graph is
-            // already clean for the current revision.
-            if !self.graph_doc.dirty
-                && self.graph_doc.write_seq.is_none()
-                && self.graph_doc.error.is_none()
-            {
-                return GraphSaveStatus::Clean;
-            }
-            if let Some(err) = self.graph_doc.error.clone() {
-                return GraphSaveStatus::Failed(err);
-            }
-            return GraphSaveStatus::Retry;
-        }
-        match outcome {
-            GraphSaveOutcome::Committed => {
-                self.graph_doc.last_saved = Some(Instant::now());
-                if self.graph_doc.change_seq == saved_change_seq {
-                    self.graph_doc.saved_seq = saved_change_seq;
-                    self.graph_doc.dirty = false;
-                    self.graph_doc.write_seq = None;
-                    self.graph_doc.error = None;
-                    self.clear_carried_draft();
-                    cx.notify();
-                    GraphSaveStatus::Clean
-                } else {
-                    // An edit landed after the commit; keep the newer graph
-                    // dirty and flush it before any swap.
-                    self.graph_doc.write_seq = None;
-                    self.graph_doc.dirty = true;
-                    cx.notify();
-                    GraphSaveStatus::Retry
-                }
-            }
-            GraphSaveOutcome::CommittedWithWarning(warning) => {
-                let message = format!(
-                    "Saved with a durability warning: {warning}. Your edits are on disk, but the save may not survive a crash or power loss; try saving again."
-                );
-                self.graph_doc.last_saved = Some(Instant::now());
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                GraphSaveStatus::Failed(message)
-            }
-            GraphSaveOutcome::Conflict(message) => {
-                let message = format!("Save conflict: {message}");
-                self.graph_doc.error = Some(message.clone());
-                self.graph_doc.dirty = true;
-                self.graph_doc.write_seq = None;
-                cx.notify();
-                GraphSaveStatus::Failed(message)
-            }
-            GraphSaveOutcome::Superseded => {
-                self.graph_doc.write_seq = None;
-                if self.graph_doc.change_seq == saved_change_seq
-                    && !self.graph_doc.dirty
-                    && self.graph_doc.error.is_none()
-                {
-                    GraphSaveStatus::Clean
-                } else {
-                    self.graph_doc.dirty = true;
-                    cx.notify();
-                    GraphSaveStatus::Retry
-                }
-            }
-            GraphSaveOutcome::Failed(err) => {
-                self.graph_doc.write_seq = None;
-                self.graph_doc.dirty = true;
-                self.graph_doc.error = Some(err.clone());
-                cx.notify();
-                GraphSaveStatus::Failed(err)
-            }
-        }
-    }
-
     fn spawn_canvas_mutation(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.canvas_op.as_ref() else {
             return;
@@ -895,7 +732,7 @@ impl LooseleafApp {
         }
         let request = pending.request.clone();
         let guard = pending.guard.clone();
-        let Some(book) = self.canvas_book.clone() else {
+        let Some(book) = self.workspace.book().cloned() else {
             self.canvas_op = None;
             self.error(
                 "Couldn't change canvases because no canvas list is open. Nothing was changed.",
@@ -907,12 +744,12 @@ impl LooseleafApp {
         };
         let context = CanvasWorkContext {
             store: self.store.clone(),
-            workspace: self.workspace.as_ref().map(|ws| ws.path.clone()),
+            workspace: self.workspace.active().map(|ws| ws.path.clone()),
         };
         if matches!(request, CanvasOpRequest::Delete { .. }) {
             // Invalidate every older autosave timer/write before removing a
             // canvas file so a debounce can never resurrect it.
-            let _ = self.autosave_gate.begin();
+            self.document.invalidate_writes();
         }
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
@@ -985,17 +822,21 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     SelectOutcome::Selected {
                         selected_name,
                         graph,
                         graph_handle,
                     } => {
-                        let doc = self.canvas_doc(&selected_name, &graph, false);
-                        self.autosave_gate.set_workspace_authority(*graph_handle);
+                        self.document.load_canvas(
+                            selected_name.clone(),
+                            &graph,
+                            Some(*graph_handle),
+                            None,
+                        );
                         self.install_editor(*graph, window, cx);
-                        self.graph_doc = doc;
+
                         self.focus_active_panel_in(window, cx);
                         if let Some(warning) = durability_warning {
                             self.error(
@@ -1036,7 +877,7 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     CreateOutcome::CreateFailed(err) => {
                         self.error(
@@ -1051,10 +892,14 @@ impl LooseleafApp {
                         selected_handle: Some(handle),
                         ..
                     } => {
-                        let doc = self.canvas_doc(&selected_name, &graph, false);
-                        self.autosave_gate.set_workspace_authority(*handle);
+                        self.document.load_canvas(
+                            selected_name.clone(),
+                            &graph,
+                            Some(*handle),
+                            None,
+                        );
                         self.install_editor(*graph, window, cx);
-                        self.graph_doc = doc;
+
                         self.focus_active_panel_in(window, cx);
                         let message = append_durability_warning(
                             format!("Created canvas “{selected_name}”."),
@@ -1092,14 +937,14 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     Ok(RenameSuccess {
                         active_renamed,
                         new_name,
                     }) => {
                         if active_renamed {
-                            self.graph_doc.title = new_name.clone();
+                            self.document.rename(new_name.clone());
                         }
                         self.focus_handle.focus(window);
                         let message = append_durability_warning(
@@ -1129,7 +974,7 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     DuplicateOutcome::SourcePrepFailed(message) => {
                         self.show_message(
@@ -1178,10 +1023,14 @@ impl LooseleafApp {
                         graph,
                         graph_handle,
                     } => {
-                        let doc = self.canvas_doc(&selected_name, &graph, false);
-                        self.autosave_gate.set_workspace_authority(*graph_handle);
+                        self.document.load_canvas(
+                            selected_name.clone(),
+                            &graph,
+                            Some(*graph_handle),
+                            None,
+                        );
                         self.install_editor(*graph, window, cx);
-                        self.graph_doc = doc;
+
                         self.focus_active_panel_in(window, cx);
                         let message = append_durability_warning(
                             format!("Duplicated canvas as “{final_name}”."),
@@ -1207,14 +1056,14 @@ impl LooseleafApp {
                     outcome,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 let still_listed = self
-                    .canvas_book
-                    .as_ref()
+                    .workspace
+                    .book()
                     .is_some_and(|book| book.canvases().iter().any(|c| c.id == canvas_id));
                 let active_after = self
-                    .canvas_book
-                    .as_ref()
+                    .workspace
+                    .book()
                     .map(|book| book.active_id())
                     .unwrap_or(active_before);
                 match outcome {
@@ -1238,20 +1087,16 @@ impl LooseleafApp {
                                 .filter(|next| next.0 == active_after)
                                 .map(|(_, graph, handle)| (graph.clone(), handle.clone()));
                             let next_name = self
-                                .canvas_book
-                                .as_ref()
+                                .workspace
+                                .book()
                                 .map(|book| book.active().name.clone())
                                 .unwrap_or_else(|| "Canvas".to_string());
                             let (graph, handle) = match next {
                                 Some((graph, handle)) => (graph, Some(handle)),
                                 None => (Graph::starter(), None),
                             };
-                            let doc = self.canvas_doc(&next_name, &graph, false);
-                            if let Some(handle) = handle {
-                                self.autosave_gate.set_workspace_authority(handle);
-                            }
+                            self.document.load_canvas(next_name, &graph, handle, None);
                             self.install_editor(graph, window, cx);
-                            self.graph_doc = doc;
                         }
                         let pin_note = match pinned_removed.len() {
                             0 => String::new(),
@@ -1282,14 +1127,17 @@ impl LooseleafApp {
                                 .map(|(_, graph, handle)| (graph.clone(), handle.clone()));
                             if let Some((graph, handle)) = next {
                                 let next_name = self
-                                    .canvas_book
-                                    .as_ref()
+                                    .workspace
+                                    .book()
                                     .map(|book| book.active().name.clone())
                                     .unwrap_or_else(|| "Canvas".to_string());
-                                let doc = self.canvas_doc(&next_name, &graph, false);
-                                self.autosave_gate.set_workspace_authority(handle);
+                                self.document.load_canvas(
+                                    next_name.clone(),
+                                    &graph,
+                                    Some(handle),
+                                    None,
+                                );
                                 self.install_editor(graph, window, cx);
-                                self.graph_doc = doc;
                             }
                         }
                         self.focus_handle.focus(window);
@@ -1305,7 +1153,7 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     Ok(action) => {
                         self.focus_handle.focus(window);
@@ -1337,7 +1185,7 @@ impl LooseleafApp {
                     durability_warning,
                 }),
             ) => {
-                self.canvas_book = Some(book);
+                self.workspace.replace_book(book);
                 match outcome {
                     Ok(()) => {
                         self.focus_handle.focus(window);

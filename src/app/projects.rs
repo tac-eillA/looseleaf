@@ -181,7 +181,7 @@ impl LooseleafApp {
     }
 
     fn save_profile(&mut self, next: ProjectSettings, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(book) = &self.canvas_book else {
+        let Some(book) = self.workspace.book() else {
             return;
         };
         match book.save_project_settings(&self.project_settings, &next) {
@@ -252,10 +252,10 @@ impl LooseleafApp {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let book = self.canvas_book.clone();
+        let book = self.workspace.book().cloned();
         let mut paths = self.recents.clone();
         let mut additional = self.projects.additional.clone();
-        let guard = self.autosave_gate.save_copy_guard();
+        let guard = self.document.copy_guard();
         let current = matches!(work, Work::Snapshot | Work::Export | Work::Publish(_))
             .then(|| self.editor.read(cx).graph().clone());
         self.projects.message = "Working…".into();
@@ -415,7 +415,7 @@ impl LooseleafApp {
     }
 
     fn open_hit(&mut self, dest: &Destination, w: &mut Window, cx: &mut Context<Self>) {
-        let active = |path: &PathBuf| self.workspace.as_ref().is_some_and(|ws| &ws.path == path);
+        let active = |path: &PathBuf| self.workspace.active().is_some_and(|ws| &ws.path == path);
         match dest {
             Destination::Library => self.run_hub_action(HubAction::Library, w, cx),
             Destination::Chat(path, id) if active(path) => {
@@ -472,7 +472,7 @@ impl LooseleafApp {
             body = body.child(caption(p.message.clone()));
         }
         let mut panel = section_panel();
-        let has_workspace = self.canvas_book.is_some();
+        let has_workspace = self.workspace.book().is_some();
         if let Some(transfer) = &p.preview {
             let warning = "This import adds new canvases and keeps existing canvases and permissions intact. Review Lua before running it.";
             panel = panel.child(caption(warning));
@@ -837,7 +837,7 @@ impl LooseleafApp {
         body = body.child(panel);
         let title = self
             .workspace
-            .as_ref()
+            .active()
             .map_or("Local draft", |ws| ws.name.as_str());
         body = div()
             .flex()

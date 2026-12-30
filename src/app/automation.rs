@@ -102,7 +102,7 @@ impl LooseleafApp {
             return;
         }
         let (Some(book), Some(workspace), Some(store)) =
-            (&self.canvas_book, &self.workspace, &self.store)
+            (self.workspace.book(), self.workspace.active(), &self.store)
         else {
             return;
         };
@@ -133,7 +133,9 @@ impl LooseleafApp {
 
     fn prepare_access(&mut self, save_only: bool, w: &mut Window, cx: &mut Context<Self>) {
         let a = &mut self.automation;
-        let (Some(field), Some(journal), Some(ws)) = (&a.draft, &a.journal, &self.workspace) else {
+        let (Some(field), Some(journal), Some(ws)) =
+            (&a.draft, &a.journal, self.workspace.active())
+        else {
             return;
         };
         if a.job.is_some() || a.pending.is_some() {
@@ -289,7 +291,7 @@ impl LooseleafApp {
         let mut body = div().w_full().flex().flex_col().gap(px(12.));
         let mut page = "job-editor";
         let mut content = panel();
-        if let Some(book) = &self.canvas_book {
+        if let Some(book) = self.workspace.book() {
             let name = book.active().name.clone();
             body = body.child(
                 row()
@@ -309,7 +311,7 @@ impl LooseleafApp {
         if !a.message.is_empty() {
             body = body.child(note(a.message.clone()));
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             content = content
                 .child(note("Open a workspace for private, per-canvas automation."))
                 .child(row().child(button(

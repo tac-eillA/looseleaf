@@ -278,8 +278,8 @@ impl LooseleafApp {
                 }
                 match action {
                     A::NewGraph
-                        if self.workspace.is_none()
-                            && !self.local_draft_loaded
+                        if self.workspace.active().is_none()
+                            && !self.document.local_draft_loaded()
                             && *self.editor.read(cx).graph() == Graph::starter() =>
                     {
                         self.editor
@@ -674,7 +674,7 @@ impl LooseleafApp {
                 &model_display_label(&self.model),
             )
         };
-        let work = if self.workspace.is_some() {
+        let work = if self.workspace.active().is_some() {
             panel()
                 .child(link(
                     UiIcon::History,

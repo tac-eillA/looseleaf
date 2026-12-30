@@ -24,6 +24,7 @@ mod projects;
 mod reading_plan;
 mod remap;
 mod routing;
+mod session;
 mod setup;
 mod state;
 mod supervision;
@@ -62,7 +63,7 @@ use crate::store::{
 use looseleaf::gesture::Region;
 
 use hub::{Hub, HubAction};
-use persist::AutosaveGate;
+use session::{DocumentSession, WorkspaceSession};
 use state::*;
 
 /// How long editor changes settle before the workspace graph is autosaved.
@@ -320,9 +321,7 @@ pub struct LooseleafApp {
     /// No usable model is selected; the model chip glows for attention.
     model_attention: bool,
 
-    workspace: Option<WorkspaceState>,
-    /// Persisted canvas/action book for the active workspace.
-    canvas_book: Option<CanvasBook>,
+    workspace: WorkspaceSession,
     /// Vertical canvas rail entity for the active workspace book.
     rail: Option<Entity<Rail>>,
     rail_sub: Option<Subscription>,
@@ -359,12 +358,6 @@ pub struct LooseleafApp {
     failed_memory_drafts: FailedMemoryDrafts,
     /// Unsent composer text remembered per workspace while switching.
     composer_drafts: HashMap<PathBuf, String>,
-    /// A pre-workspace local draft was restored and is waiting for a workspace
-    /// without a graph; cleared once the workspace autosave has committed it.
-    local_draft_loaded: bool,
-    /// The carried local draft should be deleted once the workspace autosave commits.
-    draft_to_clear_on_save: bool,
-
     view: MainView,
     return_tab: Tab,
     picker: Option<Entity<Picker>>,
@@ -398,8 +391,7 @@ pub struct LooseleafApp {
 
     editor: Entity<Editor>,
     editor_sub: Subscription,
-    graph_doc: GraphDoc,
-    autosave_gate: Arc<AutosaveGate>,
+    document: DocumentSession,
     /// Monotonic id of the newest asynchronous canvas operation.
     canvas_op_seq: u64,
     /// The single in-flight guarded canvas operation, if any.
@@ -554,8 +546,7 @@ impl LooseleafApp {
             model_discovery_cancel: None,
             model_discovery_seq: 0,
             model_attention: false,
-            workspace: None,
-            canvas_book: None,
+            workspace: WorkspaceSession::default(),
             rail: None,
             rail_sub: None,
             rail_dialog_open_state: false,
@@ -577,8 +568,7 @@ impl LooseleafApp {
             memory_save: None,
             failed_memory_drafts: FailedMemoryDrafts::default(),
             composer_drafts: HashMap::new(),
-            local_draft_loaded: false,
-            draft_to_clear_on_save: false,
+
             view: MainView::Tab(Tab::Graph),
             return_tab: Tab::Graph,
             picker: None,
@@ -598,8 +588,7 @@ impl LooseleafApp {
             action_seq: 0,
             editor,
             editor_sub,
-            graph_doc: GraphDoc::starter(),
-            autosave_gate: Arc::new(AutosaveGate::new()),
+            document: DocumentSession::new(),
             canvas_op_seq: 0,
             canvas_op: None,
             transition_seq: 0,
@@ -851,7 +840,7 @@ impl LooseleafApp {
     fn load_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match Store::open() {
             Ok(store) => {
-                self.autosave_gate.set_managed_root(store.root());
+                self.document.set_managed_root(store.root());
                 match store.load_settings() {
                     Ok(settings) => {
                         self.store = Some(store.clone());
@@ -1102,7 +1091,7 @@ impl LooseleafApp {
         let Some(store) = self.store.as_ref() else {
             anyhow::bail!("local storage is unavailable");
         };
-        let workspace = self.workspace.as_ref().map(|ws| ws.path.as_path());
+        let workspace = self.workspace.active().map(|ws| ws.path.as_path());
         persist::save_preferences(
             store,
             &self.model,
@@ -1442,7 +1431,7 @@ impl LooseleafApp {
     }
 
     fn dictate_chat_target(&self) -> Option<(PathBuf, ConversationId)> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.workspace.active()?;
         Some((workspace.path.clone(), workspace.active_conv?))
     }
 
@@ -2054,7 +2043,9 @@ impl LooseleafApp {
             MainView::Tab(Tab::Graph) if self.modal.is_none() => {
                 self.editor.read(cx).focus_canvas(window);
             }
-            MainView::Tab(Tab::Chat) if self.modal.is_none() && self.workspace.is_some() => {
+            MainView::Tab(Tab::Chat)
+                if self.modal.is_none() && self.workspace.active().is_some() =>
+            {
                 let input = self.prompt_input.clone();
                 input.update(cx, |input, cx| input.focus(window, cx));
             }
@@ -2497,7 +2488,7 @@ impl LooseleafApp {
     /// Number of transcript entries currently visible for the active chat,
     /// including unsaved pending entries and the live run.
     pub(super) fn displayed_entry_count(&self) -> usize {
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return 0;
         };
         let mut count = ws
@@ -2565,7 +2556,7 @@ impl LooseleafApp {
                 recovery_path,
                 recovery_warning,
             }) => {
-                if let Some(ws) = self.workspace.as_mut()
+                if let Some(ws) = self.workspace.active_mut()
                     && &ws.path == workspace
                 {
                     ws.clear_pending_after_recovery(conversation);
@@ -2581,7 +2572,7 @@ impl LooseleafApp {
                 Ok(())
             }
             result => {
-                let Some(ws) = self.workspace.as_mut() else {
+                let Some(ws) = self.workspace.active_mut() else {
                     return match result {
                         Ok(_) => Ok(()),
                         Err(AppendIoError::Retryable(err)) => Err(err),
@@ -2693,7 +2684,7 @@ impl LooseleafApp {
     ) -> Result<(), String> {
         self.settle_chat_write(cx);
         let (combined, continuation_name) = {
-            let Some(ws) = self.workspace.as_mut() else {
+            let Some(ws) = self.workspace.active_mut() else {
                 return Err("no workspace is open".to_string());
             };
             if &ws.path != workspace {
@@ -2783,7 +2774,7 @@ impl LooseleafApp {
     ) -> Result<(), String> {
         self.settle_chat_write(cx);
         let (combined, continuation_name) = {
-            let Some(ws) = self.workspace.as_mut() else {
+            let Some(ws) = self.workspace.active_mut() else {
                 return Err("no workspace is open".to_string());
             };
             if &ws.path != workspace {
@@ -2843,7 +2834,7 @@ impl LooseleafApp {
                 "the previous reply is still being saved; try again in a moment".to_string(),
             );
         }
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return Ok(());
         };
         let Some(conversation) = ws.pending_conv else {
@@ -2899,7 +2890,7 @@ impl LooseleafApp {
         match outcome {
             Ok(()) => {
                 self.failed_memory_drafts.clear(&flight.workspace);
-                if let Some(ws) = self.workspace.as_mut()
+                if let Some(ws) = self.workspace.active_mut()
                     && ws.path == flight.workspace
                 {
                     ws.memory = flight.text;
@@ -2916,7 +2907,7 @@ impl LooseleafApp {
                 );
                 if self
                     .workspace
-                    .as_ref()
+                    .active()
                     .is_some_and(|ws| ws.path == flight.workspace)
                 {
                     Err(message)
@@ -3063,7 +3054,7 @@ impl LooseleafApp {
             // is still intact on disk can let the window close while the
             // workspace slot remains unwritable.
             let mut rescue_problem = String::new();
-            let rescued = if self.graph_doc.rescue.is_some() {
+            let rescued = if self.document.has_rescue() {
                 match self.rescue_copy_is_intact(cx) {
                     Ok(()) => true,
                     Err(err) => {
@@ -3075,16 +3066,16 @@ impl LooseleafApp {
                 false
             };
             if !rescued {
-                let target = if self.workspace.is_some() {
+                let target = if self.workspace.active().is_some() {
                     self.workspace
-                        .as_ref()
+                        .active()
                         .map(|ws| format!("the graph for {}", ws.path.display()))
                         .unwrap_or_else(|| "the current graph".to_string())
                 } else {
                     "your local draft graph".to_string()
                 };
                 let message = if forced {
-                    let rescue = if self.workspace.is_some() {
+                    let rescue = if self.workspace.active().is_some() {
                         "This unsaved graph may be lost; save a copy with “Save As” before quitting next time."
                     } else {
                         "This unsaved local draft graph may be lost; save a copy with “Save As” before quitting next time."
@@ -3093,7 +3084,7 @@ impl LooseleafApp {
                         "{target} could not be written before quitting.\n\n{message}\n\n{rescue}{rescue_problem}"
                     )
                 } else {
-                    let rescue = if self.workspace.is_some() {
+                    let rescue = if self.workspace.active().is_some() {
                         "Use “Save As” to save a copy somewhere else, then close again. That saved copy must be reopened later because the original workspace autosave slot was not updated."
                     } else {
                         "Use “Save As” to save a copy somewhere else, then close again. That saved copy must be reopened later because the local draft file could not be updated."
@@ -3128,7 +3119,7 @@ impl LooseleafApp {
             if self.canvas_op.take().is_some() {
                 self.canvas_op_seq = self.canvas_op_seq.wrapping_add(1);
             }
-            self.autosave_gate.clear_authority();
+            self.document.close();
             Ok(())
         } else {
             Err(failures)

@@ -182,7 +182,7 @@ fn document(mut panel: Div, text: &str, state: &GitReview, cx: &Context<Looselea
 impl LooseleafApp {
     pub(super) fn prepare_git_review(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.git_review;
-        state.workspace = self.workspace.as_ref().map(|w| w.path.clone());
+        state.workspace = self.workspace.active().map(|w| w.path.clone());
         let current = state
             .workspace
             .as_deref()
@@ -224,7 +224,7 @@ impl LooseleafApp {
         if !state.confirm
             || state.selected != Some(id)
             || state.file.as_ref().map(|(i, _)| *i) != Some(index)
-            || self.workspace.as_ref().map(|w| &w.path) != Some(&path)
+            || self.workspace.active().map(|w| &w.path) != Some(&path)
             || self.run.is_some()
         {
             return;
@@ -233,7 +233,7 @@ impl LooseleafApp {
         state.restoring = true;
         state.notice = Some(("Checking the workspace…".into(), d::SECONDARY));
         let history = state.history.clone();
-        let guard = self.autosave_gate.save_copy_guard();
+        let guard = self.document.copy_guard();
         cx.spawn(async move |weak, cx| {
             let root = path.clone();
             let result = cx.background_spawn(async move {
@@ -268,7 +268,7 @@ impl LooseleafApp {
         let Some(root) = state
             .workspace
             .as_deref()
-            .filter(|p| self.workspace.as_ref().is_some_and(|w| &w.path == p))
+            .filter(|p| self.workspace.active().is_some_and(|w| &w.path == p))
         else {
             return hub::content_page(
                 "git-review",

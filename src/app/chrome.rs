@@ -564,7 +564,7 @@ impl LooseleafApp {
     fn workspace_chip(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let workspace_name = self
             .workspace
-            .as_ref()
+            .active()
             .map(|ws| ws.name.clone())
             .unwrap_or_else(|| "Local draft".to_string());
         let ws_locked = self.is_running()
@@ -775,7 +775,7 @@ impl LooseleafApp {
 
     pub(super) fn canvas_menu_focus_handles(&self) -> Vec<FocusHandle> {
         let mut handles = vec![];
-        if self.graph_doc.error.is_some() || self.workspace.is_none() {
+        if self.document.error().is_some() || self.workspace.active().is_none() {
             handles.push(self.focus_doc_save_status.clone());
         }
         handles.extend([
@@ -855,7 +855,7 @@ impl LooseleafApp {
             .bg(col(d::OVERLAY))
             .text_color(col(d::TEXT))
             .shadow_lg()
-            .child(heading(self.graph_doc.title.clone().into()))
+            .child(heading(self.document.title().to_owned().into()))
             .child(
                 div()
                     .flex()
@@ -971,7 +971,7 @@ impl LooseleafApp {
         let (tint, text) = if let Some(run) = self.run.as_ref() {
             (d::ACCENT, run.pending_label())
         } else {
-            (d::DANGER, self.graph_doc.error.clone()?)
+            (d::DANGER, self.document.error()?.to_owned())
         };
         Some(
             div()
@@ -1008,7 +1008,7 @@ impl LooseleafApp {
     ) -> impl IntoElement {
         let running = self.is_running();
         let modifier = primary_modifier();
-        let current_path = self.workspace.as_ref().map(|ws| ws.path.clone());
+        let current_path = self.workspace.active().map(|ws| ws.path.clone());
         let viewport = window.viewport_size();
         let menu_max_h = (viewport.height - px(150.)).min(px(430.)).max(px(220.));
         let menu_max_w = (viewport.width - px(24.)).max(px(260.));
@@ -1161,7 +1161,7 @@ impl LooseleafApp {
             );
         }
 
-        let has_workspace = self.workspace.is_some();
+        let has_workspace = self.workspace.active().is_some();
         let choose_icon = has_workspace.then_some((UiIcon::Folder, false));
         let choose_tone = if has_workspace {
             Tone::Secondary

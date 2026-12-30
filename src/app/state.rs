@@ -296,22 +296,6 @@ pub fn model_display_label(model: &agent::Model) -> String {
     }
 }
 
-/// A successful Save As copy of one exact graph revision. Closing may use it
-/// only while it still matches the current in-memory graph and the file on
-/// disk still contains exactly that exported graph.
-#[derive(Debug, Clone)]
-pub struct RescueCopy {
-    pub path: PathBuf,
-    pub graph: Graph,
-}
-
-impl RescueCopy {
-    /// True only when the rescued snapshot is the exact current graph revision.
-    pub fn covers(&self, current: &Graph) -> bool {
-        &self.graph == current
-    }
-}
-
 /// Exact ownership of a carried pre-workspace local draft. Cleanup may remove
 /// the file only while its locked bytes still have this revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,95 +309,6 @@ pub struct LocalDraftOwnership {
 pub struct CarriedDraft {
     pub graph: Graph,
     pub ownership: LocalDraftOwnership,
-}
-
-/// Autosave state for the workspace graph document.
-#[derive(Debug, Clone)]
-pub struct GraphDoc {
-    /// Human readable document title (workspace graph or imported file stem).
-    pub title: String,
-    /// File the graph was imported from or last exported to, if any.
-    pub external_path: Option<PathBuf>,
-    /// A change has not been written to the workspace autosave slot yet.
-    pub dirty: bool,
-    /// Sequence number of the newest change (from the autosave gate).
-    pub change_seq: u64,
-    /// Sequence number of the background write currently in flight, if any.
-    pub write_seq: Option<u64>,
-    /// Sequence number that was last committed successfully.
-    pub saved_seq: u64,
-    /// Monotonic time of the last successful save (for status text).
-    pub last_saved: Option<Instant>,
-    /// Last autosave error, cleared by the next successful write.
-    pub error: Option<String>,
-    /// The graph still equals the untouched starter/draft baseline.
-    pub pristine: bool,
-    /// A verified external Save As copy of the exact current graph, if any.
-    /// Recording one never marks the workspace autosave slot as saved.
-    pub rescue: Option<RescueCopy>,
-    /// Exact local draft revision carried into this workspace, if any.
-    pub carried_draft: Option<LocalDraftOwnership>,
-}
-
-impl GraphDoc {
-    pub fn starter() -> Self {
-        Self {
-            title: "Starter graph".to_string(),
-            external_path: None,
-            dirty: false,
-            change_seq: 0,
-            write_seq: None,
-            saved_seq: 0,
-            last_saved: None,
-            error: None,
-            pristine: true,
-            rescue: None,
-            carried_draft: None,
-        }
-    }
-
-    /// A fresh document with no save history. `title` names the document.
-    pub fn fresh(title: impl Into<String>, external_path: Option<PathBuf>) -> Self {
-        Self {
-            title: title.into(),
-            external_path,
-            dirty: true,
-            change_seq: 0,
-            write_seq: None,
-            saved_seq: 0,
-            last_saved: None,
-            error: None,
-            pristine: false,
-            rescue: None,
-            carried_draft: None,
-        }
-    }
-
-    /// Record a successful Save As only when it exported the exact current
-    /// graph and the destination is not the autosave slot itself. Failed or
-    /// cancelled saves never call this, and saving a rescue copy leaves the
-    /// workspace/draft dirty and error state untouched.
-    pub fn record_rescue_copy(
-        &mut self,
-        path: PathBuf,
-        saved_graph: Graph,
-        current: &Graph,
-        is_autosave_slot: bool,
-    ) -> bool {
-        if is_autosave_slot || &saved_graph != current {
-            return false;
-        }
-        self.rescue = Some(RescueCopy {
-            path,
-            graph: saved_graph,
-        });
-        true
-    }
-
-    /// Invalidate a rescue copy after the graph changes.
-    pub fn clear_rescue_copy(&mut self) {
-        self.rescue = None;
-    }
 }
 
 /// Where one compiled image attachment came from.
@@ -1613,60 +1508,6 @@ mod tests {
         current.request.access = agent::Access::Ask;
         assert_eq!(ChatIntent::Preview.permits(&current), Ok(false));
         assert_eq!(ChatIntent::Send.permits(&current), Ok(true));
-    }
-
-    #[test]
-    fn rescue_copy_requires_the_exact_current_graph_outside_the_autosave_slot() {
-        let graph = Graph::new();
-        let other = Graph::starter();
-        let path = PathBuf::from("/tmp/rescue-copy.json");
-        let mut doc = GraphDoc::fresh("Workspace graph", None);
-
-        // A Save As of an older/different revision cannot waive protection.
-        assert!(!doc.record_rescue_copy(path.clone(), other.clone(), &graph, false));
-        assert!(doc.rescue.is_none());
-
-        // Saving into the workspace/draft slot is not an external rescue copy.
-        assert!(!doc.record_rescue_copy(path.clone(), graph.clone(), &graph, true));
-        assert!(doc.rescue.is_none());
-
-        // A successful Save As of the exact current revision does record it.
-        assert!(doc.record_rescue_copy(path.clone(), graph.clone(), &graph, false));
-        let rescue = doc.rescue.as_ref().expect("rescue copy recorded");
-        assert_eq!(rescue.path, path);
-        assert!(rescue.covers(&graph));
-        assert!(!rescue.covers(&other));
-    }
-
-    #[test]
-    fn recording_a_rescue_copy_does_not_mark_the_workspace_slot_as_saved() {
-        let graph = Graph::new();
-        let mut doc = GraphDoc::fresh("Workspace graph", None);
-        doc.error = Some("permission denied".to_string());
-        doc.change_seq = 7;
-        doc.saved_seq = 3;
-
-        assert!(doc.record_rescue_copy(
-            PathBuf::from("/tmp/rescue-copy.json"),
-            graph.clone(),
-            &graph,
-            false,
-        ));
-        assert!(doc.dirty);
-        assert_eq!(doc.error.as_deref(), Some("permission denied"));
-        assert_eq!(doc.change_seq, 7);
-        assert_eq!(doc.saved_seq, 3);
-        assert!(doc.last_saved.is_none());
-
-        // The next graph edit clears the rescue copy and re-arms loss protection.
-        doc.clear_rescue_copy();
-        assert!(doc.rescue.is_none());
-    }
-
-    #[test]
-    fn a_failed_or_cancelled_save_as_leaves_no_rescue_copy() {
-        let doc = GraphDoc::fresh("Workspace graph", None);
-        assert!(doc.rescue.is_none());
     }
 
     #[test]

@@ -723,7 +723,7 @@ impl LooseleafApp {
         if lib.saving {
             return;
         }
-        let guard = self.autosave_gate.save_copy_guard();
+        let guard = self.document.copy_guard();
         let mut dialog = rfd::AsyncFileDialog::new().add_filter("Looseleaf function", &["json"]);
         let item = if export {
             let Some(draft) = &mut lib.functions.draft else {

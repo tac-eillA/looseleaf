@@ -444,7 +444,7 @@ impl LooseleafApp {
             _subscription: Some(subscription),
             entries: Rc::new(catalog(
                 self.editor.read(cx).graph(),
-                self.canvas_book.as_ref(),
+                self.workspace.book(),
                 &self.editor.read(cx).shortcuts,
             )),
             ..Default::default()

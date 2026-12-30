@@ -386,7 +386,7 @@ fn section(
 
 impl LooseleafApp {
     pub(super) fn refresh_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.workspace.as_ref().map(|w| w.path.clone());
+        let workspace = self.workspace.active().map(|w| w.path.clone());
         let active = (!self.model.id.trim().is_empty()).then_some(self.model.source);
         let store = self.store.clone();
         self.diagnostics.snapshot = None;

@@ -20,7 +20,7 @@ use crate::store::{AgentContext, ContextLimits};
 
 use super::LooseleafApp;
 use super::canvas_ops::{GraphSaveOutcome, perform_graph_save};
-use super::graph_tab::AsyncGraphSaveStatus;
+use super::session::AsyncGraphSaveStatus;
 use super::state::{
     ActionRunMeta, ComposerMode, MainView, Tab, action_chat_base, action_entry,
     action_placeholder_task, create_dedicated_chat_if_entry_fits, model_display_label,
@@ -233,13 +233,13 @@ impl LooseleafApp {
     }
 
     fn frozen_stale(&self, frozen: &FrozenRun, cx: &Context<Self>) -> Option<&'static str> {
-        let workspace = self.workspace.as_ref().map(|ws| ws.path.as_path());
+        let workspace = self.workspace.active().map(|ws| ws.path.as_path());
         let memory = self
             .workspace
-            .as_ref()
+            .active()
             .map(|ws| ws.memory.as_str())
             .unwrap_or("");
-        let active_canvas_id = self.canvas_book.as_ref().map(|book| book.active_id());
+        let active_canvas_id = self.workspace.book().map(|book| book.active_id());
         let active_graph = self.editor.read(cx).graph();
         let (model, local) = self.routed(frozen.role);
         frozen.stale_reason(
@@ -315,14 +315,14 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.workspace.is_none() {
+        if self.workspace.active().is_none() {
             self.info(
                 "Choose a workspace folder before running a saved action.",
                 cx,
             );
             return;
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             self.info(
                 "Choose a workspace folder before running a saved action.",
                 cx,
@@ -390,10 +390,10 @@ impl LooseleafApp {
             return;
         }
         let (frozen, requested_action, book_clone) = {
-            let Some(ws) = self.workspace.as_ref() else {
+            let Some(ws) = self.workspace.active() else {
                 return;
             };
-            let Some(book) = self.canvas_book.as_ref() else {
+            let Some(book) = self.workspace.book() else {
                 return;
             };
             let frozen = FrozenRun {
@@ -440,7 +440,7 @@ impl LooseleafApp {
         // The dirty graph is serialised (with image payloads), hashed and
         // fsynced on a background worker; the pending action token and frozen
         // snapshot reject any stale or conflicted result.
-        let gate = self.autosave_gate.clone();
+        let gate = self.document.worker_gate();
         let save_seq = job.save_seq;
         let saved_change_seq = job.change_seq;
         let path = job.path;
@@ -620,7 +620,7 @@ impl LooseleafApp {
             );
             return;
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             self.error(
                 "No workspace canvas book is open, so the action wasn't run.",
                 cx,
@@ -904,7 +904,7 @@ impl LooseleafApp {
         if let Some(reason) = self.frozen_stale(&guard.frozen, cx) {
             return Some(PanelGuardFailure::Stale(reason));
         }
-        let Some(book) = self.canvas_book.as_ref() else {
+        let Some(book) = self.workspace.book() else {
             return Some(PanelGuardFailure::BookMissing);
         };
         if book.action(guard.action_id) != Some(&guard.action) {
@@ -1036,7 +1036,7 @@ impl LooseleafApp {
             self.reject_action_panel_guard(failure, window, cx);
             return;
         }
-        let Some(book) = self.canvas_book.clone() else {
+        let Some(book) = self.workspace.book().cloned() else {
             self.fail_action_panel_run(
                 "No workspace canvas book is open, so the action wasn't run.",
                 window,
@@ -1250,7 +1250,7 @@ impl LooseleafApp {
         let Some(store) = self.store.clone() else {
             return Err("Local storage is unavailable.".to_string());
         };
-        let Some(ws) = self.workspace.as_ref() else {
+        let Some(ws) = self.workspace.active() else {
             return Err("No workspace is open.".to_string());
         };
         if ws.path != frozen.workspace {
@@ -1320,7 +1320,7 @@ impl LooseleafApp {
             };
             return Err(format!("{err}{cleanup}"));
         }
-        if let Some(ws) = self.workspace.as_mut() {
+        if let Some(ws) = self.workspace.active_mut() {
             // Incremental summary update: never re-parse every other chat file
             // just because a new dedicated chat was created (a corrupt sibling
             // must not block or stale this transition).
