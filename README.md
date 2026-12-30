@@ -41,14 +41,6 @@ Build Tools, the Windows 11 SDK, CMake, and NASM.
 
 </details>
 
-## Contributing
-
-See the [workspace guide](docs/workspace.md) for crate dependencies, save and
-run lifecycles, recovery and rollback. When adding an editor command, check
-[which graph changes invalidate a Build brief](docs/graph-projections.md).
-For persistence changes, repeat the [save benchmarks](docs/storage-benchmarks.md)
-using their disposable fixtures.
-
 ## Run the checks
 
 Run `sh scripts/check-local.sh` for the locked Rust checks, release build,
@@ -56,6 +48,11 @@ tests and display-free UI assertions. The assertions use Python 3 with
 Pillow (`python3-pil` on Ubuntu, included in the Nix shell). Select
 **Run the Linux desktop suites** when dispatching CI to exercise the
 seven native UI runners and X11 hook on private virtual displays.
+
+To measure Graph and Chat switching and node dragging on Linux, run
+`python3 tests/native_ui/bench_interaction.py target/debug/looseleaf` after
+building. It uses a private Xvfb display and requires Pillow, xauth, xdotool,
+libX11 and Mesa lavapipe. Compare medians on the same idle machine.
 
 The opt-in speech tests use a 16 kHz mono PCM16 WAV of the note-taking
 phrase in [the speech-to-graph test](tests/speech_graph.rs). Set

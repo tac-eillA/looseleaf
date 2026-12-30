@@ -13,8 +13,7 @@ use gpui::RenderImage;
 use crate::design as d;
 use crate::editor::geometry::{PortSide, VisualKind, WorldBounds, WorldRect};
 use crate::graph::{
-    Edge, Graph, ImageId, MAX_IMAGE_BYTES, Node, NodeEdit, NodeId, NodeKind, StoredImage,
-    ValidatedImage,
+    Graph, ImageId, MAX_IMAGE_BYTES, Node, NodeEdit, NodeId, NodeKind, StoredImage, ValidatedImage,
 };
 
 /// Maximum edge (in pixels) of decoded inspector/card thumbnails.
@@ -784,19 +783,6 @@ pub fn wrap_chars(text: &str, max_chars: usize, max_lines: usize) -> Vec<String>
         }
     }
     lines
-}
-
-/// Accent colour used for wires leaving `from`.
-pub fn wire_accent(graph: &Graph, from: crate::graph::NodeId) -> u32 {
-    match graph.node(from).map(|n| n.kind) {
-        Some(kind) => d::kind_color(kind),
-        None => d::TERTIARY,
-    }
-}
-
-/// Accent colour for an edge (derived from its prerequisite node).
-pub fn edge_accent(graph: &Graph, edge: &Edge) -> u32 {
-    wire_accent(graph, edge.from)
 }
 
 /// Reject connections that must never be offered, with a short reason. Full

@@ -104,6 +104,20 @@ mlua.workspace = true
 [profile.dev]
 debug = 0
 
+# Keep app code quick to rebuild, but optimize the frame loop and text shaping.
+# Switching tabs evicts the previous view's line layouts from GPUI's frame cache.
+[profile.dev.package.gpui]
+opt-level = 2
+
+[profile.dev.package.ttf-parser]
+opt-level = 3
+
+[profile.dev.package.rustybuzz]
+opt-level = 3
+
+[profile.dev.package.cosmic-text]
+opt-level = 2
+
 [profile.test]
 debug = 0
 

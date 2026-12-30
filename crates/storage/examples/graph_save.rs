@@ -1,4 +1,5 @@
-//! Disposable workspace benchmark. See docs/storage-benchmarks.md.
+//! Benchmark saves and reopens in a disposable workspace.
+//! Run with `cargo run --release --locked -p looseleaf-storage --example graph_save`.
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 

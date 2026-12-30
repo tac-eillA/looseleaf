@@ -50,11 +50,11 @@ impl LooseleafApp {
         self.rail_sub = None;
         self.rail = None;
         self.rail_dialog_open_state = false;
-        let Some(book) = self.workspace.book().cloned() else {
+        let Some(book) = self.workspace.book() else {
             cx.notify();
             return;
         };
-        let rail = cx.new(|cx| Rail::new(&book, &self.editor, window, cx));
+        let rail = cx.new(|cx| Rail::new(book, &self.editor, window, cx));
         let sub = cx.subscribe(&rail, |this, _rail, event: &RailEvent, cx| {
             this.on_rail_event(event, cx);
         });
@@ -64,14 +64,13 @@ impl LooseleafApp {
         cx.notify();
     }
 
-    /// Push the authoritative book and active graph into the rail after every
-    /// parent change (including graph edits, CRUD, pin/unpin, and run start).
+    /// Refresh the rail when the book or the graph metadata it displays changes.
     pub(super) fn sync_rail(&mut self, cx: &mut Context<Self>) {
-        let (Some(book), Some(rail)) = (self.workspace.book().cloned(), self.rail.clone()) else {
+        let (Some(book), Some(rail)) = (self.workspace.book(), self.rail.as_ref()) else {
             return;
         };
         self.rail_dialog_open_state = rail.update(cx, |rail, cx| {
-            rail.sync(&book, &self.editor, cx);
+            rail.sync(book, &self.editor, cx);
             rail.dialog_open()
         });
     }
@@ -80,7 +79,17 @@ impl LooseleafApp {
     /// a compact choose-folder placeholder when Looseleaf has no workspace yet.
     pub(super) fn render_rail_area(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(rail) = self.rail.as_ref() {
-            return rail.clone().into_any_element();
+            // The rail has its own notifications. Reuse it across canvas
+            // updates without rebuilding its controls and visible outline.
+            return AnyView::from(rail.clone())
+                .cached(
+                    StyleRefinement::default()
+                        .flex_none()
+                        .w(px(crate::rail::EXPANDED_WIDTH))
+                        .h_full()
+                        .min_h_0(),
+                )
+                .into_any_element();
         }
         crate::rail::sidebar()
             .child(

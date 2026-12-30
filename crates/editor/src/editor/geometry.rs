@@ -238,6 +238,26 @@ impl Viewport {
     }
 }
 
+const MAX_WIRE_CONTROL: f32 = 240.0;
+
+/// Reject wires outside a canvas or pointer hit area before sampling them.
+/// A cubic lies inside the bounds of its control points. Both controls
+/// share an endpoint's Y and extend at most MAX_WIRE_CONTROL horizontally.
+pub(super) fn wire_intersects(
+    start: (f32, f32),
+    end: (f32, f32),
+    viewport: &Viewport,
+    (left, top, right, bottom): (f32, f32, f32, f32),
+) -> bool {
+    let (ax, ay) = viewport.world_to_screen(start.0, start.1);
+    let (bx, by) = viewport.world_to_screen(end.0, end.1);
+    let reach = MAX_WIRE_CONTROL * viewport.zoom;
+    ax.min(bx - reach) <= right
+        && bx.max(ax + reach) >= left
+        && ay.min(by) <= bottom
+        && ay.max(by) >= top
+}
+
 /// Compute the sampled screen-space polyline for a wire between two world
 /// points. The curve leaves the output horizontally to the right and enters
 /// the input horizontally from the left, giving the smooth S-curves familiar
@@ -255,7 +275,7 @@ pub fn wire_points(
         (dx * 0.55).clamp(44.0, 180.0)
     } else {
         // Backward wires loop out a little wider so they stay readable.
-        ((x0 - x1) * 0.35 + 70.0 + dy.abs() * 0.08).clamp(90.0, 240.0)
+        ((x0 - x1) * 0.35 + 70.0 + dy.abs() * 0.08).clamp(90.0, MAX_WIRE_CONTROL)
     };
     let c0 = (x0 + ctrl, y0);
     let c1 = (x1 - ctrl, y1);
@@ -457,6 +477,32 @@ mod tests {
         // Everything fits inside the canvas.
         let (x0, y0, w, h) = vp.rect_screen(&WorldRect::new(0.0, 0.0, VisualKind::Function));
         assert!(x0 >= 0.0 && y0 >= 0.0 && x0 + w <= 700.0 && y0 + h <= 500.0);
+    }
+
+    #[test]
+    fn wire_culling_preserves_crossings_and_backward_loops() {
+        let vp = Viewport {
+            pan_x: 30.,
+            pan_y: 20.,
+            zoom: 1.5,
+        };
+        let bounds = (0., 0., 100., 100.);
+        assert!(wire_intersects((-500., 20.), (500., 20.), &vp, bounds));
+        assert!(!wire_intersects((-500., 60.), (500., 60.), &vp, bounds));
+        assert!(!wire_intersects((500., 0.), (600., 10.), &vp, bounds));
+
+        let start = (100., 0.);
+        let end = (90., 50.);
+        let points = wire_points(start, end, &vp);
+        assert!(points.iter().any(|p| p.0 > 180.));
+        for (x, y) in points {
+            assert!(wire_intersects(
+                start,
+                end,
+                &vp,
+                (x - 1., y - 1., x + 1., y + 1.)
+            ));
+        }
     }
 
     #[test]

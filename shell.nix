@@ -25,11 +25,15 @@ pkgs.mkShell {
 
     # Local speech-to-text (CPU) used by crates/storage/src/speech.rs.
     whisper-cpp
-  ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-headers vulkan-loader shaderc ] ++ speechTestTools;
+  ] ++ lib.optionals stdenv.hostPlatform.isLinux [ libxcb vulkan-headers vulkan-loader shaderc ] ++ speechTestTools;
 
-  # The speech-to-graph fixture checks Pi's exact environment. Use the plain
-  # interpreter there because the Pillow wrapper adds PYTHONNOUSERSITE.
-  shellHook = ''
+  shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+    # GPUI loads Wayland at runtime, so the linker cannot infer this path.
+    # Keep it in the executable for launches outside the development shell.
+    export NIX_LDFLAGS="-rpath ${pkgs.lib.makeLibraryPath [ pkgs.wayland ]} $NIX_LDFLAGS"
+  '' + ''
+    # The speech-to-graph fixture checks Pi's exact environment. Use the plain
+    # interpreter there because the Pillow wrapper adds PYTHONNOUSERSITE.
     export LOOSELEAF_TEST_PYTHON3="''${LOOSELEAF_TEST_PYTHON3:-${pkgs.python3}/bin/python3}"
   '';
 

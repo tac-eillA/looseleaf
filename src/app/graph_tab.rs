@@ -481,7 +481,12 @@ impl LooseleafApp {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .child(self.editor.clone())
+                    // Shell changes such as autosave status and menus should
+                    // not force layout and paint of an unchanged canvas.
+                    .child(
+                        AnyView::from(self.editor.clone())
+                            .cached(StyleRefinement::default().size_full().min_w_0().min_h_0()),
+                    )
                     .when(show_controls, |s| {
                         s.child(self.render_canvas_corners(window, show_rail, cx))
                     }),
@@ -720,7 +725,11 @@ impl LooseleafApp {
                     .edited(graph, self.workspace.active().is_none());
                 self.invalidate_build_preview();
                 self.mark_graph_changed(super::AUTOSAVE_DEBOUNCE_MS, cx);
-                self.sync_rail(cx);
+                // Layout changes preserve node order, kinds, IDs and titles,
+                // the only graph data in the rail snapshot and outline.
+                if *change != GraphChange::Layout {
+                    self.sync_rail(cx);
+                }
             }
             EditorEvent::Message(text) => {
                 let text = text.trim().to_string();
@@ -851,6 +860,11 @@ impl LooseleafApp {
     /// the UI thread and hands it to a background task for serialisation.
     fn begin_autosave(&mut self, seq: u64, cx: &mut Context<Self>) -> Option<(PathBuf, Graph)> {
         self.store.as_ref()?;
+        // Superseded debounce timers must not redraw whichever tab is
+        // visible when they expire. The session still guards the write.
+        if self.document.retry_revision() != Some(seq) {
+            return None;
+        }
         let path = self.document.begin_autosave(seq, self.autosave_target());
         cx.notify();
         Some((path?, self.editor.read(cx).graph().clone()))

@@ -195,6 +195,7 @@ const EMPTY_TRANSCRIPT_ROW: RowMeta = RowMeta {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HistoryKey {
+    stored_updated_at_ms: Option<u64>,
     stored_len: usize,
     pending_len: usize,
     stored_last: Option<(u64, usize)>,
@@ -313,6 +314,9 @@ struct TranscriptRenderCache {
     conversation: Option<ConversationId>,
     history_key: HistoryKey,
     history_rows: Vec<RowMeta>,
+    // The composer reads this after transcript sync. Check the current chat
+    // name separately, since a rename need not change the stored rows.
+    stored_build_history: bool,
     live_key: Option<LiveStructure>,
     live_rows: Vec<RowMeta>,
     last_live_content: Option<(usize, usize)>,
@@ -386,6 +390,7 @@ impl TranscriptRenderCache {
 
         let stored_prefix = if old_stored_len == old_key.stored_len
             && ((new_stored_len == old_key.stored_len
+                && new_key.stored_updated_at_ms == old_key.stored_updated_at_ms
                 && new_key.stored_last == old_key.stored_last)
                 || (new_stored_len > old_key.stored_len
                     && (old_stored_len == 0
@@ -397,6 +402,9 @@ impl TranscriptRenderCache {
         } else {
             0
         };
+
+        self.stored_build_history = (stored_prefix > 0 && self.stored_build_history)
+            || has_build_history("", &stored[stored_prefix..]);
 
         let mut history_start = if stored_prefix == new_stored_len {
             let pending_prefix = if old_pending_len == 0 {
@@ -625,6 +633,9 @@ impl TranscriptRenderCache {
             self.conversation = conversation;
             self.history_key = history_key;
             self.history_rows = build_history_rows(ws);
+            self.stored_build_history = ws
+                .and_then(|ws| ws.agent.conversation.as_ref())
+                .is_some_and(|chat| has_build_history("", &chat.entries));
             self.live_key = live_key;
             self.live_rows = if live_key.is_some() {
                 build_live_rows_for_segments(live_segments.unwrap_or(&[]))
@@ -1280,6 +1291,9 @@ fn history_key_for(ws: Option<&WorkspaceState>) -> HistoryKey {
         .unwrap_or(&[]);
     let pending = ws.map(|ws| ws.agent.pending_for_active()).unwrap_or(&[]);
     HistoryKey {
+        stored_updated_at_ms: ws
+            .and_then(|ws| ws.agent.conversation.as_ref())
+            .map(|chat| chat.updated_at_ms),
         stored_len: stored.len(),
         pending_len: pending.len(),
         stored_last: stored
@@ -1639,10 +1653,10 @@ impl LooseleafApp {
             return root.child(self.render_chat_without_workspace(cx));
         }
         if layout.compact_history && self.chat_render.history_open {
-            return root.child(self.render_chat_sidebar(window, cx, layout));
+            return root.child(self.render_chat_sidebar(cx, layout));
         }
         root.when(layout.sidebar_visible, |root| {
-            root.child(self.render_chat_sidebar(window, cx, layout))
+            root.child(self.render_chat_sidebar(cx, layout))
         })
         .child(self.render_chat_column(window, cx, layout))
     }
@@ -1687,18 +1701,22 @@ impl LooseleafApp {
             )
     }
 
-    fn render_chat_sidebar(
+    fn render_chat_sidebar_rows(
         &self,
+        entity: &Entity<Self>,
+        range: std::ops::Range<usize>,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &App,
         layout: ChatLayout,
-    ) -> impl IntoElement {
+    ) -> Vec<Div> {
         let Some(ws) = self.workspace.active() else {
-            return div();
+            return Vec::new();
         };
-        let has_memory = !ws.memory.trim().is_empty();
-        let mut rows = Vec::with_capacity(ws.agent.convs.len());
-        for (index, chat) in ws.agent.convs.iter().enumerate() {
+        let mut rows = Vec::with_capacity(range.len());
+        for index in range {
+            let Some(chat) = ws.agent.convs.get(index) else {
+                break;
+            };
             let active = ws.agent.active_conv == Some(chat.id);
             let build = chat.name.starts_with("Graph build")
                 || chat.name.starts_with(ACTION_BUILD_CHAT_PREFIX);
@@ -1738,15 +1756,17 @@ impl LooseleafApp {
                 .when(title != chat.name, |row| {
                     row.tooltip(chat_tip(chat.name.clone()))
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.chat_render.close_history();
-                    if active {
-                        this.focus_prompt(window, cx);
-                        cx.notify();
-                    } else {
-                        this.switch_chat(chat_id, window, cx);
-                    }
-                }))
+                .on_click(
+                    window.listener_for(entity, move |this, _: &ClickEvent, window, cx| {
+                        this.chat_render.close_history();
+                        if active {
+                            this.focus_prompt(window, cx);
+                            cx.notify();
+                        } else {
+                            this.switch_chat(chat_id, window, cx);
+                        }
+                    }),
+                )
                 .child(icon(
                     glyph,
                     SIDEBAR_ROW_ICON,
@@ -1789,50 +1809,79 @@ impl LooseleafApp {
                 .cursor_pointer()
                 .hover(|style| style.bg(token(d::DANGER_SOFT)).text_color(token(d::DANGER)))
                 .tooltip(chat_tip("Delete chat"))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.request_delete_chat(chat_id, window, cx);
-                }))
+                .on_click(
+                    window.listener_for(entity, move |this, _: &ClickEvent, window, cx| {
+                        this.request_delete_chat(chat_id, window, cx);
+                    }),
+                )
                 .child(inherited_icon(UiIcon::Trash, 14.));
 
             rows.push(
-                div()
-                    .group("chat-entry")
-                    .w_full()
-                    .h(px(36.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pr(px(4.))
-                    .rounded(px(d::RADIUS_CONTROL))
-                    .when(active, |row| {
-                        row.bg(token(d::SELECTED)).text_color(token(d::ACCENT_TEXT))
-                    })
-                    .when(!active, |row| {
-                        row.text_color(token(d::SECONDARY))
-                            .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
-                    })
-                    .child(open)
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .size(px(SIDEBAR_DELETE_SIZE))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(11.))
-                                    .text_color(token(d::TERTIARY))
-                                    .group_hover("chat-entry", |style| style.opacity(0.))
-                                    .child(sidebar_time_label(chat.updated_at_ms)),
-                            )
-                            .child(delete),
-                    ),
+                div().w_full().h(px(38.)).pb(px(2.)).child(
+                    div()
+                        .group("chat-entry")
+                        .w_full()
+                        .h(px(36.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .pr(px(4.))
+                        .rounded(px(d::RADIUS_CONTROL))
+                        .when(active, |row| {
+                            row.bg(token(d::SELECTED)).text_color(token(d::ACCENT_TEXT))
+                        })
+                        .when(!active, |row| {
+                            row.text_color(token(d::SECONDARY))
+                                .hover(|style| style.bg(token(d::HOVER)).text_color(token(d::TEXT)))
+                        })
+                        .child(open)
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .size(px(SIDEBAR_DELETE_SIZE))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(11.))
+                                        .text_color(token(d::TERTIARY))
+                                        .group_hover("chat-entry", |style| style.opacity(0.))
+                                        .child(sidebar_time_label(chat.updated_at_ms)),
+                                )
+                                .child(delete),
+                        ),
+                ),
             );
         }
+
+        rows
+    }
+
+    fn render_chat_sidebar(&self, cx: &mut Context<Self>, layout: ChatLayout) -> impl IntoElement {
+        let Some(ws) = self.workspace.active() else {
+            return div();
+        };
+        let has_memory = !ws.memory.trim().is_empty();
+        // Only measure titles and build controls for visible conversations.
+        // Scanning the full list also evicts every cached title on each frame
+        // once the workspace exceeds the elision cache's capacity.
+        let entity = cx.entity();
+        let rows = uniform_list(
+            "chat-list-scroll",
+            ws.agent.convs.len(),
+            move |range, window, cx| {
+                entity
+                    .read(cx)
+                    .render_chat_sidebar_rows(&entity, range, window, cx, layout)
+            },
+        )
+        .w_full()
+        .flex_1()
+        .min_h(px(0.));
 
         let close = skin::icon_button(
             "hide-chats",
@@ -1903,14 +1952,7 @@ impl LooseleafApp {
                     .child(new)
                     .child(close),
             )
-            .child(
-                div()
-                    .id("chat-list-scroll")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap(px(2.)).children(rows)),
-            )
+            .child(rows)
             .child(
                 div()
                     .flex_none()
@@ -2407,7 +2449,7 @@ impl LooseleafApp {
         };
         // Only offer starters on a blank prompt. Keep their space so the
         // input and caret don't jump as soon as someone starts typing.
-        let show_starters = self.prompt_input.read(cx).value().is_empty();
+        let show_starters = self.prompt_input.read(cx).text().len() == 0;
         let starters = div()
             .w_full()
             .min_h(px(32.))
@@ -3090,9 +3132,9 @@ impl LooseleafApp {
     ) -> impl IntoElement {
         let running = self.is_running();
         let has_workspace = self.workspace.active().is_some();
-        let input_value = self.prompt_input.read(cx).value();
-        let input_empty = input_value.is_empty();
-        let has_text = !input_value.trim().is_empty();
+        let input = self.prompt_input.read(cx).text();
+        let input_empty = input.len() == 0;
+        let has_text = input.chars().any(|ch| !ch.is_whitespace());
         let (routed_model, _) = self.routed(self.composer_mode.role());
         let model_ready = !routed_model.id.trim().is_empty();
         let can_send = has_workspace && !running && has_text && model_ready;
@@ -3111,7 +3153,8 @@ impl LooseleafApp {
             .active()
             .and_then(|ws| ws.agent.conversation.as_ref())
             .is_some_and(|conversation| {
-                has_build_history(&conversation.name, &conversation.entries)
+                has_build_history(&conversation.name, &[])
+                    || self.chat_render.transcript.borrow().stored_build_history
             });
         let mode_hint = if running {
             "Chat, workspace and model are locked during this run.".to_owned()
@@ -3439,7 +3482,7 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
     ) {
         let input = self.prompt_input.clone();
-        if !input.read(cx).value().is_empty() {
+        if input.read(cx).text().len() != 0 {
             return;
         }
         input.update(cx, |input, cx| {
@@ -5596,6 +5639,7 @@ mod tests {
 
 #[cfg(test)]
 mod render_cache_tests {
+    use super::GRAPH_BUILD_PREFIX;
     use super::{
         ChatRenderState, Conversation, ConversationId, EntryKind, HashSet, ListMutation,
         LiveSegment, LiveStructure, MARKDOWN_CACHE_MAX_BYTES, MARKDOWN_CACHE_MAX_ENTRIES,
@@ -5761,6 +5805,42 @@ mod render_cache_tests {
         assert_eq!(key.stored_len, 2_000);
         assert_eq!(key.pending_len, 0);
         assert!(key.stored_last.is_some());
+    }
+
+    #[test]
+    fn composer_build_hint_tracks_stored_history_across_appends_and_resets() {
+        let mut ws = synthetic_workspace(2_000);
+        let state = ChatRenderState::new();
+        let sync = |ws: &WorkspaceState| {
+            sync_transcript(&state, ws, 0, None, &HashSet::new());
+            state.transcript.borrow().stored_build_history
+        };
+        assert!(!sync(&ws));
+        let build = TranscriptEntry::user(format!("{GRAPH_BUILD_PREFIX}new node"));
+        ws.agent.conversation.as_mut().unwrap().entries.push(build);
+        assert!(sync(&ws));
+        ws.agent
+            .conversation
+            .as_mut()
+            .unwrap()
+            .entries
+            .push(TranscriptEntry::assistant("done"));
+        assert!(sync(&ws));
+        ws.agent
+            .conversation
+            .as_mut()
+            .unwrap()
+            .entries
+            .truncate(2_000);
+        assert!(!sync(&ws));
+        // Replacing history can leave the length and final row unchanged.
+        let chat = ws.agent.conversation.as_mut().unwrap();
+        chat.entries[0] = TranscriptEntry::user(format!("{GRAPH_BUILD_PREFIX}other"));
+        chat.updated_at_ms += 1;
+        assert!(sync(&ws));
+        ws.path = PathBuf::from("/tmp/other-render-test");
+        ws.agent.conversation.as_mut().unwrap().entries[0] = TranscriptEntry::user("ask");
+        assert!(!sync(&ws));
     }
 
     #[test]

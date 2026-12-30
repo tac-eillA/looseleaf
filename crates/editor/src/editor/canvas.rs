@@ -219,7 +219,11 @@ pub fn paint(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window) {
     }
 
     paint_background(bounds, window);
-    paint_grid(origin, width, height, scene.viewport, window);
+    // The dots never overlap. Give them one draw order so GPUI inserts
+    // one layer into its bounds tree instead of thousands of tiny quads.
+    window.paint_layer(bounds, |window| {
+        paint_grid(origin, width, height, scene.viewport, window);
+    });
 
     for wire in scene.wires {
         paint_wire(

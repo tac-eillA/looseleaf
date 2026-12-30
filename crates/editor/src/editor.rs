@@ -380,11 +380,25 @@ fn advance_node_drag(
     }
     let mut outcome = NodeDragOutcome::default();
     if position_changed {
-        // Always derive every position from the press snapshot. Repeated
-        // snapped moves must not accumulate rounding error or shear a group.
-        let source = history.pending_drag.as_ref().expect("movement started");
-        let positions = editing::translated(source, selected, nx - orig_x, ny - orig_y);
-        match graph.move_nodes(&positions) {
+        let result = if selected == [id] {
+            // The anchor already has its absolute target. Avoid building two
+            // hash tables and scanning the whole graph on every pointer move.
+            graph.edit_node(
+                id,
+                NodeEdit {
+                    x: Some(nx),
+                    y: Some(ny),
+                    ..Default::default()
+                },
+            )
+        } else {
+            // Derive every position from the press snapshot. Repeated
+            // snapped moves must not accumulate rounding error or shear a group.
+            let source = history.pending_drag.as_ref().expect("movement started");
+            let positions = editing::translated(source, selected, nx - orig_x, ny - orig_y);
+            graph.move_nodes(&positions)
+        };
+        match result {
             Ok(()) => {
                 let emit_changed = !notified
                     || notified_at.is_none_or(|at| {
@@ -1351,9 +1365,22 @@ impl Editor {
             .map(|node| node.id)
     }
 
-    fn wire_points_for(&self, edge: &Edge) -> Option<Vec<(f32, f32)>> {
-        let from = self.graph.node(edge.from)?;
-        let to = self.graph.node(edge.to)?;
+    // Graph::node is a linear scan. Index once per pass, without retaining
+    // references or indices across edits, undo, or document replacement.
+    fn wire_nodes(&self) -> HashMap<NodeId, &crate::graph::Node> {
+        if self.graph.edges().is_empty() {
+            return HashMap::new();
+        }
+        self.graph.nodes().iter().map(|n| (n.id, n)).collect()
+    }
+
+    fn wire_points_for(
+        &self,
+        edge: &Edge,
+        from: &crate::graph::Node,
+        to: &crate::graph::Node,
+        clip: Option<(f32, f32, f32, f32)>,
+    ) -> Option<Vec<(f32, f32)>> {
         let a = self.folded.get(&edge.from);
         let b = self.folded.get(&edge.to);
         if a.is_some() && a == b {
@@ -1367,14 +1394,25 @@ impl Editor {
             || model::edge_position(to, PortSide::Input, edge.input.as_deref()),
             |frame| frame.rect.port(PortSide::Input),
         );
+        if clip.is_some_and(|bounds| !geometry::wire_intersects(start, end, &self.viewport, bounds))
+        {
+            return None;
+        }
         Some(wire_points(start, end, &self.viewport))
     }
 
     /// Nearest wire within [`WIRE_HIT_PX`] of a canvas-local point.
     fn edge_at(&self, local: (f32, f32)) -> Option<EdgeId> {
         let mut best: Option<(f32, EdgeId)> = None;
+        let nodes = self.wire_nodes();
+        let (x, y) = local;
+        let r = WIRE_HIT_PX;
+        let clip = Some((x - r, y - r, x + r, y + r));
         for edge in self.graph.edges() {
-            let Some(points) = self.wire_points_for(edge) else {
+            let (Some(from), Some(to)) = (nodes.get(&edge.from), nodes.get(&edge.to)) else {
+                continue;
+            };
+            let Some(points) = self.wire_points_for(edge, from, to, clip) else {
                 continue;
             };
             let (d, _) = dist_to_polyline(local, &points);
@@ -2926,6 +2964,9 @@ impl Editor {
             // Node cards paint their first attached image; only cards inside
             // the same cull margin as render_canvas can actually show one.
             for node in graph.nodes() {
+                let Some(image_id) = node.image_ids.first() else {
+                    continue;
+                };
                 let rect = model::node_rect(node);
                 let (sx, sy, sw, sh) = viewport.rect_screen(&rect);
                 if sx + sw < -CARD_CULL_MARGIN
@@ -2935,9 +2976,7 @@ impl Editor {
                 {
                     continue;
                 }
-                if let Some(image_id) = node.image_ids.first()
-                    && let Some(image) = graph.image(*image_id)
-                {
+                if let Some(image) = graph.image(*image_id) {
                     push_demanded(&mut demanded, image);
                 }
             }
@@ -4376,23 +4415,40 @@ impl Editor {
         // Wires for the low-level painter.
         let mut wire_visuals: Vec<canvas::WireVisual> = Vec::with_capacity(self.graph.edge_count());
         let mut links = HashMap::<NodeId, nodes::CardLinks>::new();
+        let mut selected_midpoint = None;
+        let wire_nodes = self.wire_nodes();
+        let margin = CARD_CULL_MARGIN;
+        let clip = (
+            -margin,
+            -margin,
+            canvas_size.0 + margin,
+            canvas_size.1 + margin,
+        );
         for edge in self.graph.edges() {
             links.entry(edge.from).or_default().outgoing += 1;
             let target = links.entry(edge.to).or_default();
             target.incoming += 1;
+            let (Some(from), Some(to)) = (wire_nodes.get(&edge.from), wire_nodes.get(&edge.to))
+            else {
+                continue;
+            };
             if let Some(name) = &edge.input
-                && let Some(node) = self.graph.node(edge.to)
-                && let Some(input) = node
+                && let Some(input) = to
                     .blueprint
                     .as_ref()
                     .and_then(|bp| bp.inputs.iter().position(|n| n == name))
             {
                 target.wired |= 1 << input;
             }
-            let Some(points) = self.wire_points_for(edge) else {
+            // Keep the selected wire's clamped Cut control even when offscreen.
+            let is_selected = selected_edge == Some(edge.id);
+            let bounds = (!is_selected && canvas_size.0 > 0. && canvas_size.1 > 0.).then_some(clip);
+            let Some(points) = self.wire_points_for(edge, from, to, bounds) else {
                 continue;
             };
-            let is_selected = selected_edge == Some(edge.id);
+            if is_selected {
+                selected_midpoint = Some(point_at_fraction(&points, 0.5));
+            }
             let is_hovered = self.hovered_edge == Some(edge.id) && !is_selected;
             wire_visuals.push(canvas::WireVisual {
                 points,
@@ -4402,7 +4458,7 @@ impl Editor {
                 {
                     d::SUCCESS
                 } else {
-                    model::edge_accent(&self.graph, edge)
+                    model::kind_accent(from.kind)
                 },
                 selected: is_selected,
                 hovered: is_hovered,
@@ -4642,11 +4698,7 @@ impl Editor {
 
         // Floating "Cut wire" control above the midpoint of the selected wire.
         let mut cut_badge: Option<AnyElement> = None;
-        if let Some(edge_id) = selected_edge
-            && let Some(edge) = self.graph.edge(edge_id).cloned()
-            && let Some(points) = self.wire_points_for(&edge)
-        {
-            let mid = point_at_fraction(&points, 0.5);
+        if let Some(mid) = selected_midpoint {
             let left = (mid.0 - 52.0).clamp(8.0, (canvas_size.0 - 116.0).max(8.0));
             let top = (mid.1 - 46.0).clamp(8.0, (canvas_size.1 - 44.0).max(8.0));
             let overlay_open = self.compact_inspector_open;
