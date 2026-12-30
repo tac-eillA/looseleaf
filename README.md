@@ -10,6 +10,8 @@ workflows offline without an account.
 
 ![The Learn a topic canvas with a solar panel sketch, editable notes, and seven connected research nodes](assets/canvas.png)
 
+See the [Godot canvas prototype](frontends/README.md) to try the same graph format in a separate frontend.
+
 ## Run from source
 
 Install stable Rust and the build tools for your platform, then run this
