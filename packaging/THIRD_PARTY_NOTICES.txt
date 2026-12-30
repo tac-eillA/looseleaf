@@ -1,8 +1,8 @@
 Looseleaf third-party notices
 =============================
 
-Looseleaf is licensed under the GNU General Public License, version 3 only
-(GPL-3.0-only). See the accompanying LICENSE file for the full terms.
+Looseleaf is licensed under the MIT License. See the accompanying LICENSE
+file for the full terms.
 The notices below apply to third-party components and assets, including
 optional components bundled by the packaging scripts.
 

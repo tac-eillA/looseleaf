@@ -94,8 +94,7 @@ unless a separate Looseleaf profile already exists.
 
 ## License
 
-Looseleaf is licensed under the [GNU General Public License, version 3 only](LICENSE)
-(`GPL-3.0-only`). It comes without warranty.
+Looseleaf is licensed under the [MIT License](LICENSE).
 
 Third-party code and assets retain their own licenses. See the
 [third-party notices](packaging/THIRD_PARTY_NOTICES.txt) for details.
