@@ -14,6 +14,8 @@ mod automation;
 mod dictate;
 mod editor;
 mod execution;
+mod lifecycle;
+mod model_registry;
 mod node_generation;
 mod picker;
 mod rail;
@@ -39,6 +41,7 @@ fn shutdown_runtime() {
     // bounded-drain tracked Dictate speech/proposal workers, then wait for
     // every agent worker/reaper join to finish within the shared deadline.
     let _ = agent::shutdown_workers_for_exit(Duration::ZERO);
+    let _ = lifecycle::shutdown(Duration::ZERO);
     let speech_budget = deadline.saturating_duration_since(Instant::now());
     let speech_drained = crate::dictate::shutdown_for_exit(speech_budget, true);
     if !speech_drained {
@@ -54,6 +57,9 @@ fn shutdown_runtime() {
         );
     }
 
+    if !lifecycle::shutdown(deadline.saturating_duration_since(Instant::now())) {
+        eprintln!("looseleaf: Lua or recipe workers still stopping at shutdown deadline");
+    }
     looseleaf::private_temp::cleanup_abandoned_tempdirs();
     looseleaf::speech::cleanup_abandoned_artifacts();
 }

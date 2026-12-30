@@ -217,6 +217,7 @@ impl LooseleafApp {
     }
 
     fn restore_build_file(&mut self, id: Uuid, index: usize, cx: &mut Context<Self>) {
+        let running = self.is_running();
         let state = &mut self.git_review;
         let Some(path) = state.workspace.clone() else {
             return;
@@ -225,7 +226,7 @@ impl LooseleafApp {
             || state.selected != Some(id)
             || state.file.as_ref().map(|(i, _)| *i) != Some(index)
             || self.workspace.active().map(|w| &w.path) != Some(&path)
-            || self.run.is_some()
+            || running
         {
             return;
         }
@@ -434,7 +435,7 @@ impl LooseleafApp {
             );
             if change.restored() {
                 controls = controls.child(note("Restored").text_color(col(d::SUCCESS)));
-            } else if review.warning.is_none() && self.run.is_none() && !state.restoring {
+            } else if review.warning.is_none() && self.active_run().is_none() && !state.restoring {
                 let remove = change.created();
                 if state.confirm {
                     panel = panel

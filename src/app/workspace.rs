@@ -166,7 +166,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.info(
                 "A chat change is still in progress — try again in a moment.",
                 cx,
@@ -554,7 +554,7 @@ impl LooseleafApp {
                 "Close the open canvas or action dialog before switching workspaces.".to_string(),
             );
         }
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             return Err(
                 "A chat change is still in progress, so the workspace wasn't switched. Try again in a moment."
                     .to_string(),
@@ -623,12 +623,15 @@ impl LooseleafApp {
         if let Some(previous) = previous_path.as_ref() {
             let draft = self.prompt_input.read(cx).value().to_string();
             if draft.is_empty() {
-                self.composer_drafts.remove(previous);
+                self.chat_jobs.composer_drafts.remove(previous);
             } else {
-                self.composer_drafts.insert(previous.clone(), draft);
+                self.chat_jobs
+                    .composer_drafts
+                    .insert(previous.clone(), draft);
             }
         }
         let restored_draft = self
+            .chat_jobs
             .composer_drafts
             .get(&bundle.canonical)
             .cloned()
@@ -681,17 +684,24 @@ impl LooseleafApp {
             carried_ownership,
         );
         let display_name = persist::workspace_display_name(&canonical);
-        self.invalidate_chat_navigation();
+        self.chat_jobs.invalidate_chat_navigation();
+        debug_assert!(
+            self.active_run().is_none(),
+            "an active reply must block workspace replacement instead of being dropped"
+        );
         self.workspace.open(
             WorkspaceState {
                 path: canonical.clone(),
                 name: display_name.clone(),
                 memory,
-                convs,
-                active_conv: Some(active_id),
-                conversation: Some(conversation),
-                pending_entries: Vec::new(),
-                pending_conv: None,
+                agent: crate::app::agent_session::AgentSession {
+                    convs,
+                    active_conv: Some(active_id),
+                    conversation: Some(conversation),
+                    pending_entries: Vec::new(),
+                    pending_conv: None,
+                    run: None,
+                },
             },
             book,
         );
@@ -703,10 +713,6 @@ impl LooseleafApp {
 
         self.expanded.clear();
         self.workspace_menu_open = false;
-        debug_assert!(
-            self.run.is_none(),
-            "an active reply must block workspace replacement instead of being dropped"
-        );
         self.action_after_picker = None;
         self.install_rail_for_active(window, cx);
         self.sync_rail(cx);

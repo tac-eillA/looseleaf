@@ -66,9 +66,11 @@ impl LooseleafApp {
     pub(super) fn routed(&self, role: Role) -> (Model, LocalConfig) {
         if self.routing.blocked {
             // The common agent preflight rejects an empty model before launch.
-            return (persist::first_launch_model(), self.local.clone());
+            return (persist::first_launch_model(), self.models.local.clone());
         }
-        self.routing.routes.resolve(role, &self.model, &self.local)
+        self.routing
+            .routes
+            .resolve(role, &self.models.model, &self.models.local)
     }
 
     fn set_pin(&mut self, role: Role, target: Option<Target>, cx: &mut Context<Self>) {
@@ -97,7 +99,7 @@ impl LooseleafApp {
         if self.hub != Some(Hub::Routing) || self.routing.job.is_some() {
             return;
         }
-        let bases = probe_bases(&self.local);
+        let bases = probe_bases(&self.models.local);
         self.routing.results.clear();
         self.routing.page = 0;
         self.routing.test = None;
@@ -155,7 +157,7 @@ impl LooseleafApp {
             return section_panel().child(caption(LOAD_ERROR).text_color(col(d::DANGER)));
         }
         let unlocked = !self.is_running();
-        let picker = Target::new(&self.model, &self.local).ok();
+        let picker = Target::new(&self.models.model, &self.models.local).ok();
         let current = picker
             .as_ref()
             .map_or_else(|| "Choose a model to pin it.".into(), Target::description);

@@ -370,12 +370,12 @@ impl LooseleafApp {
                             "home-models",
                             UiIcon::Model,
                             "Choose agent model",
-                            if self.model.id.trim().is_empty() {
+                            if self.models.model.id.trim().is_empty() {
                                 "Choose a provider and default model.".to_string()
                             } else {
                                 chrome::model_description(
-                                    source_title(&self.model.source),
-                                    &model_display_label(&self.model),
+                                    source_title(&self.models.model.source),
+                                    &model_display_label(&self.models.model),
                                 )
                             },
                             UiIcon::ChevronRight,

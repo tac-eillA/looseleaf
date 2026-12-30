@@ -129,7 +129,7 @@ fn rebind_active_conversation(
                 .to_string(),
         );
     }
-    ws.active_conv.ok_or_else(|| {
+    ws.agent.active_conv.ok_or_else(|| {
         "No chat is open, so the message wasn't sent. Your draft is still in the composer."
             .to_string()
     })
@@ -372,10 +372,10 @@ impl TranscriptRenderCache {
     /// their source identity and metadata in place.
     fn sync_history_rows(&mut self, ws: Option<&WorkspaceState>, new_key: HistoryKey) -> usize {
         let stored = ws
-            .and_then(|ws| ws.conversation.as_ref())
+            .and_then(|ws| ws.agent.conversation.as_ref())
             .map(|conversation| conversation.entries.as_slice())
             .unwrap_or(&[]);
-        let pending = ws.map(WorkspaceState::pending_for_active).unwrap_or(&[]);
+        let pending = ws.map(|ws| ws.agent.pending_for_active()).unwrap_or(&[]);
         let old_key = self.history_key;
         let old_len = self.history_rows.len();
         let old_stored_len = old_key.stored_len.min(old_len);
@@ -1167,10 +1167,10 @@ fn mark_group_last(rows: &mut [RowMeta]) {
 
 fn build_history_rows(ws: Option<&WorkspaceState>) -> Vec<RowMeta> {
     let stored = ws
-        .and_then(|ws| ws.conversation.as_ref())
+        .and_then(|ws| ws.agent.conversation.as_ref())
         .map(|conversation| conversation.entries.as_slice())
         .unwrap_or(&[]);
-    let pending = ws.map(WorkspaceState::pending_for_active).unwrap_or(&[]);
+    let pending = ws.map(|ws| ws.agent.pending_for_active()).unwrap_or(&[]);
     let mut rows = Vec::with_capacity(stored.len() + pending.len());
     for (index, entry) in stored.iter().enumerate() {
         rows.push(RowMeta {
@@ -1240,7 +1240,7 @@ fn build_live_rows_for_segments(segments: &[LiveSegment]) -> Vec<RowMeta> {
 
 fn live_structure(run: &ActiveRun) -> LiveStructure {
     LiveStructure {
-        run_id: run.id,
+        run_id: run.lifecycle.id.0,
         user_len: run.user_entry.text.len(),
         segment_count: run.segments.len(),
         last_kind: run.segments.last().map(|segment| match segment {
@@ -1275,10 +1275,10 @@ fn live_tail_text_len(run: &ActiveRun) -> usize {
 
 fn history_key_for(ws: Option<&WorkspaceState>) -> HistoryKey {
     let stored = ws
-        .and_then(|ws| ws.conversation.as_ref())
+        .and_then(|ws| ws.agent.conversation.as_ref())
         .map(|conversation| conversation.entries.as_slice())
         .unwrap_or(&[]);
-    let pending = ws.map(WorkspaceState::pending_for_active).unwrap_or(&[]);
+    let pending = ws.map(|ws| ws.agent.pending_for_active()).unwrap_or(&[]);
     HistoryKey {
         stored_len: stored.len(),
         pending_len: pending.len(),
@@ -1697,9 +1697,9 @@ impl LooseleafApp {
             return div();
         };
         let has_memory = !ws.memory.trim().is_empty();
-        let mut rows = Vec::with_capacity(ws.convs.len());
-        for (index, chat) in ws.convs.iter().enumerate() {
-            let active = ws.active_conv == Some(chat.id);
+        let mut rows = Vec::with_capacity(ws.agent.convs.len());
+        for (index, chat) in ws.agent.convs.iter().enumerate() {
+            let active = ws.agent.active_conv == Some(chat.id);
             let build = chat.name.starts_with("Graph build")
                 || chat.name.starts_with(ACTION_BUILD_CHAT_PREFIX);
             let glyph = if build {
@@ -2009,19 +2009,21 @@ impl LooseleafApp {
             return div();
         };
         let name = ws
+            .agent
             .conversation
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_else(|| "No chat".to_string());
         let is_graph_build =
             name.starts_with("Graph build") || name.starts_with(ACTION_BUILD_CHAT_PREFIX);
-        let graph_build_active = self.run.as_ref().is_some_and(|run| {
+        let graph_build_active = self.active_run().is_some_and(|run| {
             (run.graph_build || run.action.as_ref().is_some_and(|action| action.build))
                 && run.workspace == ws.path
-                && ws.active_conv == Some(run.conversation)
+                && ws.agent.active_conv == Some(run.conversation)
         });
         let entry_count = self.displayed_entry_count();
         let updated = ws
+            .agent
             .conversation
             .as_ref()
             .map(|c| relative_time(c.updated_at_ms))
@@ -2165,9 +2167,9 @@ impl LooseleafApp {
     }
 
     fn visible_live_run(&self) -> Option<&ActiveRun> {
-        self.run.as_ref().filter(|run| {
+        self.active_run().filter(|run| {
             self.workspace.active().is_some_and(|ws| {
-                ws.path == run.workspace && ws.active_conv == Some(run.conversation)
+                ws.path == run.workspace && ws.agent.active_conv == Some(run.conversation)
             })
         })
     }
@@ -2175,7 +2177,7 @@ impl LooseleafApp {
     fn sync_transcript_view(&self) -> usize {
         let ws = self.workspace.active();
         let workspace_path = ws.map(|ws| ws.path.as_path());
-        let conversation = ws.and_then(|ws| ws.active_conv);
+        let conversation = ws.and_then(|ws| ws.agent.active_conv);
         let history_key = history_key_for(ws);
         let live = self.visible_live_run();
         let live_key = live.map(live_structure);
@@ -2198,13 +2200,13 @@ impl LooseleafApp {
             RowSource::Stored(index) => self
                 .workspace
                 .active()
-                .and_then(|ws| ws.conversation.as_ref())
+                .and_then(|ws| ws.agent.conversation.as_ref())
                 .and_then(|conversation| conversation.entries.get(index))
                 .map(|entry| entry.text.as_str()),
             RowSource::Pending(index) => self
                 .workspace
                 .active()
-                .and_then(|ws| ws.pending_for_active().get(index))
+                .and_then(|ws| ws.agent.pending_for_active().get(index))
                 .map(|entry| entry.text.as_str()),
             RowSource::LiveUser => self
                 .visible_live_run()
@@ -2228,9 +2230,10 @@ impl LooseleafApp {
 
     fn transcript_row_generation(&self, source: RowSource) -> u64 {
         match source {
-            RowSource::LiveUser | RowSource::LiveSegment(_) => {
-                self.visible_live_run().map(|run| run.id).unwrap_or(0)
-            }
+            RowSource::LiveUser | RowSource::LiveSegment(_) => self
+                .visible_live_run()
+                .map(|run| run.lifecycle.id.0)
+                .unwrap_or(0),
             _ => 0,
         }
     }
@@ -3100,14 +3103,13 @@ impl LooseleafApp {
             "Ctrl"
         };
         let mode = self
-            .run
-            .as_ref()
+            .active_run()
             .map(|run| run.mode)
             .unwrap_or(self.composer_mode);
         let graph_build_history = self
             .workspace
             .active()
-            .and_then(|ws| ws.conversation.as_ref())
+            .and_then(|ws| ws.agent.conversation.as_ref())
             .is_some_and(|conversation| {
                 has_build_history(&conversation.name, &conversation.entries)
             });
@@ -3548,7 +3550,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.info(
                 "A chat change is still in progress — try again in a moment.",
                 cx,
@@ -3562,7 +3564,7 @@ impl LooseleafApp {
             );
             return;
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             self.info(
                 "The previous reply is still being saved — try again in a moment.",
                 cx,
@@ -3583,8 +3585,8 @@ impl LooseleafApp {
         let mode = self.composer_mode;
         let (model, local) = self.routed(mode.role());
         if model.id.trim().is_empty() {
-            self.model_attention = true;
-            if self.model_discovering {
+            self.models.attention = true;
+            if self.models.discovery.pending() {
                 self.info(
                     "Still looking for your Pi models — try again in a moment, or open the model picker to choose one.",
                     cx,
@@ -3601,7 +3603,7 @@ impl LooseleafApp {
         let Some(ws) = self.workspace.active() else {
             return;
         };
-        if ws.active_conv.is_none() {
+        if ws.agent.active_conv.is_none() {
             self.error("No chat is open. Start a new chat and try again.", cx);
             return;
         }
@@ -3664,7 +3666,7 @@ impl LooseleafApp {
                 self.focus_prompt(window, cx);
                 return;
             }
-            if ws.active_conv != Some(conv_id) {
+            if ws.agent.active_conv != Some(conv_id) {
                 self.error(
                     "The chat changed, so the message wasn't sent. Your draft is still in the composer.",
                     cx,
@@ -3673,6 +3675,7 @@ impl LooseleafApp {
                 return;
             }
             let Some(conversation) = ws
+                .agent
                 .conversation
                 .as_ref()
                 .filter(|conversation| conversation.id == conv_id)
@@ -3743,14 +3746,14 @@ impl LooseleafApp {
         if self.modal.is_some() {
             return;
         }
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.info(
                 "A chat change is still in progress — try again in a moment.",
                 cx,
             );
             return;
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             self.info(
                 "The previous reply is still being saved — try again in a moment.",
                 cx,
@@ -3788,7 +3791,7 @@ impl LooseleafApp {
             return;
         };
         let ws_path = ws.path.clone();
-        let existing = ws.convs.clone();
+        let existing = ws.agent.convs.clone();
         if let Err(err) = self.flush_pending(cx) {
             self.error(
                 format!(
@@ -3799,7 +3802,9 @@ impl LooseleafApp {
             return;
         }
         let name = persist::next_chat_name(&existing);
-        let (seq, outcome_cell) = self.begin_chat_navigation(&ws_path, ChatNavKind::New);
+        let (seq, outcome_cell) = self
+            .chat_jobs
+            .begin_chat_navigation(&ws_path, ChatNavKind::New);
         let task_workspace = ws_path.clone();
         let slot = outcome_cell.clone();
         let background = cx.background_spawn(async move {
@@ -3835,9 +3840,13 @@ impl LooseleafApp {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let current = self.chat_nav_pending.as_ref().is_some_and(|pending| {
-            pending.seq == seq && pending.workspace == workspace && pending.kind == kind
-        });
+        let current = self
+            .chat_jobs
+            .chat_nav_pending
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.seq == seq && pending.workspace == workspace && pending.kind == kind
+            });
         if !current {
             // If close/quit already applied this outcome, the cell is empty and
             // there is nothing left to do. Otherwise a superseded New create is
@@ -3849,7 +3858,7 @@ impl LooseleafApp {
             }
             return;
         }
-        self.chat_nav_pending = None;
+        self.chat_jobs.chat_nav_pending = None;
         let Some(outcome) = take_chat_nav_outcome(&outcome_cell) else {
             return;
         };
@@ -3861,7 +3870,7 @@ impl LooseleafApp {
     /// fails and the app stays open. The background job never touches GPUI, so
     /// waiting on its shared outcome cannot deadlock the UI thread.
     pub(super) fn settle_chat_navigation_for_exit(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.chat_nav_pending.take() else {
+        let Some(pending) = self.chat_jobs.chat_nav_pending.take() else {
             return;
         };
         let Some(outcome) = wait_chat_nav_outcome(&pending.outcome) else {
@@ -3925,7 +3934,7 @@ impl LooseleafApp {
         match result {
             Ok((conversation, warning)) => {
                 if let Some(ws) = self.workspace.active_mut() {
-                    ws.activate_conversation(conversation);
+                    ws.agent.activate_conversation(conversation);
                 }
                 // A new chat always starts in read-only Ask mode.
                 self.composer_mode = ComposerMode::Ask;
@@ -3975,14 +3984,14 @@ impl LooseleafApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.info(
                 "A chat change is still in progress — try again in a moment.",
                 cx,
             );
             return;
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             self.info(
                 "The previous reply is still being saved — try again in a moment.",
                 cx,
@@ -4018,7 +4027,7 @@ impl LooseleafApp {
         let Some(ws) = self.workspace.active() else {
             return;
         };
-        if ws.active_conv == Some(id) {
+        if ws.agent.active_conv == Some(id) {
             self.view = MainView::Tab(Tab::Chat);
             self.focus_prompt(window, cx);
             cx.notify();
@@ -4037,7 +4046,9 @@ impl LooseleafApp {
             return;
         };
         let ws_path = ws.path.clone();
-        let (seq, outcome_cell) = self.begin_chat_navigation(&ws_path, ChatNavKind::Switch(id));
+        let (seq, outcome_cell) = self
+            .chat_jobs
+            .begin_chat_navigation(&ws_path, ChatNavKind::Switch(id));
         let task_workspace = ws_path.clone();
         let slot = outcome_cell.clone();
         let background = cx.background_spawn(async move {
@@ -4083,7 +4094,7 @@ impl LooseleafApp {
         match result {
             Ok(conversation) => {
                 if let Some(ws) = self.workspace.active_mut() {
-                    ws.activate_conversation(conversation);
+                    ws.agent.activate_conversation(conversation);
                 }
                 // Build authorization is per chat; a different chat always starts in Ask.
                 self.composer_mode = ComposerMode::Ask;
@@ -4107,14 +4118,14 @@ impl LooseleafApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.info(
                 "A chat change is still in progress — try again in a moment.",
                 cx,
             );
             return;
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             self.info(
                 "The previous reply is still being saved — try again in a moment.",
                 cx,
@@ -4140,7 +4151,7 @@ impl LooseleafApp {
         let Some(summary) = self
             .workspace
             .active()
-            .and_then(|ws| ws.convs.iter().find(|chat| chat.id == id).cloned())
+            .and_then(|ws| ws.agent.convs.iter().find(|chat| chat.id == id).cloned())
         else {
             return;
         };
@@ -4175,7 +4186,7 @@ impl LooseleafApp {
     ) {
         self.modal = None;
         self.modal_sub = None;
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             self.error(
                 "A chat change is still in progress, so the chat was not deleted.",
                 cx,
@@ -4183,7 +4194,7 @@ impl LooseleafApp {
             self.focus_prompt(window, cx);
             return;
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             self.error(
                 "The previous reply is still being saved, so the chat was not deleted.",
                 cx,
@@ -4228,6 +4239,7 @@ impl LooseleafApp {
         };
         let ws_path = ws.path.clone();
         let removed_name = ws
+            .agent
             .convs
             .iter()
             .find(|chat| chat.id == id)
@@ -4256,14 +4268,17 @@ impl LooseleafApp {
             cx.notify();
             return;
         }
-        let previous_active = ws.active_conv;
+        let previous_active = ws.agent.active_conv;
         let remaining: Vec<ConversationSummary> = ws
+            .agent
             .convs
             .iter()
             .filter(|chat| chat.id != id)
             .cloned()
             .collect();
-        let (seq, outcome_cell) = self.begin_chat_navigation(&ws_path, ChatNavKind::Delete(id));
+        let (seq, outcome_cell) = self
+            .chat_jobs
+            .begin_chat_navigation(&ws_path, ChatNavKind::Delete(id));
         let task_workspace = ws_path.clone();
         let slot = outcome_cell.clone();
         let task_removed_name = removed_name.clone();
@@ -4350,7 +4365,7 @@ impl LooseleafApp {
         let changed_active = self
             .workspace
             .active_mut()
-            .is_some_and(|ws| ws.apply_delete_chat_recovery(id, &recovery));
+            .is_some_and(|ws| ws.agent.apply_delete_chat_recovery(id, &recovery));
         if changed_active {
             // Build authorization never carries over to a different chat.
             self.composer_mode = ComposerMode::Ask;
@@ -5424,14 +5439,17 @@ mod tests {
             path: ws_path.clone(),
             name: "ws".to_string(),
             memory: String::new(),
-            convs: vec![
-                ConversationSummary::from(&old),
-                ConversationSummary::from(&keep),
-            ],
-            active_conv: Some(old_id),
-            conversation: Some(old),
-            pending_entries: Vec::new(),
-            pending_conv: None,
+            agent: crate::app::agent_session::AgentSession {
+                convs: vec![
+                    ConversationSummary::from(&old),
+                    ConversationSummary::from(&keep),
+                ],
+                active_conv: Some(old_id),
+                conversation: Some(old),
+                pending_entries: Vec::new(),
+                pending_conv: None,
+                run: None,
+            },
         };
 
         // Background delete commits on disk and prepares the replacement before
@@ -5474,10 +5492,13 @@ mod tests {
         else {
             panic!("expected successful delete recovery");
         };
-        assert!(ws.apply_delete_chat_recovery(old_id, &recovery));
-        assert_eq!(ws.active_conv, Some(keep_id));
-        assert_eq!(ws.conversation.as_ref().map(|chat| chat.id), Some(keep_id));
-        assert!(ws.convs.iter().all(|chat| chat.id != old_id));
+        assert!(ws.agent.apply_delete_chat_recovery(old_id, &recovery));
+        assert_eq!(ws.agent.active_conv, Some(keep_id));
+        assert_eq!(
+            ws.agent.conversation.as_ref().map(|chat| chat.id),
+            Some(keep_id)
+        );
+        assert!(ws.agent.convs.iter().all(|chat| chat.id != old_id));
         assert!(
             store.open_conversation(workspace.path(), old_id).is_err(),
             "the deletion already committed on disk"
@@ -5487,7 +5508,7 @@ mod tests {
         // replacement rather than pointing at the deleted file.
         assert!(take_chat_nav_outcome(&cell).is_none());
         assert!(take_chat_nav_outcome(&cell).is_none());
-        assert_eq!(ws.active_conv, Some(keep_id));
+        assert_eq!(ws.agent.active_conv, Some(keep_id));
 
         // Failed delete outcomes leave the active selection untouched.
         let failed_cell: ChatNavOutcomeCell = Arc::new((Mutex::new(None), Condvar::new()));
@@ -5503,7 +5524,7 @@ mod tests {
             failed,
             ChatNavOutcome::Delete { result: Err(_), .. }
         ));
-        assert_eq!(ws.active_conv, Some(keep_id));
+        assert_eq!(ws.agent.active_conv, Some(keep_id));
         assert!(take_chat_nav_outcome(&failed_cell).is_none());
     }
 
@@ -5522,13 +5543,17 @@ mod tests {
             path: ws_path.clone(),
             name: "ws".to_string(),
             memory: String::new(),
-            convs: vec![ConversationSummary::from(&original)],
-            active_conv: Some(old),
-            conversation: Some(original.clone()),
-            pending_entries: Vec::new(),
-            pending_conv: None,
+            agent: crate::app::agent_session::AgentSession {
+                convs: vec![ConversationSummary::from(&original)],
+                active_conv: Some(old),
+                conversation: Some(original.clone()),
+                pending_entries: Vec::new(),
+                pending_conv: None,
+                run: None,
+            },
         };
-        ws.remember_pending_tail(old, vec![crate::store::TranscriptEntry::user("pending")]);
+        ws.agent
+            .remember_pending_tail(old, vec![crate::store::TranscriptEntry::user("pending")]);
 
         // A synchronous flush writes the pending turn into a continuation and
         // rotates active_conv away from the id captured before flush.
@@ -5554,7 +5579,7 @@ mod tests {
         };
         let notice = apply_append_turn_outcome(&mut ws, old, Ok(outcome)).unwrap();
         assert!(notice.continuation.is_some());
-        assert_eq!(ws.active_conv, Some(new_id));
+        assert_eq!(ws.agent.active_conv, Some(new_id));
 
         let rebound = rebind_active_conversation(Some(&ws), &ws_path).expect("rebound chat");
         assert_eq!(rebound, new_id);
@@ -5563,8 +5588,8 @@ mod tests {
         // missing active chat; helpers never clear the composer draft.
         assert!(rebind_active_conversation(Some(&ws), std::path::Path::new("/tmp/other")).is_err());
         assert!(rebind_active_conversation(None, &ws_path).is_err());
-        ws.active_conv = None;
-        ws.conversation = None;
+        ws.agent.active_conv = None;
+        ws.agent.conversation = None;
         assert!(rebind_active_conversation(Some(&ws), &ws_path).is_err());
     }
 }
@@ -5611,17 +5636,20 @@ mod render_cache_tests {
             path: PathBuf::from("/tmp/looseleaf-render-test"),
             name: "Render test".to_string(),
             memory: String::new(),
-            convs: Vec::new(),
-            active_conv: Some(id),
-            conversation: Some(Conversation {
-                id,
-                name: "Synthetic history".to_string(),
-                created_at_ms: 1,
-                updated_at_ms: 2,
-                entries,
-            }),
-            pending_entries: Vec::new(),
-            pending_conv: None,
+            agent: crate::app::agent_session::AgentSession {
+                convs: Vec::new(),
+                active_conv: Some(id),
+                conversation: Some(Conversation {
+                    id,
+                    name: "Synthetic history".to_string(),
+                    created_at_ms: 1,
+                    updated_at_ms: 2,
+                    entries,
+                }),
+                pending_entries: Vec::new(),
+                pending_conv: None,
+                run: None,
+            },
         }
     }
 
@@ -5660,7 +5688,7 @@ mod render_cache_tests {
         let live_tail = segments.map(live_tail_len);
         state.sync_transcript_with_mutations(
             Some(ws.path.as_path()),
-            ws.active_conv,
+            ws.agent.active_conv,
             Some(ws),
             history_key_for(Some(ws)),
             live_key,
@@ -5710,9 +5738,9 @@ mod render_cache_tests {
     }
 
     fn commit_turn(ws: &mut WorkspaceState, segments: &[LiveSegment], stopped: bool) {
-        let id = ws.active_conv.expect("active conversation");
-        ws.pending_conv = Some(id);
-        ws.pending_entries = transcript_entries_for_turn(segments, stopped);
+        let id = ws.agent.active_conv.expect("active conversation");
+        ws.agent.pending_conv = Some(id);
+        ws.agent.pending_entries = transcript_entries_for_turn(segments, stopped);
     }
 
     #[test]
@@ -6045,7 +6073,7 @@ mod render_cache_tests {
         // Finalize normally: the live tail becomes pending entries with status
         // rows removed, preserving the manual anchor/offset on the same row.
         commit_turn(&mut ws, &segments, false);
-        let pending_len = ws.pending_entries.len();
+        let pending_len = ws.agent.pending_entries.len();
         let old_total = history_len + (1 + segments.len()) + 1;
         let (total, finalized) = sync_transcript(&state, &ws, 1, None, &empty);
         assert_eq!(total, history_len + pending_len);
@@ -6077,15 +6105,15 @@ mod render_cache_tests {
         assert!(!first_pending.group_last);
         let last_pending = meta(&state, total - 1).unwrap();
         assert!(last_pending.group_last);
-        assert_eq!(ws.pending_entries[1].kind, EntryKind::Assistant);
-        assert_eq!(ws.pending_entries[1].text, "streaming");
+        assert_eq!(ws.agent.pending_entries[1].kind, EntryKind::Assistant);
+        assert_eq!(ws.agent.pending_entries[1].text, "streaming");
         assert_eq!(state.transcript_list.item_count(), total);
 
         // Committing pending to stored rewrites only the converted tail and
         // keeps both the anchor index and its intra-row pixel offset.
-        let pending = std::mem::take(&mut ws.pending_entries);
-        ws.pending_conv = None;
-        if let Some(conversation) = ws.conversation.as_mut() {
+        let pending = std::mem::take(&mut ws.agent.pending_entries);
+        ws.agent.pending_conv = None;
+        if let Some(conversation) = ws.agent.conversation.as_mut() {
             conversation.entries.extend(pending);
         }
         let (total, committed) = sync_transcript(&state, &ws, 1, None, &empty);
@@ -6140,7 +6168,7 @@ mod render_cache_tests {
         assert_eq!(meta(&state, anchor_index).unwrap().kind, EntryKind::Error);
 
         commit_turn(&mut ws, &segments, true);
-        assert_eq!(ws.pending_entries.len(), 3);
+        assert_eq!(ws.agent.pending_entries.len(), 3);
         let old_total = history_len + (1 + segments.len()) + 1;
         let (total, mutations) = sync_transcript(&state, &ws, 1, None, &empty);
         assert_eq!(total, history_len + 3);
@@ -6159,7 +6187,7 @@ mod render_cache_tests {
         assert_eq!(error_row.kind, EntryKind::Error);
         assert!(!error_row.is_status);
         assert!(!error_row.group_last);
-        assert_eq!(ws.pending_entries[1].text, "backend failed");
+        assert_eq!(ws.agent.pending_entries[1].text, "backend failed");
         let stopped_row = meta(&state, history_len + 2).unwrap();
         assert_eq!(stopped_row.source, RowSource::Pending(2));
         assert_eq!(stopped_row.kind, EntryKind::Tool);
@@ -6243,7 +6271,7 @@ mod render_cache_tests {
 
         // Finalization keeps the bottom anchor at the new bottom.
         commit_turn(&mut ws, &segments, false);
-        let pending_len = ws.pending_entries.len();
+        let pending_len = ws.agent.pending_entries.len();
         let (total, finalized) = sync_transcript(&state, &ws, 7, None, &empty);
         assert_eq!(total, 500 + pending_len);
         assert_eq!(
@@ -6268,7 +6296,7 @@ mod render_cache_tests {
     fn synthetic_history_tick_work_is_bounded() {
         let ws = synthetic_workspace(2_000);
         let history_rows = build_history_rows(Some(&ws));
-        let entries = &ws.conversation.as_ref().unwrap().entries;
+        let entries = &ws.agent.conversation.as_ref().unwrap().entries;
 
         let started = Instant::now();
         let mut fresh_parsed = 0usize;

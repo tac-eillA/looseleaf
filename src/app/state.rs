@@ -373,13 +373,7 @@ pub struct WorkspaceState {
     pub path: PathBuf,
     pub name: String,
     pub memory: String,
-    pub convs: Vec<ConversationSummary>,
-    pub active_conv: Option<ConversationId>,
-    pub conversation: Option<Conversation>,
-    /// Entries that finished but could not be persisted yet. They stay visible
-    /// and are retried before anything else touches the conversation.
-    pub pending_entries: Vec<TranscriptEntry>,
-    pub pending_conv: Option<ConversationId>,
+    pub agent: super::agent_session::AgentSession,
 }
 
 /// Sidebar order shared with `Store::list_conversations`: newest update first,
@@ -394,7 +388,10 @@ pub fn compare_conversation_summaries(
         .then_with(|| a.id.cmp(&b.id))
 }
 
-fn upsert_summary_value(convs: &mut Vec<ConversationSummary>, summary: ConversationSummary) {
+pub(super) fn upsert_summary_value(
+    convs: &mut Vec<ConversationSummary>,
+    summary: ConversationSummary,
+) {
     if let Some(existing) = convs.iter_mut().find(|chat| chat.id == summary.id) {
         *existing = summary;
     } else {
@@ -605,132 +602,6 @@ impl FailedMemoryDrafts {
     }
 }
 
-impl WorkspaceState {
-    /// Entries of the active conversation plus any not-yet-persisted tail.
-    pub fn pending_for_active(&self) -> &[TranscriptEntry] {
-        if self.pending_conv == self.active_conv {
-            &self.pending_entries
-        } else {
-            &[]
-        }
-    }
-
-    /// Keep `combined` as the visible retryable tail before a write starts.
-    pub fn remember_pending_tail(
-        &mut self,
-        conversation: ConversationId,
-        combined: Vec<TranscriptEntry>,
-    ) {
-        self.pending_conv = Some(conversation);
-        self.pending_entries = combined;
-    }
-
-    /// Apply a committed append without re-reading the workspace directory. The
-    /// pending tail is cleared only for the conversation that was written, the
-    /// active transcript is replaced only when it is still that conversation,
-    /// and the sidebar summary is updated in place.
-    pub fn record_appended_conversation(&mut self, conversation: Conversation) {
-        let id = conversation.id;
-        let summary = ConversationSummary::from(&conversation);
-        if self.pending_conv == Some(id) {
-            self.pending_entries.clear();
-            self.pending_conv = None;
-        }
-        if self.active_conv == Some(id)
-            || self
-                .conversation
-                .as_ref()
-                .is_some_and(|current| current.id == id)
-        {
-            self.conversation = Some(conversation);
-        }
-        upsert_summary_value(&mut self.convs, summary);
-    }
-
-    /// Select a freshly created or opened conversation, incrementally adding
-    /// its summary and clearing any old pending tail.
-    pub fn activate_conversation(&mut self, conversation: Conversation) {
-        let summary = ConversationSummary::from(&conversation);
-        self.active_conv = Some(conversation.id);
-        self.conversation = Some(conversation);
-        self.pending_entries.clear();
-        self.pending_conv = None;
-        upsert_summary_value(&mut self.convs, summary);
-    }
-
-    /// Apply a turn that was appended into a fresh continuation conversation
-    /// because the previous chat was full. The previous chat file stays
-    /// untouched; if it is still active, the UI follows the continuation so
-    /// the just-completed turn stays in order and visible. The pending tail is
-    /// cleared exactly once, and the new continuation summary is inserted.
-    pub fn record_continued_conversation(
-        &mut self,
-        previous: ConversationId,
-        conversation: Conversation,
-    ) {
-        let id = conversation.id;
-        let summary = ConversationSummary::from(&conversation);
-        if self.pending_conv == Some(previous) || self.pending_conv == Some(id) {
-            self.pending_entries.clear();
-            self.pending_conv = None;
-        }
-        let was_active = self.active_conv == Some(previous)
-            || self
-                .conversation
-                .as_ref()
-                .is_some_and(|current| current.id == previous);
-        if was_active {
-            self.active_conv = Some(id);
-            self.conversation = Some(conversation);
-        }
-        upsert_summary_value(&mut self.convs, summary);
-    }
-
-    /// Apply one committed delete/recovery outcome to the active workspace. The
-    /// active conversation is replaced or cleared only when the deleted chat
-    /// was selected; returns true if the selection changed so callers reset
-    /// build authorization and render caches.
-    pub fn apply_delete_chat_recovery(
-        &mut self,
-        id: ConversationId,
-        recovery: &DeleteChatRecovery,
-    ) -> bool {
-        let previous_active = self.active_conv;
-        remove_conversation_summary(&mut self.convs, id);
-        self.pending_entries.clear();
-        self.pending_conv = None;
-        let mut changed_active = false;
-        if let Some(conversation) = recovery.created.clone() {
-            let next_id = conversation.id;
-            self.activate_conversation(conversation);
-            changed_active = previous_active != Some(next_id);
-        } else if let Some(conversation) = recovery.opened.clone() {
-            let next_id = conversation.id;
-            self.activate_conversation(conversation);
-            changed_active = previous_active != Some(next_id);
-        } else if previous_active.is_none() || previous_active == Some(id) {
-            // Deletion committed but no replacement could be opened or created.
-            // Clear the stale selection instead of pointing at a deleted chat.
-            self.active_conv = None;
-            self.conversation = None;
-            changed_active = previous_active.is_some();
-        }
-        changed_active
-    }
-
-    /// Clear a permanently unstorable tail after a full recovery copy was
-    /// written. Returns true when the tail belonged to `conversation`.
-    pub fn clear_pending_after_recovery(&mut self, conversation: ConversationId) -> bool {
-        if self.pending_conv == Some(conversation) {
-            self.pending_entries.clear();
-            self.pending_conv = None;
-            true
-        } else {
-            false
-        }
-    }
-}
-
 /// Build a unique continuation chat name that keeps dedicated Ask/Build chat
 /// prefixes intact (`Action · …`, `Action build · …`, `Graph build · …`).
 pub fn continuation_chat_name(previous_name: &str, existing: &[ConversationSummary]) -> String {
@@ -812,7 +683,8 @@ pub fn apply_append_turn_outcome(
                         info.previous_id
                     ));
                 }
-                ws.record_continued_conversation(requested, outcome.conversation);
+                ws.agent
+                    .record_continued_conversation(requested, outcome.conversation);
                 Ok(AppendNotice {
                     warning: outcome.warning,
                     continuation: Some((info, new_name)),
@@ -824,7 +696,7 @@ pub fn apply_append_turn_outcome(
                         outcome.conversation.id
                     ));
                 }
-                ws.record_appended_conversation(outcome.conversation);
+                ws.agent.record_appended_conversation(outcome.conversation);
                 Ok(AppendNotice {
                     warning: outcome.warning,
                     continuation: None,
@@ -854,7 +726,7 @@ pub fn apply_append_result(
                     updated.id
                 ));
             }
-            ws.record_appended_conversation(updated);
+            ws.agent.record_appended_conversation(updated);
             Ok(warning)
         }
         Err(err) => Err(err),
@@ -890,7 +762,7 @@ pub struct ActionRunMeta {
 
 /// A running agent request. The run is owned here; dropping it cancels.
 pub struct ActiveRun {
-    pub id: u64,
+    pub lifecycle: crate::lifecycle::Lifecycle<String>,
     pub run: agent::Run,
     pub model: agent::Model,
     pub workspace: PathBuf,
@@ -905,10 +777,6 @@ pub struct ActiveRun {
     pub started: Instant,
     /// Last elapsed second reported to the UI so silent runs still tick.
     pub last_tick_secs: u64,
-    /// Latest human-readable progress line from the backend.
-    pub activity: String,
-    /// True once the user pressed Stop (or closed the window mid-run).
-    pub cancelled: bool,
     /// Conservative serialized JSON cost of the user entry plus persisted
     /// (non-status) live segments accumulated so far.
     pub storage_cost_bytes: usize,
@@ -1247,7 +1115,7 @@ impl ActiveRun {
         drain_live_events_tracked(
             &self.run.events,
             &mut self.segments,
-            &mut self.activity,
+            &mut self.lifecycle.progress,
             max_events,
             max_bytes,
             StorageDrain {
@@ -1266,12 +1134,13 @@ impl ActiveRun {
     /// queued drain also respects the turn's storage budget and reports
     /// `storage_limited` without adding excess backlog if it is too large.
     pub fn cancel_and_drain_queued(&mut self) -> LiveDrainResult {
-        self.cancelled = true;
-        self.run.cancel();
+        if self.lifecycle.cancel() {
+            self.run.cancel();
+        }
         drain_live_events_tracked(
             &self.run.events,
             &mut self.segments,
-            &mut self.activity,
+            &mut self.lifecycle.progress,
             usize::MAX,
             usize::MAX,
             StorageDrain {
@@ -1303,7 +1172,7 @@ impl ActiveRun {
     /// Live activity line: tool/status activity if reported, otherwise a
     /// truthful streaming or waiting message based on what is on screen.
     pub fn live_activity(&self) -> &str {
-        let activity = self.activity.trim();
+        let activity = self.lifecycle.progress.trim();
         if !activity.is_empty() {
             activity
         } else if self.has_partial_text() {
@@ -1593,11 +1462,14 @@ mod tests {
             path: PathBuf::from(path),
             name: "ws".to_string(),
             memory: String::new(),
-            convs: vec![ConversationSummary::from(conversation)],
-            active_conv: Some(conversation.id),
-            conversation: Some(conversation.clone()),
-            pending_entries: Vec::new(),
-            pending_conv: None,
+            agent: crate::app::agent_session::AgentSession {
+                convs: vec![ConversationSummary::from(conversation)],
+                active_conv: Some(conversation.id),
+                conversation: Some(conversation.clone()),
+                pending_entries: Vec::new(),
+                pending_conv: None,
+                run: None,
+            },
         }
     }
 
@@ -1662,15 +1534,15 @@ mod tests {
         let original = sample_conversation(id, "Chat", 1, 1, 10);
         let mut ws = sample_workspace(&original, "/tmp/ws");
         let pending = vec![TranscriptEntry::user("new question")];
-        ws.remember_pending_tail(id, pending.clone());
+        ws.agent.remember_pending_tail(id, pending.clone());
 
         // A failed write leaves the retryable tail and old snapshot untouched.
         let failed = apply_append_result(&mut ws, id, Err("disk full".to_string()));
         assert_eq!(failed, Err("disk full".to_string()));
-        assert_eq!(ws.pending_entries, pending);
-        assert_eq!(ws.pending_conv, Some(id));
-        assert_eq!(ws.conversation.as_ref().unwrap().entries.len(), 1);
-        assert_eq!(ws.convs[0].entry_count, 1);
+        assert_eq!(ws.agent.pending_entries, pending);
+        assert_eq!(ws.agent.pending_conv, Some(id));
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().entries.len(), 1);
+        assert_eq!(ws.agent.convs[0].entry_count, 1);
 
         // A committed write with a directory-sync warning is still committed:
         // clear the tail, replace the active transcript, update the summary,
@@ -1684,11 +1556,11 @@ mod tests {
             Ok((updated.clone(), Some("sync failed".to_string()))),
         );
         assert_eq!(result, Ok(Some("sync failed".to_string())));
-        assert!(ws.pending_entries.is_empty());
-        assert_eq!(ws.pending_conv, None);
-        assert_eq!(ws.conversation.as_ref().unwrap().entries.len(), 2);
-        assert_eq!(ws.convs[0].entry_count, 2);
-        assert_eq!(ws.convs[0].updated_at_ms, 50);
+        assert!(ws.agent.pending_entries.is_empty());
+        assert_eq!(ws.agent.pending_conv, None);
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().entries.len(), 2);
+        assert_eq!(ws.agent.convs[0].entry_count, 2);
+        assert_eq!(ws.agent.convs[0].updated_at_ms, 50);
     }
 
     #[test]
@@ -1698,18 +1570,19 @@ mod tests {
         let active_conv = sample_conversation(active, "Active", 2, 1, 20);
         let mut ws = sample_workspace(&active_conv, "/tmp/ws");
         let other_conv = sample_conversation(other, "Other", 1, 1, 10);
-        upsert_conversation_summary(&mut ws.convs, &other_conv);
-        ws.remember_pending_tail(other, vec![TranscriptEntry::user("tail")]);
+        upsert_conversation_summary(&mut ws.agent.convs, &other_conv);
+        ws.agent
+            .remember_pending_tail(other, vec![TranscriptEntry::user("tail")]);
 
         // Storage returning a different conversation id is rejected as stale
         // identity and cannot clear the pending tail or replace the UI.
         let wrong = sample_conversation(active, "Wrong", 9, 1, 99);
         let rejected = apply_append_result(&mut ws, other, Ok((wrong, None)));
         assert!(rejected.is_err());
-        assert_eq!(ws.pending_conv, Some(other));
-        assert_eq!(ws.pending_entries.len(), 1);
-        assert_eq!(ws.conversation.as_ref().unwrap().id, active);
-        assert_eq!(ws.conversation.as_ref().unwrap().entries.len(), 2);
+        assert_eq!(ws.agent.pending_conv, Some(other));
+        assert_eq!(ws.agent.pending_entries.len(), 1);
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().id, active);
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().entries.len(), 2);
 
         // A valid commit for a non-active chat updates only its summary and
         // pending tail; the active transcript stays selected.
@@ -1720,10 +1593,10 @@ mod tests {
         other_updated.updated_at_ms = 30;
         let result = apply_append_result(&mut ws, other, Ok((other_updated, None)));
         assert_eq!(result, Ok(None));
-        assert!(ws.pending_entries.is_empty());
-        assert_eq!(ws.conversation.as_ref().unwrap().id, active);
-        assert_eq!(ws.conversation.as_ref().unwrap().entries.len(), 2);
-        let row = ws.convs.iter().find(|chat| chat.id == other).unwrap();
+        assert!(ws.agent.pending_entries.is_empty());
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().id, active);
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().entries.len(), 2);
+        let row = ws.agent.convs.iter().find(|chat| chat.id == other).unwrap();
         assert_eq!(row.entry_count, 2);
     }
 
@@ -1825,7 +1698,8 @@ mod tests {
         let deleted = ConversationId::new();
         let deleted_conv = sample_conversation(deleted, "Deleted", 1, 1, 1);
         let mut ws = sample_workspace(&deleted_conv, "/tmp/ws");
-        ws.remember_pending_tail(deleted, vec![TranscriptEntry::user("tail")]);
+        ws.agent
+            .remember_pending_tail(deleted, vec![TranscriptEntry::user("tail")]);
         let replacement = sample_conversation(ConversationId::new(), "Chat 1", 0, 2, 2);
         let recovery = DeleteChatRecovery {
             warning: None,
@@ -1835,16 +1709,16 @@ mod tests {
             create_warning: None,
             recovery_error: None,
         };
-        let changed = ws.apply_delete_chat_recovery(deleted, &recovery);
+        let changed = ws.agent.apply_delete_chat_recovery(deleted, &recovery);
         assert!(changed);
-        assert_eq!(ws.active_conv, Some(replacement.id));
+        assert_eq!(ws.agent.active_conv, Some(replacement.id));
         assert_eq!(
-            ws.conversation.as_ref().map(|chat| chat.id),
+            ws.agent.conversation.as_ref().map(|chat| chat.id),
             Some(replacement.id)
         );
-        assert!(ws.convs.iter().all(|chat| chat.id != deleted));
-        assert!(ws.pending_entries.is_empty());
-        assert_eq!(ws.pending_conv, None);
+        assert!(ws.agent.convs.iter().all(|chat| chat.id != deleted));
+        assert!(ws.agent.pending_entries.is_empty());
+        assert_eq!(ws.agent.pending_conv, None);
 
         // If deletion commits but no replacement exists, clear stale selection
         // rather than keeping a pointer to the deleted chat file.
@@ -1859,10 +1733,10 @@ mod tests {
             create_warning: None,
             recovery_error: Some("replacement failed".to_string()),
         };
-        assert!(ws.apply_delete_chat_recovery(deleted, &recovery));
-        assert_eq!(ws.active_conv, None);
-        assert!(ws.conversation.is_none());
-        assert!(ws.convs.is_empty());
+        assert!(ws.agent.apply_delete_chat_recovery(deleted, &recovery));
+        assert_eq!(ws.agent.active_conv, None);
+        assert!(ws.agent.conversation.is_none());
+        assert!(ws.agent.convs.is_empty());
     }
 
     #[test]
@@ -2302,7 +2176,8 @@ mod tests {
         let old = ConversationId::new();
         let original = sample_conversation(old, "Action build · Build notes", 0, 1, 1);
         let mut ws = sample_workspace(&original, "/tmp/ws");
-        ws.remember_pending_tail(old, vec![TranscriptEntry::user("pending")]);
+        ws.agent
+            .remember_pending_tail(old, vec![TranscriptEntry::user("pending")]);
         let new_id = ConversationId::new();
         let mut continuation =
             sample_conversation(new_id, "Action build · Build notes (continued)", 0, 2, 2);
@@ -2325,24 +2200,26 @@ mod tests {
             notice.continuation.as_ref().map(|(_, name)| name.as_str()),
             Some("Action build · Build notes (continued)")
         );
-        assert_eq!(ws.active_conv, Some(new_id));
-        assert_eq!(ws.conversation.as_ref(), Some(&continuation));
-        assert!(ws.pending_entries.is_empty());
-        assert_eq!(ws.pending_conv, None);
-        assert_eq!(ws.convs.len(), 2);
+        assert_eq!(ws.agent.active_conv, Some(new_id));
+        assert_eq!(ws.agent.conversation.as_ref(), Some(&continuation));
+        assert!(ws.agent.pending_entries.is_empty());
+        assert_eq!(ws.agent.pending_conv, None);
+        assert_eq!(ws.agent.convs.len(), 2);
         assert!(
-            ws.convs
+            ws.agent
+                .convs
                 .iter()
                 .any(|chat| chat.id == old && chat.entry_count == 0)
         );
         assert!(
-            ws.convs
+            ws.agent
+                .convs
                 .iter()
                 .any(|chat| chat.id == new_id && chat.entry_count == 2)
         );
         assert!(has_build_history(
-            &ws.convs[0].name,
-            &ws.conversation.as_ref().unwrap().entries
+            &ws.agent.convs[0].name,
+            &ws.agent.conversation.as_ref().unwrap().entries
         ));
 
         // Continuation of a non-active chat inserts its summary but never
@@ -2363,9 +2240,9 @@ mod tests {
         };
         let notice = apply_append_turn_outcome(&mut ws, other, Ok(outcome)).unwrap();
         assert_eq!(notice.warning.as_deref(), Some("sync failed"));
-        assert_eq!(ws.active_conv, Some(active));
-        assert_eq!(ws.conversation.as_ref().unwrap().id, active);
-        assert!(ws.convs.iter().any(|chat| chat.id == new_id));
+        assert_eq!(ws.agent.active_conv, Some(active));
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().id, active);
+        assert!(ws.agent.convs.iter().any(|chat| chat.id == new_id));
     }
 
     #[test]
@@ -2374,11 +2251,11 @@ mod tests {
         let original = sample_conversation(id, "Chat", 0, 1, 1);
         let mut ws = sample_workspace(&original, "/tmp/ws");
         let pending = vec![TranscriptEntry::user("keep me")];
-        ws.remember_pending_tail(id, pending.clone());
+        ws.agent.remember_pending_tail(id, pending.clone());
         let failed = apply_append_turn_outcome(&mut ws, id, Err("disk full".to_string()));
         assert_eq!(failed, Err("disk full".to_string()));
-        assert_eq!(ws.pending_entries, pending);
-        assert_eq!(ws.pending_conv, Some(id));
+        assert_eq!(ws.agent.pending_entries, pending);
+        assert_eq!(ws.agent.pending_conv, Some(id));
 
         // A successful retry clears the tail exactly once.
         let mut updated = original.clone();
@@ -2390,22 +2267,22 @@ mod tests {
             continued_from: None,
         };
         apply_append_turn_outcome(&mut ws, id, Ok(ok)).unwrap();
-        assert!(ws.pending_entries.is_empty());
-        assert_eq!(ws.pending_conv, None);
-        assert_eq!(ws.conversation.as_ref().unwrap().entries.len(), 1);
+        assert!(ws.agent.pending_entries.is_empty());
+        assert_eq!(ws.agent.pending_conv, None);
+        assert_eq!(ws.agent.conversation.as_ref().unwrap().entries.len(), 1);
 
         // A permanent storage-limit tail that was exported to a recovery copy
         // can be cleared without blocking new-chat navigation.
         let permanent = vec![TranscriptEntry::user("recovered text")];
-        ws.remember_pending_tail(id, permanent);
-        assert!(ws.clear_pending_after_recovery(id));
-        assert!(!ws.clear_pending_after_recovery(id));
-        assert!(ws.pending_entries.is_empty());
+        ws.agent.remember_pending_tail(id, permanent);
+        assert!(ws.agent.clear_pending_after_recovery(id));
+        assert!(!ws.agent.clear_pending_after_recovery(id));
+        assert!(ws.agent.pending_entries.is_empty());
         let next = sample_conversation(ConversationId::new(), "Chat 2", 0, 2, 2);
-        ws.activate_conversation(next.clone());
-        assert_eq!(ws.active_conv, Some(next.id));
-        assert_eq!(ws.conversation.as_ref().map(|c| c.id), Some(next.id));
-        assert!(ws.convs.iter().any(|chat| chat.id == next.id));
+        ws.agent.activate_conversation(next.clone());
+        assert_eq!(ws.agent.active_conv, Some(next.id));
+        assert_eq!(ws.agent.conversation.as_ref().map(|c| c.id), Some(next.id));
+        assert!(ws.agent.convs.iter().any(|chat| chat.id == next.id));
     }
 
     #[test]

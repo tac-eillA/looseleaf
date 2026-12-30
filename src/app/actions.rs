@@ -167,6 +167,33 @@ pub(super) enum ResolvedAction {
     },
 }
 
+impl ResolvedAction {
+    /// Resolve the frozen canvas snapshot off the UI thread. Build always
+    /// returns to the panel for a fresh approval, even with zero parameters.
+    fn prepare(book_clone: CanvasBook, action_id: Uuid) -> Result<Self, String> {
+        let (action, graph) = book_clone
+            .resolve_action(action_id)
+            .map_err(|err| format!("{err:#}"))?;
+        let parameters =
+            workflow::parameters(&graph, action.node_id).map_err(|err| format!("{err:#}"))?;
+        if needs_action_panel(&action, &parameters) {
+            Ok(ResolvedAction::Panel {
+                action,
+                graph,
+                parameters,
+            })
+        } else {
+            let prepared = workflow::prepare(&graph, action.node_id, &BTreeMap::new(), Access::Ask)
+                .map_err(|err| format!("{err:#}"))?;
+            Ok(ResolvedAction::Direct {
+                action,
+                prepared,
+                graph,
+            })
+        }
+    }
+}
+
 /// Exact workspace guidance/memory prefix prepended to a prepared workflow
 /// prompt. Uses the same AgentContext renderer as chat/build prompts so every
 /// dedicated action chat has guidance + memory once and no prior history.
@@ -359,7 +386,7 @@ impl LooseleafApp {
         };
         let (model, local) = self.routed(role);
         if model.id.trim().is_empty() {
-            self.model_attention = true;
+            self.models.attention = true;
             self.open_picker(window, cx);
             if self.view == MainView::Picker {
                 self.action_after_picker = Some(action_id);
@@ -479,33 +506,7 @@ impl LooseleafApp {
     ) {
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
-                .background_spawn(async move {
-                    let (action, graph) = book_clone
-                        .resolve_action(action_id)
-                        .map_err(|err| format!("{err:#}"))?;
-                    let parameters = workflow::parameters(&graph, action.node_id)
-                        .map_err(|err| format!("{err:#}"))?;
-                    if needs_action_panel(&action, &parameters) {
-                        Ok(ResolvedAction::Panel {
-                            action,
-                            graph,
-                            parameters,
-                        })
-                    } else {
-                        let prepared = workflow::prepare(
-                            &graph,
-                            action.node_id,
-                            &BTreeMap::new(),
-                            Access::Ask,
-                        )
-                        .map_err(|err| format!("{err:#}"))?;
-                        Ok(ResolvedAction::Direct {
-                            action,
-                            prepared,
-                            graph,
-                        })
-                    }
-                })
+                .background_spawn(async move { ResolvedAction::prepare(book_clone, action_id) })
                 .await;
             let _ = weak.update_in(cx, |app, window, cx| {
                 app.finish_action_resolve(seq, result, window, cx)
@@ -1268,7 +1269,7 @@ impl LooseleafApp {
         // view. Input values were already reduced to placeholders above, so no
         // entered value can leak into the refusal or transcript.
         preflight_turn_entry(&user_entry, store.conversation_limits(), "action")?;
-        let existing = ws.convs.clone();
+        let existing = ws.agent.convs.clone();
         let base_name = action_chat_base(&action.name, build);
         let name = unique_conversation_name(&base_name, &existing);
         if let Err(err) = self.flush_pending(cx) {
@@ -1324,7 +1325,7 @@ impl LooseleafApp {
             // Incremental summary update: never re-parse every other chat file
             // just because a new dedicated chat was created (a corrupt sibling
             // must not block or stale this transition).
-            ws.activate_conversation(conversation);
+            ws.agent.activate_conversation(conversation);
         }
         // Drop the action panel/guard before switching to the new chat. Its
         // entity owns background preparation work that is no longer needed.

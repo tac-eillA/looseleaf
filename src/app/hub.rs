@@ -666,12 +666,12 @@ impl LooseleafApp {
             navigation_row(label, glyph, label, detail.to_owned(), UiIcon::ChevronRight)
                 .on_click(cx.listener(move |app, _, w, cx| app.run_hub_action(action, w, cx)))
         };
-        let model = if self.model.id.trim().is_empty() {
+        let model = if self.models.model.id.trim().is_empty() {
             "Choose a provider and default model.".to_owned()
         } else {
             chrome::model_description(
-                source_title(&self.model.source),
-                &model_display_label(&self.model),
+                source_title(&self.models.model.source),
+                &model_display_label(&self.models.model),
             )
         };
         let work = if self.workspace.active().is_some() {

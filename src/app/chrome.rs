@@ -602,10 +602,10 @@ impl LooseleafApp {
     }
 
     fn model_chip_context(&self) -> (&'static str, &crate::agent::Model) {
-        if let Some(run) = &self.run {
+        if let Some(run) = self.active_run() {
             ("Running", &run.model)
         } else {
-            ("Picker default", &self.model)
+            ("Picker default", &self.models.model)
         }
     }
 
@@ -617,7 +617,7 @@ impl LooseleafApp {
         let chevron = 13.;
         let (context, active) = self.model_chip_context();
         let model = if active.id.trim().is_empty() {
-            if self.model_discovering {
+            if self.models.discovery.pending() {
                 "Finding models…"
             } else {
                 "Choose model"
@@ -662,7 +662,7 @@ impl LooseleafApp {
                 .child(icon(
                     UiIcon::Model,
                     glyph,
-                    col(if self.model_attention {
+                    col(if self.models.attention {
                         d::WARNING
                     } else {
                         d::SECONDARY
@@ -968,7 +968,7 @@ impl LooseleafApp {
 
     /// Reserve space for activity and errors only while they need attention.
     pub(super) fn render_status_strip(&self) -> Option<AnyElement> {
-        let (tint, text) = if let Some(run) = self.run.as_ref() {
+        let (tint, text) = if let Some(run) = self.active_run() {
             (d::ACCENT, run.pending_label())
         } else {
             (d::DANGER, self.document.error()?.to_owned())

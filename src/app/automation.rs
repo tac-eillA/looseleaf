@@ -201,6 +201,7 @@ impl LooseleafApp {
                 return;
             }
         };
+        let id = job.id;
         a.job = Some(job);
         a.message = "Starting…".into();
         a.tray = Some(tray::Tray::start());
@@ -210,7 +211,7 @@ impl LooseleafApp {
                     .timer(Duration::from_millis(150))
                     .await;
                 if !weak
-                    .update_in(cx, |app, w, cx| app.pump_automation(w, cx))
+                    .update_in(cx, |app, w, cx| app.pump_automation(id, w, cx))
                     .unwrap_or(false)
                 {
                     break;
@@ -219,9 +220,14 @@ impl LooseleafApp {
         }));
     }
 
-    fn pump_automation(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn pump_automation(
+        &mut self,
+        id: crate::lifecycle::RunId,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let a = &mut self.automation;
-        let Some(job) = a.job.as_ref() else {
+        let Some(job) = a.job.as_ref().filter(|job| job.id == id) else {
             return false;
         };
         let mut show = false;
@@ -234,19 +240,31 @@ impl LooseleafApp {
             }
             cx.notify();
         }
-        let done = job.finished();
+        let terminal = job.terminal();
         if let Some(progress) = job.progress() {
             a.message = progress.message;
             a.output = progress.output;
             cx.notify();
         }
-        if done {
+        if let Some(outcome) = terminal {
             a.job = None;
             a.tray = None;
-            self.activity.record(
-                BannerKind::Info,
-                "Automation stopped. Open Automation to see the result.",
-            );
+            let (kind, message) = match outcome {
+                Terminal::Completed => (BannerKind::Success, "Automation completed."),
+                Terminal::Failed => (
+                    BannerKind::Error,
+                    "Automation failed. Open Automation to check the result.",
+                ),
+                Terminal::Expired => (
+                    BannerKind::Info,
+                    "Automation expired. Review access before restarting.",
+                ),
+                _ => (
+                    BannerKind::Info,
+                    "Automation stopped. Open Automation to see the result.",
+                ),
+            };
+            self.activity.record(kind, message);
             cx.notify();
         }
         if show {
@@ -256,7 +274,7 @@ impl LooseleafApp {
                 self.open_hub(Hub::Automation, w, cx);
             }
         }
-        !done
+        terminal.is_none()
     }
 
     pub(super) fn automation_key(

@@ -5,6 +5,9 @@
 //! UI. Panel rendering lives in sibling modules under `src/app/`.
 
 mod actions;
+mod agent_session;
+use crate::lifecycle::{RunId, Terminal};
+use agent_session::ConversationJobs;
 mod automation;
 mod canvas_ops;
 mod canvases;
@@ -312,17 +315,8 @@ pub struct LooseleafApp {
     store_error: Option<String>,
     guidance: Option<String>,
 
-    model: Model,
-    local: LocalConfig,
-    /// Pi model discovery is running in the background on first launch.
-    model_discovering: bool,
-    /// Cancellation handle for the active startup discovery probe.
-    model_discovery_cancel: Option<agent::CancellationHandle>,
-    /// Monotonic startup-discovery sequence; stale completions are ignored.
-    model_discovery_seq: u64,
-    /// No usable model is selected; the model chip glows for attention.
-    model_attention: bool,
-
+    models: crate::model_registry::ModelRegistry,
+    chat_jobs: ConversationJobs,
     workspace: WorkspaceSession,
     /// Vertical canvas rail entity for the active workspace book.
     rail: Option<Entity<Rail>>,
@@ -341,14 +335,6 @@ pub struct LooseleafApp {
     focus_rail_toggle: FocusHandle,
     /// Scroll position for the workspace menu's bounded recent list.
     workspace_menu_scroll: ScrollHandle,
-    /// Monotonic token for guarded background conversation appends.
-    chat_write_seq: u64,
-    /// The single in-flight background conversation append, if any.
-    chat_write: Option<ChatWriteFlight>,
-    /// Monotonic token for guarded new/switch/delete chat navigation.
-    chat_nav_seq: u64,
-    /// The single in-flight background chat navigation, if any.
-    chat_nav_pending: Option<ChatNavPending>,
     /// Monotonic token for guarded background workspace-memory saves.
     memory_save_seq: u64,
     /// The single in-flight background workspace-memory save, if any.
@@ -356,8 +342,6 @@ pub struct LooseleafApp {
     /// Unsaved memory drafts from failed background saves, bound per workspace
     /// so recovery never leaks to another workspace or clobbers a newer save.
     failed_memory_drafts: FailedMemoryDrafts,
-    /// Unsent composer text remembered per workspace while switching.
-    composer_drafts: HashMap<PathBuf, String>,
     view: MainView,
     return_tab: Tab,
     picker: Option<Entity<Picker>>,
@@ -416,10 +400,7 @@ pub struct LooseleafApp {
     /// Transcript entry indices whose long detail (compiled graph brief) is open.
     expanded: HashSet<usize>,
 
-    run: Option<ActiveRun>,
-    run_counter: u64,
     run_task: Option<Task<()>>,
-
     modal: Option<Modal>,
     /// Keeps the build-instructions input subscription alive while its dialog
     /// is open so the live prompt preview refreshes as the user types.
@@ -531,15 +512,14 @@ impl LooseleafApp {
             store: None,
             store_error: None,
             guidance: None,
-            model: persist::first_launch_model(),
-            local: LocalConfig {
-                base_url: crate::store::DEFAULT_BASE_URL.to_string(),
-                key_env: String::new(),
-            },
-            model_discovering: false,
-            model_discovery_cancel: None,
-            model_discovery_seq: 0,
-            model_attention: false,
+            models: crate::model_registry::ModelRegistry::new(
+                persist::first_launch_model(),
+                LocalConfig {
+                    base_url: crate::store::DEFAULT_BASE_URL.to_string(),
+                    key_env: String::new(),
+                },
+            ),
+            chat_jobs: ConversationJobs::default(),
             workspace: WorkspaceSession::default(),
             rail: None,
             rail_sub: None,
@@ -553,14 +533,9 @@ impl LooseleafApp {
             narrow_rail_open: false,
             focus_rail_toggle: cx.focus_handle().tab_stop(true),
             workspace_menu_scroll: ScrollHandle::new(),
-            chat_write_seq: 0,
-            chat_write: None,
-            chat_nav_seq: 0,
-            chat_nav_pending: None,
             memory_save_seq: 0,
             memory_save: None,
             failed_memory_drafts: FailedMemoryDrafts::default(),
-            composer_drafts: HashMap::new(),
 
             view: MainView::Tab(Tab::Graph),
             return_tab: Tab::Graph,
@@ -596,8 +571,6 @@ impl LooseleafApp {
             prompt_focused: false,
             chat_render: chat::ChatRenderState::new(),
             expanded: HashSet::new(),
-            run: None,
-            run_counter: 0,
             run_task: None,
             modal: None,
             modal_sub: None,
@@ -872,12 +845,13 @@ impl LooseleafApp {
         cx: &mut Context<Self>,
     ) {
         self.guidance = settings.guidance.clone();
-        self.local = persist::local_from_settings(settings);
 
         let persisted_model = persist::model_from_settings(settings);
         let has_model = persisted_model.is_some();
-        self.model = persisted_model.unwrap_or_else(persist::first_launch_model);
-        self.model_attention = false;
+        self.models.select(
+            persisted_model.unwrap_or_else(persist::first_launch_model),
+            persist::local_from_settings(settings),
+        );
 
         if let Some(store) = self.store.clone() {
             self.recents = persist::load_recents(&store);
@@ -992,35 +966,12 @@ impl LooseleafApp {
 
     // -- Model selection ---------------------------------------------------
 
-    fn cancel_model_discovery(&mut self) {
-        self.model_discovery_seq = self.model_discovery_seq.wrapping_add(1);
-        if let Some(cancel) = self.model_discovery_cancel.take() {
-            cancel.cancel();
-        }
-        self.model_discovering = false;
-    }
-
     fn start_model_discovery(&mut self, cx: &mut Context<Self>) {
-        if self.model_discovering {
+        let Some(probe) = self.models.startup_probe() else {
             return;
-        }
-        self.cancel_model_discovery();
-        self.model_discovering = true;
-        let seq = self.model_discovery_seq;
-        let cancel = agent::CancellationHandle::new();
-        self.model_discovery_cancel = Some(cancel.clone());
-        let source = Source::Pi;
-        let local = self.local.clone();
+        };
         cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    if agent::cli_available(source) {
-                        agent::discover_cancellable(source, &local, &cancel)
-                    } else {
-                        Ok(Vec::new())
-                    }
-                })
-                .await;
+            let (seq, result) = cx.background_spawn(async move { probe() }).await;
             let _ = weak.update(cx, |app, cx| app.finish_model_discovery(seq, result, cx));
         })
         .detach();
@@ -1033,42 +984,20 @@ impl LooseleafApp {
         result: anyhow::Result<Vec<Model>>,
         cx: &mut Context<Self>,
     ) {
-        if seq != self.model_discovery_seq {
-            return;
-        }
-        let cancel = self.model_discovery_cancel.take();
-        self.model_discovering = false;
-        if cancel.as_ref().is_some_and(|cancel| cancel.is_cancelled()) {
-            cx.notify();
-            return;
-        }
-        // A selection made while discovery was running always wins.
-        if !self.model.id.trim().is_empty() {
-            self.model_attention = false;
-            cx.notify();
-            return;
-        }
-        match result {
-            Ok(models) if !models.is_empty() => {
-                self.model = models[0].clone();
-                self.model_attention = false;
+        match self.models.finish(seq, result) {
+            Ok(true) => {
                 if let Err(err) = self.persist_prefs(cx) {
                     self.error(
                         format!(
                             "Using {} for now, but the choice couldn't be saved: {err:#}",
-                            model_display_label(&self.model)
+                            model_display_label(&self.models.model)
                         ),
                         cx,
                     );
                 }
             }
-            Ok(_) => {
-                self.model_attention = true;
-                // An offline installation needs no provider. The model chip
-                // and diagnostics already offer setup when the user wants it.
-            }
+            Ok(false) => {}
             Err(err) => {
-                self.model_attention = true;
                 self.error(
                     format!("Couldn't discover Pi models: {err:#}. Open More to choose a model."),
                     cx,
@@ -1086,8 +1015,8 @@ impl LooseleafApp {
         let workspace = self.workspace.active().map(|ws| ws.path.as_path());
         persist::save_preferences(
             store,
-            &self.model,
-            &self.local,
+            &self.models.model,
+            &self.models.local,
             workspace,
             self.guidance.as_deref(),
         )
@@ -1167,9 +1096,9 @@ impl LooseleafApp {
         }
         // The picker performs its own cancellable discovery; abort any
         // still-running startup probe so it cannot linger as a second helper.
-        self.cancel_model_discovery();
-        let current = self.model.clone();
-        let local = self.local.clone();
+        self.models.discovery.cancel();
+        let current = self.models.model.clone();
+        let local = self.models.local.clone();
         let picker = cx.new(|cx| Picker::new(current, local, window, cx));
         let sub = cx.subscribe(&picker, |this, _picker, event: &PickerEvent, cx| {
             this.on_picker_event(event, cx);
@@ -1187,14 +1116,11 @@ impl LooseleafApp {
                 let selection_entity = self.selection.clone();
                 let resume_action = self.action_after_picker.take();
                 self.selection_after_picker = false;
-                self.model = model.clone();
-                self.local = local.clone();
-                self.model_attention = false;
-                self.cancel_model_discovery();
+                self.models.select(model.clone(), local.clone());
                 self.close_picker(cx);
                 self.persist_prefs_best_effort(cx);
                 self.success(
-                    format!("Model set to {}", model_display_label(&self.model)),
+                    format!("Model set to {}", model_display_label(&self.models.model)),
                     cx,
                 );
                 let (model, local) = self.routed(crate::routing::Role::Proposal);
@@ -1424,7 +1350,7 @@ impl LooseleafApp {
 
     fn dictate_chat_target(&self) -> Option<(PathBuf, ConversationId)> {
         let workspace = self.workspace.active()?;
-        Some((workspace.path.clone(), workspace.active_conv?))
+        Some((workspace.path.clone(), workspace.agent.active_conv?))
     }
 
     fn on_dictate_event(
@@ -1456,7 +1382,7 @@ impl LooseleafApp {
                         || app.dictate_base.as_ref() != Some(app.editor.read(cx).graph())
                         || (draft.is_some()
                             && (chat.is_none()
-                                || app.chat_nav_pending.is_some()
+                                || app.chat_jobs.chat_nav_pending.is_some()
                                 || app.dictate_chat_target() != chat))
                     {
                         panel.update(cx, |panel, cx| {
@@ -1932,7 +1858,7 @@ impl LooseleafApp {
     // -- Navigation --------------------------------------------------------
 
     fn is_running(&self) -> bool {
-        self.run.is_some()
+        self.active_run().is_some()
     }
 
     /// Move keyboard focus somewhere sensible for the current view. Callers
@@ -2306,6 +2232,10 @@ impl LooseleafApp {
         }
     }
 
+    fn active_run(&self) -> Option<&ActiveRun> {
+        self.workspace.active()?.agent.run.as_ref()
+    }
+
     // -- Run engine --------------------------------------------------------
 
     /// Launch an agent request and start draining its events without blocking
@@ -2326,36 +2256,23 @@ impl LooseleafApp {
             .as_ref()
             .map(Store::conversation_limits)
             .unwrap_or_default();
-        let Some((storage_budget_bytes, storage_cost_bytes)) =
-            turn_storage_budget(&user_entry, limits)
-        else {
-            return Err(turn_entry_storage_refusal(limits, "message"));
-        };
-        let workspace = request.workspace.clone();
+        let ws = self.workspace.active_mut().ok_or("No workspace is open.")?;
+        if ws.path != request.workspace {
+            return Err("The workspace changed before dispatch.".into());
+        }
+        let id = ws.agent.dispatch(
+            agent_session::Turn {
+                request,
+                conversation,
+                user_entry,
+                mode,
+                graph_build,
+                action,
+            },
+            limits,
+            self.git_review.history.clone(),
+        )?;
         self.workspace_menu_open = false;
-        self.run_counter = self.run_counter.wrapping_add(1);
-        let id = self.run_counter;
-        let model = request.model.clone();
-        let run = agent::start_supervised(request, self.git_review.history.clone());
-        self.run = Some(ActiveRun {
-            id,
-            run,
-            model,
-            workspace,
-            conversation,
-            user_entry,
-            segments: Vec::new(),
-            mode,
-            graph_build,
-            action,
-            started: Instant::now(),
-            last_tick_secs: 0,
-            activity: String::new(),
-            cancelled: false,
-            storage_cost_bytes,
-            storage_budget_bytes,
-            storage_stopped: false,
-        });
         let task = cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor()
@@ -2376,23 +2293,17 @@ impl LooseleafApp {
     }
 
     /// Drain currently available events. Returns `false` once the run ended.
-    fn pump_run(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
-        let Some(run) = self.run.as_mut() else {
+    fn pump_run(&mut self, id: RunId, cx: &mut Context<Self>) -> bool {
+        let Some(LiveDrainResult {
+            changed,
+            finished,
+            storage_limited,
+            ..
+        }) = self.workspace.active_mut().and_then(|ws| ws.agent.pump(id))
+        else {
             return false;
         };
-        if run.id != id {
-            return false;
-        }
-        let drain = run.drain_events(RUN_PUMP_MAX_EVENTS, RUN_PUMP_MAX_BYTES);
-        let mut changed = drain.changed;
-        let finished = drain.finished;
-        let disconnected_without_done = drain.disconnected_without_done;
-        let storage_limited = drain.storage_limited;
-
         if storage_limited {
-            run.storage_stopped = true;
-            run.run.cancel();
-            run.activity = "Storage limit reached".to_string();
             if self.finalize_run(cx) {
                 self.info(
                     "Stopped early because this chat reached its storage limit. The partial reply is preserved, will be saved, and the rest of the reply was not received.",
@@ -2400,21 +2311,6 @@ impl LooseleafApp {
                 );
             }
             return false;
-        }
-
-        if disconnected_without_done && !run.cancelled {
-            run.segments.push(LiveSegment::Error(
-                "The agent stopped unexpectedly before reporting completion.".to_string(),
-            ));
-            changed = true;
-        }
-
-        // Keep the elapsed readout (and its animation) moving even while the
-        // backend is silent, without repainting on every poll tick.
-        let elapsed = run.elapsed_secs();
-        if elapsed != run.last_tick_secs {
-            run.last_tick_secs = elapsed;
-            changed = true;
         }
 
         if changed {
@@ -2440,19 +2336,13 @@ impl LooseleafApp {
     /// accepted background write reports a later disk failure via banner while
     /// keeping the pending tail retryable.
     fn finalize_run(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(run) = self.run.take() else {
+        let Some((run, terminal)) = self.workspace.active_mut().and_then(|ws| ws.agent.settle())
+        else {
             return true;
         };
         self.run_task = None;
-        let stopped = run.cancelled;
-        if run.mode == ComposerMode::Build
-            && !stopped
-            && !run.storage_stopped
-            && !run
-                .segments
-                .iter()
-                .any(|s| matches!(s, LiveSegment::Error(_)))
-        {
+        let stopped = terminal == Terminal::Cancelled;
+        if run.mode == ComposerMode::Build && terminal == Terminal::Completed {
             self.info(
                 "Build finished. Open Tasks → Git and checkpoints to review files.",
                 cx,
@@ -2484,14 +2374,15 @@ impl LooseleafApp {
             return 0;
         };
         let mut count = ws
+            .agent
             .conversation
             .as_ref()
             .map(|conversation| conversation.entries.len())
             .unwrap_or(0)
-            + ws.pending_for_active().len();
-        if let Some(run) = self.run.as_ref()
+            + ws.agent.pending_for_active().len();
+        if let Some(run) = self.active_run()
             && ws.path == run.workspace
-            && ws.active_conv == Some(run.conversation)
+            && ws.agent.active_conv == Some(run.conversation)
         {
             count += 1; // the user entry
             count += run
@@ -2508,15 +2399,10 @@ impl LooseleafApp {
     /// group is killed by `cancel()`; the drain is non-blocking and does not
     /// wait for the worker or issue a new request.
     fn stop_run(&mut self, cx: &mut Context<Self>) {
-        let Some(run) = self.run.as_mut() else {
+        let Some(drain) = self.workspace.active_mut().and_then(|ws| ws.agent.stop()) else {
             return;
         };
-        let drain = run.cancel_and_drain_queued();
         let storage_limited = drain.storage_limited;
-        if storage_limited {
-            run.storage_stopped = true;
-            run.activity = "Storage limit reached".to_string();
-        }
         if self.finalize_run(cx) {
             if storage_limited {
                 self.info(
@@ -2551,7 +2437,7 @@ impl LooseleafApp {
                 if let Some(ws) = self.workspace.active_mut()
                     && &ws.path == workspace
                 {
-                    ws.clear_pending_after_recovery(conversation);
+                    ws.agent.clear_pending_after_recovery(conversation);
                 }
                 let mut text = format!(
                     "This turn was too large for a chat's storage limit ({message}). A complete copy was saved to {recovery_path}; nothing was truncated, and the chat is no longer blocked by a retry."
@@ -2632,10 +2518,16 @@ impl LooseleafApp {
 
     /// Finish an accepted background append if it is still the current flight.
     fn finish_chat_write(&mut self, token: u64, result: AppendIoResult, cx: &mut Context<Self>) {
-        if self.chat_write.as_ref().map(|flight| flight.token) != Some(token) {
+        if self
+            .chat_jobs
+            .chat_write
+            .as_ref()
+            .map(|flight| flight.token)
+            != Some(token)
+        {
             return;
         }
-        let Some(flight) = self.chat_write.take() else {
+        let Some(flight) = self.chat_jobs.chat_write.take() else {
             return;
         };
         let _ =
@@ -2646,7 +2538,7 @@ impl LooseleafApp {
     /// the UI thread. Used at synchronous boundaries (send retry, switch,
     /// close, quit, delete/new) so those paths never start a duplicate write.
     fn settle_chat_write(&mut self, cx: &mut Context<Self>) {
-        let Some(flight) = self.chat_write.take() else {
+        let Some(flight) = self.chat_jobs.chat_write.take() else {
             return;
         };
         let outcome = {
@@ -2683,29 +2575,32 @@ impl LooseleafApp {
                 return Err("the workspace changed before the reply could be saved".to_string());
             }
             if ws
+                .agent
                 .pending_conv
                 .is_some_and(|pending| pending != conversation)
-                && !ws.pending_entries.is_empty()
+                && !ws.agent.pending_entries.is_empty()
             {
                 return Err("another chat still has unsaved entries".to_string());
             }
             let mut combined = Vec::new();
-            if ws.pending_conv == Some(conversation) {
-                combined.append(&mut ws.pending_entries);
+            if ws.agent.pending_conv == Some(conversation) {
+                combined.append(&mut ws.agent.pending_entries);
             }
             combined.extend(entries);
             if combined.is_empty() {
                 return Ok(());
             }
             let continuation_name = continuation_chat_name(
-                ws.conversation
+                ws.agent
+                    .conversation
                     .as_ref()
                     .filter(|current| current.id == conversation)
                     .map(|current| current.name.as_str())
                     .unwrap_or("Chat"),
-                &ws.convs,
+                &ws.agent.convs,
             );
-            ws.remember_pending_tail(conversation, combined.clone());
+            ws.agent
+                .remember_pending_tail(conversation, combined.clone());
             (combined, continuation_name)
         };
         let Some(store) = self.store.clone() else {
@@ -2715,14 +2610,9 @@ impl LooseleafApp {
         let outcome: AppendOutcomeCell = Arc::new((Mutex::new(None), Condvar::new()));
         let slot = outcome.clone();
         let ws_path = workspace.clone();
-        self.chat_write_seq = self.chat_write_seq.wrapping_add(1);
-        let token = self.chat_write_seq;
-        self.chat_write = Some(ChatWriteFlight {
-            token,
-            workspace: ws_path.clone(),
-            conversation,
-            outcome: outcome.clone(),
-        });
+        let token = self
+            .chat_jobs
+            .begin_write(ws_path.clone(), conversation, outcome);
         // Start the blocking store call immediately on the background executor
         // so a synchronous close/quit can always wait for its result even if
         // the foreground completion callback has not been polled yet.
@@ -2773,29 +2663,32 @@ impl LooseleafApp {
                 return Err("the workspace changed before the reply could be saved".to_string());
             }
             if ws
+                .agent
                 .pending_conv
                 .is_some_and(|pending| pending != conversation)
-                && !ws.pending_entries.is_empty()
+                && !ws.agent.pending_entries.is_empty()
             {
                 return Err("another chat still has unsaved entries".to_string());
             }
             let mut combined = Vec::new();
-            if ws.pending_conv == Some(conversation) {
-                combined.append(&mut ws.pending_entries);
+            if ws.agent.pending_conv == Some(conversation) {
+                combined.append(&mut ws.agent.pending_entries);
             }
             combined.extend(entries);
             if combined.is_empty() {
                 return Ok(());
             }
             let continuation_name = continuation_chat_name(
-                ws.conversation
+                ws.agent
+                    .conversation
                     .as_ref()
                     .filter(|current| current.id == conversation)
                     .map(|current| current.name.as_str())
                     .unwrap_or("Chat"),
-                &ws.convs,
+                &ws.agent.convs,
             );
-            ws.remember_pending_tail(conversation, combined.clone());
+            ws.agent
+                .remember_pending_tail(conversation, combined.clone());
             (combined, continuation_name)
         };
         let Some(store) = self.store.clone() else {
@@ -2818,10 +2711,10 @@ impl LooseleafApp {
     /// waiting for it (they can be retried in a moment); close/quit settles it
     /// explicitly with `settle_chat_write`.
     fn flush_pending(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if self.chat_nav_pending.is_some() {
+        if self.chat_jobs.chat_nav_pending.is_some() {
             return Err("a chat change is still in progress; try again in a moment".to_string());
         }
-        if self.chat_write.is_some() {
+        if self.chat_jobs.chat_write.is_some() {
             return Err(
                 "the previous reply is still being saved; try again in a moment".to_string(),
             );
@@ -2829,36 +2722,14 @@ impl LooseleafApp {
         let Some(ws) = self.workspace.active() else {
             return Ok(());
         };
-        let Some(conversation) = ws.pending_conv else {
+        let Some(conversation) = ws.agent.pending_conv else {
             return Ok(());
         };
-        if ws.pending_entries.is_empty() {
+        if ws.agent.pending_entries.is_empty() {
             return Ok(());
         }
         let workspace = ws.path.clone();
         self.append_entries(&workspace, conversation, Vec::new(), cx)
-    }
-
-    fn invalidate_chat_navigation(&mut self) {
-        self.chat_nav_seq = self.chat_nav_seq.wrapping_add(1);
-        self.chat_nav_pending = None;
-    }
-
-    fn begin_chat_navigation(
-        &mut self,
-        workspace: &std::path::Path,
-        kind: ChatNavKind,
-    ) -> (u64, ChatNavOutcomeCell) {
-        self.chat_nav_seq = self.chat_nav_seq.wrapping_add(1);
-        let seq = self.chat_nav_seq;
-        let outcome: ChatNavOutcomeCell = Arc::new((Mutex::new(None), Condvar::new()));
-        self.chat_nav_pending = Some(ChatNavPending {
-            seq,
-            workspace: workspace.to_path_buf(),
-            kind,
-            outcome: outcome.clone(),
-        });
-        (seq, outcome)
     }
 
     /// Wait for an in-flight memory save during close/quit and return its
@@ -2937,7 +2808,7 @@ impl LooseleafApp {
         self.modal_sub = None;
         self.close_rail_dialog_for_exit(cx);
         self.invalidate_build_preview();
-        self.cancel_model_discovery();
+        self.models.discovery.cancel();
 
         // Dropping Picker cancels its background model discovery task/child.
         if self.picker.is_some() || self.view == MainView::Picker {
@@ -2971,11 +2842,7 @@ impl LooseleafApp {
         // delivered events into its live tail; finalization (and its possible
         // blocking disk write) happens only after all cancellation signals
         // above and the bounded speech/proposal cancellation drain below.
-        if let Some(run) = self.run.as_mut() {
-            run.cancelled = true;
-            run.run.cancel();
-            run.cancel_and_drain_queued();
-        }
+        self.workspace.active_mut().and_then(|ws| ws.agent.stop());
 
         // Phase 2: cancel every tracked Dictate worker (including dismissed
         // panels' speech/proposal jobs) synchronously, then bounded-drain them
@@ -2990,12 +2857,13 @@ impl LooseleafApp {
         // Phase 3: persist finalized partial chat/build output, then flush
         // unsaved graph/memory/settings. Normal close failures return while
         // keeping pending tails and editor state intact for recovery.
-        if self.run.is_some() {
-            if let Some(run) = self.run.as_mut() {
-                // Fold any events delivered between the initial cancel and
-                // the bounded worker drain; still non-blocking.
-                run.cancel_and_drain_queued();
-            }
+        // Drain events delivered since cancellation before persisting once.
+        if self
+            .workspace
+            .active_mut()
+            .and_then(|ws| ws.agent.stop())
+            .is_some()
+        {
             self.finalize_run(cx);
         }
         self.run_task = None;
@@ -3394,12 +3262,6 @@ impl LooseleafApp {
                 None => self.render_graph_tab(window, cx).into_any_element(),
             },
         }
-    }
-}
-
-impl Drop for LooseleafApp {
-    fn drop(&mut self) {
-        self.cancel_model_discovery();
     }
 }
 

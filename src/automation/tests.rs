@@ -142,6 +142,15 @@ fn interrupted_records_cannot_resume_or_grant_access_and_writers_are_exclusive()
     assert!(record.is_none());
     assert!(Journal::open(path.clone()).is_err());
     let text = r#"{"steps":[{"delay_ms":123}]}"#;
+    journal.save(text, Status::Saved).unwrap();
+    drop(journal);
+    let (journal, saved) = Journal::open(path.clone()).unwrap();
+    let saved = saved.unwrap();
+    assert!(saved.status == Status::Saved);
+    assert_eq!(saved.text, text);
+    let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw.as_object().unwrap().len(), 2);
+    assert!(raw.get("text").is_some() && raw.get("status").is_some());
     journal.save(text, Status::Running).unwrap();
     drop(journal);
     let (journal, record) = Journal::open(path.clone()).unwrap();
@@ -233,7 +242,9 @@ fn job_persists_running_before_work_and_stop_interrupts_delay() {
     };
     wait(&|| status() == Some(Status::Running));
     job.stop();
+    job.stop();
     wait(&|| job.finished());
+    assert_eq!(job.terminal(), Some(Terminal::Cancelled));
     assert!(status() == Some(Status::Stopped));
     assert!(job.progress().unwrap().output.is_empty());
 }

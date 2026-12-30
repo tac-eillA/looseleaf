@@ -654,13 +654,8 @@ pub struct Picker {
     selected: Option<Model>,
     phase: Phase,
     error: Option<String>,
-    /// Monotonic request token; completions from older tokens are ignored.
-    request_id: u64,
-    /// Keeps the newest foreground waiter alive; replacing it cancels the old
-    /// waiter, and `request_id` guards against any result that still arrives.
+    discovery: crate::model_registry::Discovery,
     _task: Option<Task<()>>,
-    /// Owns cancellation of the active discovery probe/CLI child tree.
-    discovery_cancel: Option<agent::CancellationHandle>,
     list_scroll: ScrollHandle,
     source_scroll: ScrollHandle,
     source_focus: [FocusHandle; SOURCE_COUNT],
@@ -721,9 +716,9 @@ impl Picker {
             selected,
             phase: Phase::Idle,
             error: None,
-            request_id: 0,
+            discovery: Default::default(),
             _task: None,
-            discovery_cancel: None,
+
             list_scroll: ScrollHandle::new(),
             source_scroll: ScrollHandle::new(),
             source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -765,9 +760,7 @@ impl Picker {
     }
 
     fn cancel_discovery(&mut self) {
-        if let Some(cancel) = self.discovery_cancel.take() {
-            cancel.cancel();
-        }
+        self.discovery.cancel();
     }
 
     fn local_check(&self, cx: &App) -> LocalCheck {
@@ -815,7 +808,6 @@ impl Picker {
         }
         self.source = source;
         self.cancel_discovery();
-        self.request_id = self.request_id.wrapping_add(1);
         self._task = None;
         self.models.clear();
         self.error = None;
@@ -852,7 +844,6 @@ impl Picker {
         preserve_valid_local(&mut self.last_valid_local, &check);
         if self.source == Source::Local {
             self.cancel_discovery();
-            self.request_id = self.request_id.wrapping_add(1);
             self._task = None;
             self.models.clear();
             self.error = None;
@@ -868,9 +859,8 @@ impl Picker {
     /// picker owns its cancellation handle.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.cancel_discovery();
-        self.request_id = self.request_id.wrapping_add(1);
         self._task = None;
-        let request_id = self.request_id;
+
         let source = self.source;
 
         let check = self.local_check(cx);
@@ -899,8 +889,7 @@ impl Picker {
         self.phase = Phase::Loading;
         self.error = None;
 
-        let cancel = agent::CancellationHandle::new();
-        self.discovery_cancel = Some(cancel.clone());
+        let (request_id, cancel) = self.discovery.begin();
         let executor = cx.background_executor().clone();
         let task = cx.spawn(async move |this, cx| {
             let result = executor
@@ -922,19 +911,11 @@ impl Picker {
         cx: &mut Context<Self>,
     ) {
         // Ignore anything that is not the newest request for the active source.
-        if request_id != self.request_id || source != self.source {
+        if source != self.source || !self.discovery.accept(request_id) {
             return;
         }
-        if self
-            .discovery_cancel
-            .as_ref()
-            .is_some_and(|cancel| cancel.is_cancelled())
-        {
-            return;
-        }
-        self.discovery_cancel = None;
         // A Local request must also still match valid, unchanged endpoint
-        // settings. Input edits already bump `request_id`; this is a second
+        // settings. Input edits already cancel discovery; this is a second
         // guard in case a completion races with an edit notification.
         if source == Source::Local && self.local_check(cx).config().is_none() {
             self.phase = Phase::Idle;

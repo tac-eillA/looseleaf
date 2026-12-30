@@ -1697,7 +1697,7 @@ impl LooseleafApp {
         let memory = ws.memory.clone();
         let (model, local) = self.routed(crate::routing::Role::Build);
         if model.id.trim().is_empty() {
-            self.model_attention = true;
+            self.models.attention = true;
             self.info("Choose a model before building the graph.", cx);
             return;
         }
@@ -1859,7 +1859,7 @@ impl LooseleafApp {
             return;
         }
         if model.id.trim().is_empty() {
-            self.model_attention = true;
+            self.models.attention = true;
             self.info("Choose a model before building the graph.", cx);
             return;
         }
@@ -2096,7 +2096,7 @@ impl LooseleafApp {
             }
         };
         let ws_path = ws.path.clone();
-        let existing = ws.convs.clone();
+        let existing = ws.agent.convs.clone();
         // Preflight the exact persisted entry with the store's concrete
         // limits before any chat is created, any state is flushed, or the view
         // changes.
@@ -2194,7 +2194,7 @@ impl LooseleafApp {
             // Incremental summary update: avoid reparsing every other chat
             // file when creating a dedicated build chat, and never let a
             // corrupt sibling block the list refresh.
-            ws.activate_conversation(conversation);
+            ws.agent.activate_conversation(conversation);
         }
         self.composer_mode = ComposerMode::Ask;
         if self.picker.is_some() || self.picker_sub.is_some() {

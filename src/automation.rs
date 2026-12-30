@@ -6,6 +6,7 @@ pub mod tray;
 pub mod triggers;
 pub mod worker;
 
+use crate::lifecycle::{Lifecycle, RunId, Terminal};
 use crate::{disk, graph::Graph};
 use anyhow::{Context, Result, ensure};
 use flow::{Recipe, Review};
@@ -205,12 +206,15 @@ impl Pending {
         }
         let state = Arc::new(Control::default());
         let shared = state.clone();
+        let worker = state.lifecycle().worker();
+        let id = state.lifecycle().id;
         let shortcut = matches!(self.trigger(), Trigger::Shortcut);
         let manual = matches!(self.trigger(), Trigger::Manual);
         let label = self.trigger_label();
         let thread = std::thread::Builder::new()
             .name("automation".into())
             .spawn(move || {
+                let _worker = worker;
                 let result = self.serve(&journal, credentials, &shared);
                 let status = result.unwrap_or(Status::Failed);
                 let durable = journal.save(&self.text, status).is_ok();
@@ -226,8 +230,17 @@ impl Pending {
                         status.recovered().to_string()
                     };
                 });
+                let terminal = match status {
+                    Status::Completed if durable => Terminal::Completed,
+                    Status::Expired => Terminal::Expired,
+                    Status::Stopped => Terminal::Cancelled,
+                    _ => Terminal::Failed,
+                };
+                shared.lifecycle().finish(id, terminal);
+                drop(journal);
             })?;
         Ok(Job {
+            id,
             state,
             manual,
             shortcut,
@@ -339,12 +352,23 @@ impl Pending {
     }
 }
 
-#[derive(Default)]
 struct Control {
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
     paused: AtomicBool,
     fire: AtomicBool,
-    latest: Mutex<Progress>,
+    latest: Mutex<Lifecycle<Progress>>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        let run = Lifecycle::new(Progress::default());
+        Self {
+            stop: run.flag(),
+            latest: Mutex::new(run),
+            paused: AtomicBool::default(),
+            fire: AtomicBool::default(),
+        }
+    }
 }
 
 #[derive(Default, Clone)]
@@ -356,10 +380,16 @@ pub struct Progress {
 }
 
 impl Control {
+    fn lifecycle(&self) -> std::sync::MutexGuard<'_, Lifecycle<Progress>> {
+        self.latest.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn update(&self, f: impl FnOnce(&mut Progress)) {
-        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut latest);
-        latest.changed = true;
+        let mut run = self.lifecycle();
+        let id = run.id;
+        if let Some(latest) = run.current(id) {
+            f(latest);
+            latest.changed = true;
+        }
     }
     fn problem(&self, message: &str) {
         self.update(|r| r.problem = message.to_string());
@@ -367,6 +397,7 @@ impl Control {
 }
 
 pub struct Job {
+    pub(crate) id: RunId,
     state: Arc<Control>,
     pub manual: bool,
     pub shortcut: bool,
@@ -390,13 +421,22 @@ impl Job {
         }
     }
     pub fn stop(&self) {
-        self.state.stop.store(true, Ordering::Release);
+        self.state.lifecycle().cancel();
     }
     pub fn finished(&self) -> bool {
         self.thread.is_finished()
     }
+    pub fn terminal(&self) -> Option<Terminal> {
+        // A panicking worker cannot publish its final progress.
+        self.finished().then(|| {
+            self.state
+                .lifecycle()
+                .terminal()
+                .unwrap_or(Terminal::Failed)
+        })
+    }
     pub fn progress(&self) -> Option<Progress> {
-        let mut latest = self.state.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let latest = &mut self.state.lifecycle().progress;
         if !latest.changed {
             return None;
         }

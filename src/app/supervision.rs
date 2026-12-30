@@ -42,7 +42,7 @@ impl LooseleafApp {
     pub(super) fn supervision_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let summaries = monitor::recent();
         let mut body = div().flex().flex_col().gap(px(12.)).w_full();
-        if let Some(run) = &self.run {
+        if let Some(run) = self.active_run() {
             let label = if run.graph_build {
                 "Graph build"
             } else if run.action.is_some() {

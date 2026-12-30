@@ -2,8 +2,8 @@
 //! text through ordinary graph edits; never serialize runtime results.
 mod debug;
 
+use crate::lifecycle::{Lifecycle, RunId, Terminal, Worker};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::execution::{self, Outcome, Report, Scope};
 use crate::graph::{Blueprint, Node};
@@ -12,7 +12,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct CanvasRun {
-    job: Option<Arc<AtomicBool>>,
+    job: Option<Lifecycle<&'static str>>,
     debug: debug::Debugger,
     variables: BTreeMap<String, String>,
     report: Option<Report>,
@@ -82,9 +82,25 @@ impl PinPreviews {
 }
 
 impl CanvasRun {
+    fn begin(&mut self, progress: &'static str) -> (RunId, Worker) {
+        let job = Lifecycle::new(progress);
+        let work = (job.id, job.worker());
+        self.job = Some(job);
+        work
+    }
+
+    fn finish(&mut self, id: RunId, result: Terminal) -> bool {
+        let Some(outcome) = self.job.as_mut().and_then(|job| job.finish(id, result)) else {
+            return false;
+        };
+        self.job = None;
+        outcome != Terminal::Cancelled
+    }
+
     pub(super) fn clear(&mut self) {
-        if let Some(cancel) = self.job.take() {
-            cancel.store(true, Ordering::Release);
+        if let Some(mut job) = self.job.take() {
+            job.cancel();
+            job.finish(job.id, Terminal::Cancelled);
         }
         self.debug.test_result = None;
         self.debug.feedback = None;
@@ -282,9 +298,7 @@ impl Editor {
         self.cancel_wiring(cx);
         self.history.break_coalescing();
         let graph = self.graph.clone();
-        let token = Arc::new(AtomicBool::new(false));
-        self.run.job = Some(token.clone());
-        let cancel = token.clone();
+        let (token, cancel) = self.run.begin("Stop execution");
         let initial_selection = self.selection;
         cx.spawn_in(window, async move |weak, cx| {
             let result = cx
@@ -296,15 +310,15 @@ impl Editor {
                 })
                 .await;
             let _ = weak.update_in(cx, |this, window, cx| {
-                if !this
-                    .run
-                    .job
-                    .as_ref()
-                    .is_some_and(|active| Arc::ptr_eq(&token, active))
-                {
+                let terminal = match &result {
+                    Err(_) => Terminal::Failed,
+                    Ok((report, _)) if report.first_failure.is_some() => Terminal::Failed,
+                    Ok((report, _)) if report.paused_at().is_some() => Terminal::Paused,
+                    Ok(_) => Terminal::Completed,
+                };
+                if !this.run.finish(token, terminal) {
                     return;
                 }
-                this.run.job = None;
                 match result {
                     Err(error) => cx.emit(EditorEvent::Message(format!("Run stopped: {error}"))),
                     Ok((report, previews)) => {
@@ -393,7 +407,7 @@ impl Editor {
             .hover(|s| s.bg(rgb(d::HOVER)))
             .focus(focus_style)
             .tooltip(tip(if busy {
-                "Stop execution"
+                self.run.job.as_ref().unwrap().progress
             } else if paused {
                 "Continue the paused workflow"
             } else if online {
@@ -588,5 +602,24 @@ impl Editor {
             rows = rows.child(self.debug_panel(node.id, cx));
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::prelude::v1::test;
+    #[test]
+    fn stale_fixture_completion_cannot_clear_replacement_canvas_run() {
+        let mut canvas = CanvasRun::default();
+        let (old, worker) = canvas.begin("Stop test");
+        canvas.clear();
+        let (new, current) = canvas.begin("Stop execution");
+        assert!(worker.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!canvas.finish(old, Terminal::Completed));
+        assert!(canvas.busy());
+        assert!(!current.load(std::sync::atomic::Ordering::Acquire));
+        assert!(canvas.finish(new, Terminal::Paused));
+        assert!(!canvas.finish(new, Terminal::Completed));
     }
 }

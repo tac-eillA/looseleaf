@@ -576,9 +576,7 @@ impl Editor {
         }
         self.run.debug.feedback = None;
         self.run.debug.test_result = None;
-        let token = Arc::new(AtomicBool::new(false));
-        self.run.job = Some(token.clone());
-        let cancel = token.clone();
+        let (token, cancel) = self.run.begin("Stop test");
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
             let (pass, message) = cx
@@ -592,13 +590,14 @@ impl Editor {
                 })
                 .await;
             let _ = weak.update_in(cx, |this, _, cx| {
-                if this
-                    .run
-                    .job
-                    .as_ref()
-                    .is_some_and(|active| Arc::ptr_eq(active, &token))
-                {
-                    this.run.job = None;
+                if this.run.finish(
+                    token,
+                    if pass {
+                        Terminal::Completed
+                    } else {
+                        Terminal::Failed
+                    },
+                ) {
                     this.run.debug.test_result = Some((id, pass, message));
                     cx.notify();
                 }
