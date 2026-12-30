@@ -68,8 +68,15 @@ Press **B** to draw, **V** to select, and **Space** to open the tool wheel.
 **Ctrl/Cmd+K** finds commands. Press **F1** and choose **Start tutorial**
 for a guided tour.
 
-To try the example above, open **+ → Library**, find **Daily reading plan**,
-and choose **Add to canvas**. **Fetch & run** loads both public feeds.
+![The tool wheel beside three connected notes for an island sound map](assets/tool-wheel.png)
+
+### Try the Daily reading plan
+
+Open **+ → Library** and choose **Add to canvas** next to **Daily reading plan**.
+
+![The Library showing the Daily reading plan and its Add to canvas button](assets/library.png)
+
+Choose **Fetch & run** to load stories from Hacker News and papers from arXiv.
 Change the minutes and run it again to fit your schedule.
 
 ## Work with an agent
