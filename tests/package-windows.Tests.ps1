@@ -270,6 +270,7 @@ function New-IsolatedModelFixturePackager {
     $fixturePath = Join-Path $scriptsDir "package-windows.ps1"
     [System.IO.File]::WriteAllText($fixturePath, $fixture, (New-Object System.Text.UTF8Encoding -ArgumentList $false))
     Copy-Item -LiteralPath (Join-Path (Join-Path $script:RepoRoot "packaging") "THIRD_PARTY_NOTICES.txt") -Destination (Join-Path $packagingDir "THIRD_PARTY_NOTICES.txt") -Force
+    Copy-Item -LiteralPath (Join-Path $script:RepoRoot "LICENSE") -Destination (Join-Path $Destination "LICENSE") -Force
     return $fixturePath
 }
 
@@ -384,7 +385,7 @@ try {
 
     $prefix = "looseleaf-1.2.3-windows-x64/"
     $expectedZip = @(
-        ($prefix + "looseleaf.exe"),
+        ($prefix + "LICENSE"), ($prefix + "looseleaf.exe"),
         ($prefix + "THIRD_PARTY_NOTICES.txt"),
         ($prefix + "whisper/whisper-cli.exe"),
         ($prefix + "whisper/whisper.dll"),
@@ -424,11 +425,12 @@ try {
     $zipNoWhisper = Join-Path $outNoWhisper "looseleaf-2.0.0-windows-x64.zip"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stageNoWhisper "whisper"))) "-BundleWhisper 0 omits whisper folder"
     $expectedNoWhisperZip = @(
+        "looseleaf-2.0.0-windows-x64/LICENSE",
         "looseleaf-2.0.0-windows-x64/looseleaf.exe",
         "looseleaf-2.0.0-windows-x64/THIRD_PARTY_NOTICES.txt"
     ) | Sort-Object
     $actualNoWhisperZip = @(Get-ZipEntryNames $zipNoWhisper)
-    Assert-Equal ($actualNoWhisperZip -join "|") ($expectedNoWhisperZip -join "|") "-BundleWhisper 0 zip contains only app and notices"
+    Assert-Equal ($actualNoWhisperZip -join "|") ($expectedNoWhisperZip -join "|") "-BundleWhisper 0 zip contains only app, license and notices"
 
     # -BundleWhisper 0 skips Whisper resolution/validation entirely, even when
     # -WhisperCli/-WhisperLibDir point at nonexistent paths.
@@ -595,7 +597,7 @@ try {
     }
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage "whisper"))) "successful replacement swaps in the new package folder"
     $replacedZip = @(Get-ZipEntryNames $zip)
-    Assert-Equal ($replacedZip -join "|") ((@(($prefix + "looseleaf.exe"), ($prefix + "THIRD_PARTY_NOTICES.txt")) | Sort-Object) -join "|") "successful replacement swaps in the new zip"
+    Assert-Equal ($replacedZip -join "|") ((@(($prefix + "LICENSE"), ($prefix + "looseleaf.exe"), ($prefix + "THIRD_PARTY_NOTICES.txt")) | Sort-Object) -join "|") "successful replacement swaps in the new zip"
     Assert-True (Test-NoTemporarySibling $outDir) "successful replacement removes old backups and temporary siblings"
 
     # Unsafe import names (path traversal) are rejected.

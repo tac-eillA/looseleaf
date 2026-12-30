@@ -250,6 +250,7 @@ jobs:
           test -f "$app/Contents/Info.plist"
           test -f "$app/Contents/PkgInfo"
           test -s "$app/Contents/Resources/looseleaf.icns"
+          cmp LICENSE "$app/Contents/Resources/LICENSE"
           test -f "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           test ! -e "$app/Contents/Helpers/whisper-cli"
           plutil -lint "$app/Contents/Info.plist"
@@ -295,7 +296,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $appDir -PathType Container)) { throw "missing packaged app dir: $appDir" }
             if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) { throw "missing packaged zip: $zipPath" }
 
-            $expectedFiles = @("looseleaf.exe", "third_party_notices.txt")
+            $expectedFiles = @("license", "looseleaf.exe", "third_party_notices.txt")
             $appFiles = @(Get-ChildItem -LiteralPath $appDir -Recurse -Force |
               Where-Object { -not $_.PSIsContainer } |
               ForEach-Object { $_.FullName.Substring($appDir.Length + 1).Replace('\', '/').ToLowerInvariant() } |
@@ -315,7 +316,7 @@ jobs:
             if (($zipFiles -join "|") -ne ($expectedFiles -join "|")) {
               throw ("unexpected zip contents: " + ($zipFiles -join ", "))
             }
-            foreach ($name in @("looseleaf.exe", "THIRD_PARTY_NOTICES.txt")) {
+            foreach ($name in @("LICENSE", "looseleaf.exe", "THIRD_PARTY_NOTICES.txt")) {
               $appHash = (Get-FileHash -LiteralPath (Join-Path $appDir $name) -Algorithm SHA256).Hash
               $zipHash = (Get-FileHash -LiteralPath (Join-Path $zipApp $name) -Algorithm SHA256).Hash
               if ($appHash -ne $zipHash) { throw "zip file differs from app dir: $name" }

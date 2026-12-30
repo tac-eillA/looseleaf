@@ -16,6 +16,7 @@ Remove Looseleaf's user-local desktop integration:
   DATADIR/applications/looseleaf.desktop
   DATADIR/icons/hicolor/scalable/apps/looseleaf.svg
   DATADIR/icons/hicolor/256x256/apps/looseleaf.png
+  PREFIX/share/doc/looseleaf/LICENSE
   PREFIX/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt
 
 Environment (use the same values as install-desktop.sh):
@@ -30,7 +31,7 @@ Examples:
   scripts/uninstall-desktop.sh
   DESTDIR="\$PWD/pkg" PREFIX=/usr scripts/uninstall-desktop.sh
 
-Only the five named files are removed. Empty launcher, icon and documentation
+Only the six named files are removed. Empty launcher, icon and documentation
 directories are pruned with rmdir; non-empty directories and unrelated files
 are untouched. No sudo is used.
 EOF
@@ -160,6 +161,7 @@ BIN_REL="${BIN_DIR#/}/looseleaf"
 SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/looseleaf.svg"
 PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/looseleaf.png"
 DESKTOP_REL="${DATA_DIR#/}/applications/looseleaf.desktop"
+LICENSE_REL="${PREFIX_DIR#/}/share/doc/looseleaf/LICENSE"
 NOTICES_REL="${PREFIX_DIR#/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 DOCS_REL="${PREFIX_DIR#/}/share/doc/looseleaf"
 
@@ -178,6 +180,7 @@ BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/looseleaf"
 SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/looseleaf.svg"
 PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/looseleaf.png"
 DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/looseleaf.desktop"
+LICENSE_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/LICENSE"
 NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 remove_file() {
@@ -210,6 +213,7 @@ if [ -n "$DESTDIR_ROOT" ]; then
   check_staged_parents "launcher" "$DESKTOP_REL"
   check_staged_parents "SVG icon" "$SVG_REL"
   check_staged_parents "PNG icon" "$PNG_REL"
+  check_staged_parents "license" "$LICENSE_REL"
   check_staged_parents "notices" "$NOTICES_REL"
   check_staged_path "applications directory" "${DATA_DIR#/}/applications"
   check_staged_path "SVG icon directory" "${DATA_DIR#/}/icons/hicolor/scalable/apps"
@@ -226,6 +230,7 @@ remove_file "$BIN_DEST"
 remove_file "$SVG_DEST"
 remove_file "$PNG_DEST"
 remove_file "$DESKTOP_DEST"
+remove_file "$LICENSE_DEST"
 remove_file "$NOTICES_DEST"
 
 # Prune only directories that are now empty; rmdir never removes other files.

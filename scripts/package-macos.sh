@@ -20,6 +20,7 @@ The bundle contains:
   Looseleaf.app/Contents/MacOS/looseleaf
   Looseleaf.app/Contents/Info.plist
   Looseleaf.app/Contents/Resources/looseleaf.icns
+  Looseleaf.app/Contents/Resources/LICENSE
   Looseleaf.app/Contents/Resources/THIRD_PARTY_NOTICES.txt
   Looseleaf.app/Contents/Helpers/whisper-cli   (when bundled)
   Looseleaf.app/Contents/Helpers/*.dylib       (when bundled)
@@ -128,11 +129,13 @@ done
 
 PLIST_SRC="$REPO_ROOT/packaging/macos/Info.plist"
 ENTITLEMENTS_SRC="$REPO_ROOT/packaging/macos/looseleaf.entitlements"
+LICENSE_SRC="$REPO_ROOT/LICENSE"
 NOTICES_SRC="$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt"
 GGML_NOTICE_SRC="$REPO_ROOT/packaging/macos/GGML_LICENSE.txt"
 PNG_SRC="$REPO_ROOT/assets/looseleaf.png"
 [ -f "$PLIST_SRC" ] || die "missing Info.plist template: $PLIST_SRC"
 [ -f "$ENTITLEMENTS_SRC" ] || die "missing entitlements file: $ENTITLEMENTS_SRC"
+[ -f "$LICENSE_SRC" ] || die "missing license file: $LICENSE_SRC"
 [ -f "$NOTICES_SRC" ] || die "missing notices file: $NOTICES_SRC"
 
 LOOSELEAF_ICNS=${LOOSELEAF_ICNS-${AERO_ICNS:-}}
@@ -311,6 +314,8 @@ ICONS
   [ -s "$RESOURCES/looseleaf.icns" ] || die "iconutil did not produce looseleaf.icns"
   chmod 0644 "$RESOURCES/looseleaf.icns"
 fi
+cp "$LICENSE_SRC" "$RESOURCES/LICENSE"
+chmod 0644 "$RESOURCES/LICENSE"
 cp "$NOTICES_SRC" "$RESOURCES/THIRD_PARTY_NOTICES.txt"
 chmod 0644 "$RESOURCES/THIRD_PARTY_NOTICES.txt"
 

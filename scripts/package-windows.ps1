@@ -8,6 +8,7 @@ Builds a portable folder from a release looseleaf.exe:
 
   dist\looseleaf-<version>-windows-<arch>\
     looseleaf.exe
+    LICENSE
     THIRD_PARTY_NOTICES.txt
     whisper\whisper-cli.exe   (when whisper-cli.exe is bundled)
     whisper\*.dll             (allowlisted ggml/whisper CPU runtime DLLs that
@@ -886,6 +887,10 @@ if (-not [string]::IsNullOrWhiteSpace($WhisperModel)) {
     }
 }
 
+$licensePath = Join-Path $RepoRoot "LICENSE"
+if (-not (Test-Path -LiteralPath $licensePath -PathType Leaf) -or (Test-IsReparsePoint $licensePath)) {
+    Fail ("missing or unsafe license file: " + $licensePath)
+}
 $notices = Join-Path (Join-Path $RepoRoot "packaging") "THIRD_PARTY_NOTICES.txt"
 if (-not (Test-Path -LiteralPath $notices -PathType Leaf)) {
     Fail ("missing notices file: " + $notices)
@@ -1012,6 +1017,9 @@ try {
     Copy-Item -LiteralPath $BinaryPath -Destination $dest -Force
     $dest = Assert-PathWithin -Root $tempStagePath -Path (Join-Path $tempStagePath "THIRD_PARTY_NOTICES.txt") -Label "notices"
     Copy-Item -LiteralPath $notices -Destination $dest -Force
+    $dest = Assert-PathWithin -Root $tempStagePath -Path (Join-Path $tempStagePath "LICENSE") -Label "license"
+    Copy-Item -LiteralPath $licensePath -Destination $dest -Force
+    $expectedRelativeFiles += "LICENSE"
     $expectedRelativeFiles += "looseleaf.exe"
     $expectedRelativeFiles += "THIRD_PARTY_NOTICES.txt"
 

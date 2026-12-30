@@ -1,10 +1,10 @@
 Looseleaf third-party notices
 =============================
 
-Looseleaf's own source and Cargo.toml do not assert a license; nothing in this file
-grants or imposes a license on Looseleaf or on your own project. These notices and
-license texts apply to third-party components linked into Looseleaf and to optional
-components that the packaging scripts may copy into a package.
+Looseleaf is licensed under the GNU General Public License, version 3 only
+(GPL-3.0-only). See the accompanying LICENSE file for the full terms.
+The notices below apply to third-party components and assets, including
+optional components bundled by the packaging scripts.
 
 gpui 0.2.2 (linked UI framework)
 --------------------------------

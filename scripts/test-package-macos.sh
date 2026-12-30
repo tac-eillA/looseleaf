@@ -383,6 +383,7 @@ make_model_fixture_packager() {
   cp "$PACKAGER" "$dest/scripts/package-macos.sh"
   cp "$REPO_ROOT/packaging/macos/Info.plist" "$dest/packaging/macos/Info.plist"
   cp "$REPO_ROOT/packaging/macos/looseleaf.entitlements" "$dest/packaging/macos/looseleaf.entitlements"
+  cp "$REPO_ROOT/LICENSE" "$dest/LICENSE"
   cp "$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt" "$dest/packaging/THIRD_PARTY_NOTICES.txt"
   awk -v bytes="$model_bytes" -v sha="$model_sha" '
     $0 == "MODEL_BYTES=574041195" {
@@ -432,8 +433,9 @@ assert_contains "$plist0" "<string>1.2.3</string>"
 [ ! -e "$dist0/Looseleaf.app/Contents/Helpers/whisper-cli" ] || fail "unbundled package unexpectedly contains whisper-cli"
 assert_contains "$case0.log" "whisper-cli not bundled"
 assert_not_contains "$SIGN_LOG" "whisper-cli"
+cmp "$REPO_ROOT/LICENSE" "$dist0/Looseleaf.app/Contents/Resources/LICENSE"
 notices0="$dist0/Looseleaf.app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
-assert_contains "$notices0" "Looseleaf's own source and Cargo.toml do not assert a license"
+assert_contains "$notices0" "GPL-3.0-only"
 assert_contains "$notices0" "gpui 0.2.2 (linked UI framework)"
 assert_contains "$notices0" "Copyright 2022 - 2025 Zed Industries, Inc."
 assert_contains "$notices0" "https://static.crates.io/crates/gpui/gpui-0.2.2.crate"

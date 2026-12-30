@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install Looseleaf's user-local desktop integration without privileged operations.
 # Owned files: the looseleaf binary, its two icons, its .desktop launcher, and its
-# third-party notices.
+# license and third-party notices.
 set -eu
 umask 022
 
@@ -16,6 +16,7 @@ Install Looseleaf into a user-local prefix (default: \$HOME/.local):
   DATADIR/applications/looseleaf.desktop
   DATADIR/icons/hicolor/scalable/apps/looseleaf.svg
   DATADIR/icons/hicolor/256x256/apps/looseleaf.png
+  PREFIX/share/doc/looseleaf/LICENSE
   PREFIX/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt
 
 BINARY is the built release executable. If omitted, LOOSELEAF_BIN is used, or the
@@ -131,6 +132,7 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 SVG_SRC="$REPO_ROOT/assets/looseleaf.svg"
 PNG_SRC="$REPO_ROOT/assets/looseleaf.png"
 DESKTOP_SRC="$REPO_ROOT/packaging/looseleaf.desktop"
+LICENSE_SRC="$REPO_ROOT/LICENSE"
 NOTICES_SRC="$REPO_ROOT/packaging/THIRD_PARTY_NOTICES.txt"
 
 BIN_SRC=${1:-${LOOSELEAF_BIN-${AERO_BIN:-}}}
@@ -183,6 +185,7 @@ BIN_REL="${BIN_DIR#/}/looseleaf"
 SVG_REL="${DATA_DIR#/}/icons/hicolor/scalable/apps/looseleaf.svg"
 PNG_REL="${DATA_DIR#/}/icons/hicolor/256x256/apps/looseleaf.png"
 DESKTOP_REL="${DATA_DIR#/}/applications/looseleaf.desktop"
+LICENSE_REL="${PREFIX_DIR#/}/share/doc/looseleaf/LICENSE"
 NOTICES_REL="${PREFIX_DIR#/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 # Preflight before touching any destination.
@@ -192,6 +195,7 @@ command -v install >/dev/null 2>&1 || die "the 'install' command is required"
 [ -f "$SVG_SRC" ] || die "missing icon source: $SVG_SRC"
 [ -f "$PNG_SRC" ] || die "missing icon source: $PNG_SRC"
 [ -f "$DESKTOP_SRC" ] || die "missing launcher source: $DESKTOP_SRC"
+[ -f "$LICENSE_SRC" ] || die "missing license source: $LICENSE_SRC"
 [ -f "$NOTICES_SRC" ] || die "missing notices source: $NOTICES_SRC"
 
 # Only an explicit installer request can opt in a default user binary. Never
@@ -226,6 +230,7 @@ if [ -n "$DESTDIR_CLEAN" ]; then
   check_staged_path "launcher destination" "$DESKTOP_REL"
   check_staged_path "SVG icon destination" "$SVG_REL"
   check_staged_path "PNG icon destination" "$PNG_REL"
+  check_staged_path "license destination" "$LICENSE_REL"
   check_staged_path "notices destination" "$NOTICES_REL"
 fi
 
@@ -233,6 +238,7 @@ BIN_DEST="${DESTDIR_ROOT}${BIN_DIR%/}/looseleaf"
 SVG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/scalable/apps/looseleaf.svg"
 PNG_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/icons/hicolor/256x256/apps/looseleaf.png"
 DESKTOP_DEST="${DESTDIR_ROOT}${DATA_DIR%/}/applications/looseleaf.desktop"
+LICENSE_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/LICENSE"
 NOTICES_DEST="${DESTDIR_ROOT}${PREFIX_DIR%/}/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 
 # Create only the directories owned by this integration.
@@ -251,6 +257,7 @@ fi
 install -m 0644 -- "$SVG_SRC" "$SVG_DEST"
 install -m 0644 -- "$PNG_SRC" "$PNG_DEST"
 install -m 0644 -- "$DESKTOP_SRC" "$DESKTOP_DEST"
+install -m 0644 -- "$LICENSE_SRC" "$LICENSE_DEST"
 install -m 0644 -- "$NOTICES_SRC" "$NOTICES_DEST"
 
 if [ "${LOOSELEAF_DESKTOP_UPDATES:-0}" = 1 ]; then
@@ -264,6 +271,7 @@ printf '  binary   %s -> %s\n' "$BIN_SRC" "$BIN_DEST"
 printf '  icon     %s\n' "$SVG_DEST"
 printf '  icon     %s\n' "$PNG_DEST"
 printf '  launcher %s\n' "$DESKTOP_DEST"
+printf '  license  %s\n' "$LICENSE_DEST"
 printf '  notices  %s\n' "$NOTICES_DEST"
 
 if [ -n "$DESTDIR_CLEAN" ]; then

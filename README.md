@@ -91,3 +91,11 @@ individually.
 Looseleaf saves your work locally. Use **Project tools** to back up your
 canvases. If you used Aero, Looseleaf opens your existing profile in place
 unless a separate Looseleaf profile already exists.
+
+## License
+
+Looseleaf is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`). It comes without warranty.
+
+Third-party code and assets retain their own licenses. See the
+[third-party notices](packaging/THIRD_PARTY_NOTICES.txt) for details.

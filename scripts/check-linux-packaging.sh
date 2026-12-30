@@ -78,6 +78,7 @@ assert_contains() {
 assert_notice_contents() {
   file=$1
   assert_file "$file"
+  assert_same "$REPO_ROOT/LICENSE" "$(dirname -- "$file")/LICENSE"
   assert_same "$NOTICES_SRC" "$file"
   assert_contains "$file" "Lucide and Feather icons (bundled gpui-component-assets SVGs and local variants)"
   assert_contains "$file" "assets/icons/looseleaf-keyboard.svg (keyboard)"
@@ -137,6 +138,7 @@ assert_absent "$stage/usr/bin/looseleaf"
 assert_absent "$stage/usr/share/applications/looseleaf.desktop"
 assert_absent "$stage/usr/share/icons/hicolor/scalable/apps/looseleaf.svg"
 assert_absent "$stage/usr/share/icons/hicolor/256x256/apps/looseleaf.png"
+assert_absent "$stage/usr/share/doc/looseleaf/LICENSE"
 assert_absent "$stage/usr/share/doc/looseleaf/THIRD_PARTY_NOTICES.txt"
 [ "$(cat -- "$stage/usr/bin/keep")" = "keep-bin" ] || fail "unrelated bin file changed"
 [ "$(cat -- "$stage/usr/share/applications/keep")" = "keep-desktop" ] || fail "unrelated desktop file changed"
