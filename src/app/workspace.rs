@@ -267,10 +267,9 @@ impl LooseleafApp {
     }
 
     /// Synchronous load-and-switch used at startup (before the window is interactive).
-    pub(super) fn open_workspace_internal(
+    pub(super) fn restore_workspace(
         &mut self,
         path: &Path,
-        from_startup: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -294,7 +293,7 @@ impl LooseleafApp {
         } else {
             (None, None)
         };
-        self.finish_open_workspace(bundle, from_startup, carried_draft, window, cx)?;
+        self.finish_open_workspace(bundle, true, carried_draft, window, cx)?;
         if let Some(notice) = notice {
             self.set_banner(BannerKind::Error, notice, cx);
         }
@@ -534,7 +533,7 @@ impl LooseleafApp {
     }
 
     fn check_workspace_open_allowed(&self, cx: &App) -> Result<(), String> {
-        if transition_blocked_by_active_run(self.is_running()) {
+        if self.is_running() {
             return Err(
                 "A reply is still running, so the workspace was not switched. Stop the reply, then choose the workspace again."
                     .to_string(),
@@ -585,18 +584,13 @@ impl LooseleafApp {
                 "The latest reply in the current chat couldn't be saved, so Looseleaf kept the current workspace open.\n\n{err}"
             ));
         }
-        if self.workspace.active().is_some() {
-            if let Err(message) = self.flush_graph(cx) {
-                return Err(format!(
-                    "The current workspace graph couldn't be autosaved, so Looseleaf kept it open.\n\n{message}"
-                ));
-            }
-        } else if let Err(message) = self.flush_graph(cx) {
-            // No workspace yet: make sure the local draft on disk is current so
-            // it can be carried into an empty workspace without losing edits.
-            return Err(format!(
-                "Your local draft couldn't be saved, so Looseleaf left everything as it was.\n\n{message}"
-            ));
+        if let Err(message) = self.flush_graph(cx) {
+            let reason = if self.workspace.active().is_some() {
+                "The current workspace graph couldn't be autosaved, so Looseleaf kept it open."
+            } else {
+                "Your local draft couldn't be saved, so Looseleaf left everything as it was."
+            };
+            return Err(format!("{reason}\n\n{message}"));
         }
         Ok(())
     }

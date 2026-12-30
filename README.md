@@ -41,6 +41,14 @@ Build Tools, the Windows 11 SDK, CMake, and NASM.
 
 </details>
 
+## Contributing
+
+See the [workspace guide](docs/workspace.md) for crate dependencies, save and
+run lifecycles, recovery and rollback. When adding an editor command, check
+[which graph changes invalidate a Build brief](docs/graph-projections.md).
+For persistence changes, repeat the [save benchmarks](docs/storage-benchmarks.md)
+using their disposable fixtures.
+
 ## Run the checks
 
 Run `sh scripts/check-local.sh` for the locked Rust checks, release build,

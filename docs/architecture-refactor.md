@@ -52,3 +52,19 @@ If changing storage, keep old profiles readable, use versioned migrations with r
 Review the combined diff against the base commit. Fix integration issues and remove obsolete duplicate paths. Update architecture and contributor documentation with ownership, dependency direction, save and run lifecycles, storage compatibility and rollback instructions. Run `sh scripts/check-local.sh`, workspace-wide locked checks and tests, and available packaging and native UI checks. Exercise a temporary workspace through edit, save, reopen, switch, execute and cancel.
 
 **Exit when** each earlier acceptance criterion has evidence or an explicit gap. Report commit range, tests, skipped platform checks, risks and recovery steps. Leave the branch ready for review. Publication and merging are separate decisions.
+
+## Regression coverage after integration
+
+Start with the [workspace guide](workspace.md) for the dependency map,
+ownership rules, rollback procedure and commands. The following checks
+exercise the phase boundaries against disposable data.
+
+| Phase | Evidence to inspect |
+| --- | --- |
+| 1 | `src/app/session.rs` tests cover newer edits during save, retry, exact Save As recovery, durable draft transfer and rejecting writes to the wrong canvas. |
+| 2 | `src/app/transition.rs` tests cover superseded loads including A → B → A, edits during load, active replies, close during save and external conflicts. Session tests check settlement after cancellation. |
+| 3 | The [projection audit](graph-projections.md) records one compilation for three previews. The graph tab and saved action tests compare fresh results and reject stale approvals. The native smoke runner saves and undoes visual edits. |
+| 4 | Runtime lifecycle and editor tests reject late results and exercise cancellation and shutdown. The smoke, debugger, automation and supervision runners cover read-only Ask, local Lua, inert recipes after restart and explicit Build approval. |
+| 5 | The locked workspace gate checks all targets, the headless dependency trees, desktop release build and member tests. The Linux packaging script uses a temporary prefix. The macOS script tests packaging logic with mocks. Real macOS and Windows artifacts require their platform jobs. |
+| 6 | The [storage report](storage-benchmarks.md) records the paired measurements. Domain tests validate image references and compact encoding. Storage tests cover interrupted edits with shared images, relocation, history recovery and rollback of invalid imports. |
+| 7 | The combined smoke flow checks saved canvases across restart, switch, execution and cancellation in one private workspace. See the workspace guide for the remaining desktop runners. |

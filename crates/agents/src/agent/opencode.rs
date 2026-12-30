@@ -5460,7 +5460,7 @@ printf 'opencode v2.5.0\\n'\n",
     /// (v2.5.0), driven only through an isolated cleared environment and an
     /// in-test loopback OpenAI-compatible mock. Run explicitly:
     ///
-    /// `LOOSELEAF_OPENCODE_E2E=1 cargo test --locked -j4 --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture`
+    /// `LOOSELEAF_OPENCODE_E2E=1 cargo test --locked -p looseleaf-agents -j4 --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture`
     #[cfg(unix)]
     mod real_cli_e2e {
         use super::super::*;

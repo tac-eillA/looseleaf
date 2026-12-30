@@ -513,12 +513,6 @@ pub fn transition_prompt_block(
     }
 }
 
-/// Applying an interactive workspace/graph/canvas transition must reject the
-/// transition while a reply run is active instead of silently dropping it.
-pub fn transition_blocked_by_active_run(running: bool) -> bool {
-    running
-}
-
 /// A guarded background chat-navigation operation. Completion handlers compare
 /// the captured token with the current one so a stale create/open/delete can
 /// never overwrite a newer workspace or selection.
@@ -1782,7 +1776,7 @@ mod tests {
     }
 
     #[test]
-    fn transition_guards_block_prompt_start_and_reject_run_dropping_application() {
+    fn transition_guards_block_prompt_start() {
         assert_eq!(
             transition_prompt_block(true, true),
             Some(TransitionPromptBlock::WorkspaceOrGraph)
@@ -1792,8 +1786,6 @@ mod tests {
             Some(TransitionPromptBlock::CanvasOp)
         );
         assert_eq!(transition_prompt_block(false, false), None);
-        assert!(transition_blocked_by_active_run(true));
-        assert!(!transition_blocked_by_active_run(false));
     }
 
     #[test]

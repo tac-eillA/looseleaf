@@ -860,7 +860,7 @@ impl LooseleafApp {
                 .map(|path| path.is_dir())
                 .unwrap_or(false);
             if exists {
-                if let Err(message) = self.open_workspace_internal(&last, true, window, cx) {
+                if let Err(message) = self.restore_workspace(&last, window, cx) {
                     self.show_message(
                         window,
                         "Couldn't reopen your last workspace",

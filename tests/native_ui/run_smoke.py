@@ -1637,6 +1637,38 @@ class SmokeRunner:
 
     # -- the regression flow -------------------------------------------------
 
+    def check_cancel_reply(self):
+        self.set_stage("cancel-reply")
+        self.key("ctrl+2")
+        self.type_text("Wait for cancellation")
+        self.key("ctrl+Return")
+
+        def waiting():
+            calls = [r for r in self.read_pi_log() if r["kind"] == "waiting"]
+            return len(calls) == 1, calls
+
+        request, = self.wait_for("live Ask request", waiting, 6)
+        argv = request["argv"]
+        self.check("--tools" in argv and argv[argv.index("--tools") + 1] == "read,grep,find,ls",
+                   "Ask lost its read-only tool list")
+        process = Path("/proc") / str(request["pid"])
+        self.check(process.exists(), "fixture exited before Stop")
+        self.click(1100, 807)  # Stop in the chat composer
+        self.wait_for("cancelled provider to exit", lambda: (not process.exists(), process), 6)
+
+        def stopped():
+            entries = [
+                (entry["kind"], entry["text"])
+                for path in (self.ws_dir / "conversations").glob("*.json")
+                for entry in self.read_json(path)["entries"]
+            ]
+            return entries == [
+                ("user", "Wait for cancellation"),
+                ("tool", "Stopped by user before a reply was produced."),
+            ], entries
+
+        self.wait_for("one saved cancellation", stopped, 6)
+
     def run(self, editor_only=False):
         self.set_stage("setup")
         self.build_fixture_env()
@@ -2166,8 +2198,13 @@ class SmokeRunner:
         self.click(*COORD["rail_canvas_first"], settle=0.5)
         self.check(self.read_json(self.graph_path) == appended, "library edit changed another canvas")
 
+        saved_second = self.read_json(second_graph_path)
+        self.check_cancel_reply()
         self.send_wm_delete(self.win)
         self.wait_app_exit(timeout=10.0)
+        self.check(self.read_json(self.graph_path) == appended
+                   and self.read_json(second_graph_path) == saved_second,
+                   "stopping a reply changed a saved canvas")
         self.check(
             self.read_json(self.canvases_path).get("active") == first_id,
             "final active first canvas was not persisted on clean exit",
@@ -2180,7 +2217,9 @@ class SmokeRunner:
             "expected exactly 1 proposal across the whole run, saw %d" % self.proposal_count(),
         )
         self.check(
-            all(record.get("kind") in ("version", "list_models", "proposal", "node") for record in final_records),
+            sum(r["kind"] == "waiting" for r in final_records) == 1
+            and all(r["kind"] in ("version", "list_models", "proposal", "node", "waiting")
+                    for r in final_records),
             "unexpected fake Pi invocation remained in the log: %r"
             % [record.get("kind") for record in final_records],
         )

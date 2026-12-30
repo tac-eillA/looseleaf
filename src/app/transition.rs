@@ -2,10 +2,7 @@
 //! editor stays interactive. Saving and carrying a draft are exclusive.
 //! Worker IDs here never confer write authority: only DocumentSession does.
 use super::workspace::WorkspaceBundle;
-use super::{
-    canvas_ops::CanvasOpGuard, session::AsyncGraphSaveStatus,
-    state::transition_blocked_by_active_run,
-};
+use super::{canvas_ops::CanvasOpGuard, session::AsyncGraphSaveStatus};
 use crate::graph::Graph;
 use std::path::PathBuf;
 
@@ -107,7 +104,7 @@ impl Coordinator {
     }
 
     fn check(origin: &Origin, current: &Origin, running: bool) -> Result<(), &'static str> {
-        if transition_blocked_by_active_run(running) {
+        if running {
             Err(RUNNING)
         } else if origin != current {
             Err(CHANGED)
@@ -143,7 +140,7 @@ impl Coordinator {
         if self.busy() {
             return Effect::Blocked("A document change is already in progress.");
         }
-        if transition_blocked_by_active_run(running) {
+        if running {
             return Effect::Blocked(RUNNING);
         }
         if needs_save {

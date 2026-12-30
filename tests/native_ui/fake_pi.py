@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import sys
+import time
 
 FAKE_VERSION = "looseleaf-fake-pi 0.0.1"
 
@@ -112,6 +113,12 @@ def main():
         return 0
 
     prompt = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    if prompt.endswith("Wait for cancellation"):
+        record.update(kind="waiting", pid=os.getpid())
+        append_log(os.environ["LOOSELEAF_FAKE_PI_LOG"], record)
+        time.sleep(60)  # The test must stop this process well before it exits.
+        return 1
+
     is_capture = (
         "Interpret the attached hand-drawn sketch" in prompt
         and "Do NOT use any tools" in prompt
