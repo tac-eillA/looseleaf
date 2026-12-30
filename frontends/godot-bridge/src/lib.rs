@@ -2,10 +2,14 @@
 //! Godot owns the viewport, live drag/ink previews and text fields.
 use anyhow::{Context, Result, ensure};
 use godot::prelude::*;
-use looseleaf_domain::graph::{Graph, InkPoint, NodeEdit, NodeId, NodeKind, Stroke};
+use looseleaf_domain::graph::{Graph, ImageId, InkPoint, NodeEdit, NodeId, NodeKind, Stroke};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod library;
+mod run;
+use looseleaf_runtime::NodeTemplate;
+use std::collections::BTreeMap;
 struct LooseleafExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for LooseleafExtension {}
@@ -14,10 +18,49 @@ unsafe impl ExtensionLibrary for LooseleafExtension {}
 #[class(init, base=RefCounted)]
 struct LooseleafGraph {
     session: Session,
+    run: run::Run,
 }
 
 #[godot_api]
 impl LooseleafGraph {
+    #[func]
+    fn image_bytes(&self, image_id: GString) -> PackedByteArray {
+        image_id
+            .to_string()
+            .parse::<ImageId>()
+            .ok()
+            .and_then(|id| self.session.graph.image(id))
+            .map(|image| PackedByteArray::from(image.bytes()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn catalog(&self) -> GString {
+        GString::from(&library::catalog())
+    }
+
+    #[func]
+    fn brief(&self) -> GString {
+        let reply = match self.session.graph.compile() {
+            Ok(brief) => json!({"text":brief.markdown}),
+            Err(e) => json!({"error":e.to_string(),"text":""}),
+        };
+        GString::from(&reply.to_string())
+    }
+
+    #[func]
+    fn start_run(&mut self) -> GString {
+        match self.run.start(&self.session.graph) {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(&e.to_string()),
+        }
+    }
+
+    #[func]
+    fn poll_run(&mut self) -> GString {
+        self.run.poll()
+    }
+
     #[func]
     fn snapshot(&self) -> GString {
         GString::from(&self.session.snapshot())
@@ -40,6 +83,42 @@ enum Command {
     },
     Save {
         path: String,
+    },
+    Kit {
+        id: String,
+    },
+    Template {
+        id: String,
+        x: f32,
+        y: f32,
+    },
+    Inputs {
+        id: NodeId,
+        values: BTreeMap<String, String>,
+    },
+    Code {
+        id: NodeId,
+        code: String,
+    },
+    Wire {
+        from: NodeId,
+        to: NodeId,
+        output: Option<String>,
+        input: Option<String>,
+    },
+    Disconnect {
+        id: NodeId,
+    },
+    Duplicate {
+        id: NodeId,
+    },
+    Attach {
+        id: NodeId,
+        path: String,
+    },
+    Detach {
+        id: NodeId,
+        image_id: ImageId,
     },
     Demo,
     New,
@@ -78,15 +157,25 @@ enum Command {
     },
 }
 
-#[derive(Default)]
 struct Session {
     graph: Graph,
     undo: Vec<Graph>,
     redo: Vec<Graph>,
 }
 
+impl Default for Session {
+    fn default() -> Self {
+        // The desktop Graph::default() includes starter cards.
+        Self {
+            graph: Graph::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+}
+
 impl Session {
-    // The view omits e.g. embedded images, blueprints and pin values. It is
+    // The view omits e.g. embedded images, frames and bookmarks. It is
     // deliberately never used to reconstruct the document when saving.
     fn snapshot(&self) -> String {
         #[derive(Serialize)]
@@ -107,8 +196,14 @@ impl Session {
                 .nodes()
                 .iter()
                 .map(|n| {
+                    let bp = n.blueprint.as_ref();
+                    let inputs: BTreeMap<_,_> = bp.into_iter().flat_map(|b| &b.inputs)
+                        .map(|k| (k,n.input_values.get(k).map_or("",String::as_str))).collect();
                     json!({
                         "id": n.id, "x": n.x, "y": n.y, "kind": n.kind,
+                        "images":n.image_ids, "inputs":inputs,
+                        "outputs":bp.map_or(&[][..],|b| b.outputs.as_slice()),
+                        "code":bp.map_or("",|b| b.code.as_str()),
                         "title": n.title, "body": n.body, "editable": n.links.is_empty(),
                     })
                 })
@@ -119,7 +214,8 @@ impl Session {
                 .iter()
                 .map(|e| {
                     json!({
-                        "from": e.from, "to": e.to,
+                        "from": e.from, "to": e.to, "id":e.id,
+                        "output":e.output.as_deref().unwrap_or(""), "input":e.input.as_deref().unwrap_or(""),
                     })
                 })
                 .collect(),
@@ -167,6 +263,67 @@ impl Session {
             change => {
                 let mut next = self.graph.clone();
                 match change {
+                    Attach { id, path } => {
+                        next.attach_image(id, path)?;
+                    }
+                    Detach { id, image_id } => next.detach_image(id, image_id)?,
+                    Kit { id } => library::kit(&mut next, &id)?,
+                    Template { id, x, y } => library::template(&mut next, &id, x, y)?,
+                    Inputs { id, values } => {
+                        let n = next.node(id).context("Missing node")?;
+                        ensure!(
+                            n.links.is_empty() && n.blueprint.is_some(),
+                            "Choose an editable function"
+                        );
+                        let mut inputs = n.input_values.clone();
+                        inputs.extend(values);
+                        next.edit_node(
+                            id,
+                            NodeEdit {
+                                input_values: Some(inputs),
+                                ..Default::default()
+                            },
+                        )?;
+                    }
+                    Code { id, code } => {
+                        let n = next.node(id).context("Missing node")?;
+                        ensure!(n.links.is_empty(), "Linked nodes are read-only");
+                        let mut blueprint = n.blueprint.clone().context("Choose a function")?;
+                        blueprint.code = code;
+                        let template = NodeTemplate {
+                            title: n.title.clone(),
+                            description: n.body.clone(),
+                            blueprint,
+                        };
+                        template.check_source()?;
+                        next.edit_node(
+                            id,
+                            NodeEdit {
+                                blueprint: Some(Some(template.blueprint)),
+                                ..Default::default()
+                            },
+                        )?;
+                    }
+                    Wire {
+                        from,
+                        to,
+                        output,
+                        input,
+                    } => {
+                        next.connect_ports(
+                            from,
+                            output.filter(|s| !s.is_empty()),
+                            to,
+                            input.filter(|s| !s.is_empty()),
+                        )?;
+                    }
+                    Disconnect { id } => {
+                        next.disconnect(id)?;
+                    }
+                    Duplicate { id } => {
+                        let clip = next.copy_nodes(&[id])?;
+                        next.paste_nodes(&clip, 36., 48.)?;
+                    }
                     Move { id, x, y } => next.edit_node(
                         id,
                         NodeEdit {
@@ -349,6 +506,68 @@ mod tests {
         assert!(session.graph.strokes().is_empty());
         session.command(r#"{"op":"undo"}"#)?;
         assert_eq!(session.graph.strokes()[0].points[1].pressure, 0.9);
+        Ok(())
+    }
+
+    #[test]
+    fn all_library_entries_insert_and_undo_without_disturbing_existing_notes() -> Result<()> {
+        let mut session = Session::default();
+        session.command(r#"{"op":"demo"}"#)?;
+        let original = session.graph.clone();
+        let catalog: serde_json::Value = serde_json::from_str(&library::catalog())?;
+        for (key, op) in [("kits", "kit"), ("templates", "template")] {
+            for entry in catalog[key].as_array().unwrap() {
+                session.command(&json!({"op":op,"id":entry["id"],"x":-10,"y":5}).to_string())?;
+                session.graph.compile()?;
+                assert!(session.graph.node_count() > original.node_count());
+                session.command(r#"{"op":"undo"}"#)?;
+                assert_eq!(session.graph, original);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ports_inputs_and_checked_code_round_trip() -> Result<()> {
+        let mut session = Session::default();
+        session.command(r#"{"op":"kit","id":"clean-list"}"#)?;
+        let e = session.graph.edges()[0].clone();
+        session.command(&json!({"op":"disconnect","id":e.id}).to_string())?;
+        session.command(
+            &json!({"op":"wire","from":e.from,"to":e.to,"output":"items","input":"items"})
+                .to_string(),
+        )?;
+        session
+            .command(&json!({"op":"inputs","id":e.from,"values":{"text":"mango"}}).to_string())?;
+        let code = "return function(input) return {items={input.text},count=1} end";
+        session.command(&json!({"op":"code","id":e.from,"code":code}).to_string())?;
+        assert!(
+            session
+                .command(&json!({"op":"code","id":e.from,"code":"broken"}).to_string())
+                .is_err()
+        );
+        session.command(&json!({"op":"duplicate","id":e.from}).to_string())?;
+        let view: serde_json::Value = serde_json::from_str(&session.snapshot())?;
+        assert_eq!(view["nodes"][3]["inputs"]["text"], "mango");
+        assert_eq!(view["nodes"][3]["code"], code);
+        assert_eq!(view["nodes"][3]["outputs"], json!(["items", "count"]));
+        assert_eq!(view["edges"][1]["input"], "items");
+        Ok(())
+    }
+
+    #[test]
+    fn image_attachments_are_undoable() -> Result<()> {
+        let mut session = Session::default();
+        session.command(r#"{"op":"demo"}"#)?;
+        let id = session.graph.nodes()[0].id;
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/looseleaf.png");
+        session.command(&json!({"op":"attach","id":id,"path":path}).to_string())?;
+        let view: serde_json::Value = serde_json::from_str(&session.snapshot())?;
+        let image_id = &view["nodes"][0]["images"][0];
+        session.command(&json!({"op":"detach","id":id,"image_id":image_id}).to_string())?;
+        assert_eq!(session.graph.image_count(), 0);
+        session.command(r#"{"op":"undo"}"#)?;
+        assert_eq!(session.graph.images()[0].bytes(), std::fs::read(path)?);
         Ok(())
     }
 }

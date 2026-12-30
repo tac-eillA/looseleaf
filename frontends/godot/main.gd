@@ -11,6 +11,11 @@ const HINTS := {
 	"connect": "Choose a source card, then its destination",
 }
 
+var desk = preload("res://workbench.gd").new()
+var commands = preload("res://commands.gd").new()
+var space_at := Vector2.ZERO
+var space_down := false
+var run_button: Button
 var graph := LooseleafGraph.new()
 var canvas = preload("res://canvas.gd").new()
 var title_label := Label.new()
@@ -30,15 +35,21 @@ var body := TextEdit.new()
 var editing_id := ""
 
 func _ready() -> void:
-	get_window().min_size = Vector2i(920, 520)
+	get_window().min_size = Vector2i(1040, 560)
 	OS.low_processor_usage_mode = true
 	theme = Theme.new()
 	theme.default_font_size = 14
 	add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	canvas.requested.connect(_apply)
-	canvas.edit_requested.connect(_edit)
+	canvas.edit_requested.connect(_inspect)
+	canvas.context_requested.connect(desk.context)
+	canvas.wire_requested.connect(desk.wire)
 	canvas.zoom_changed.connect(func(value): zoom_label.text = "%d%%" % roundi(value * 100))
+	add_child(desk)
+	desk.setup(self)
+	add_child(commands)
+	commands.setup(self)
 	_header()
 	_toolbar()
 	_dialogs()
@@ -47,6 +58,9 @@ func _ready() -> void:
 	toast.timeout.connect(_hint)
 	_choose("select")
 	_apply({"op": "demo"})
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--starter="):
+			_proceed("example:" + arg.trim_prefix("--starter="))
 	canvas.fit.call_deferred()
 	if "--live" in OS.get_cmdline_user_args():
 		_watch_canvas()
@@ -69,7 +83,7 @@ func _bar(anchor: int, offset: Vector2) -> HBoxContainer:
 	panel.add_theme_stylebox_override("panel", box)
 	panel.set_anchors_and_offsets_preset(anchor, PRESET_MODE_MINSIZE)
 	if anchor != PRESET_TOP_LEFT:
-		panel.grow_horizontal = GROW_DIRECTION_BOTH if anchor == PRESET_CENTER_BOTTOM else GROW_DIRECTION_BEGIN
+		panel.grow_horizontal = GROW_DIRECTION_BOTH if anchor in [PRESET_CENTER_BOTTOM, PRESET_CENTER_TOP] else GROW_DIRECTION_BEGIN
 	if anchor in [PRESET_BOTTOM_RIGHT, PRESET_CENTER_BOTTOM]:
 		panel.grow_vertical = GROW_DIRECTION_BEGIN
 	panel.position += offset
@@ -98,13 +112,23 @@ func _button(row: Container, caption: String, tip: String, action: Callable, ico
 
 func _header() -> void:
 	var row := _bar(PRESET_TOP_LEFT, Vector2(18, 16))
-	var brand := _button(row, "Looseleaf", "Load example", func(): _replace("demo"), "mark")
+	var brand := _button(row, "Looseleaf", "Canvases and examples", desk.home, "mark")
 	brand.add_theme_color_override("icon_normal_color", MINT)
 	row.add_child(VSeparator.new())
 	title_label.add_theme_color_override("font_color", MUTED)
 	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title_label.custom_minimum_size.x = 158
+	title_label.custom_minimum_size.x = 113
 	row.add_child(title_label)
+	var center := _bar(PRESET_CENTER_TOP, Vector2(0, 16))
+	_button(center, "Library", "Add a workflow or node  ·  L", library, "box")
+	_button(center, "", "Canvas outline", outline, "graph")
+	_button(center, "Brief", "Compile locally", brief, "note")
+	center.add_child(VSeparator.new())
+	run_button = _button(center, "Run canvas", "Run local functions  ·  Ctrl/Cmd Enter", run_canvas, "play")
+	run_button.add_theme_stylebox_override("normal", _style(Color("#324b43")))
+	run_button.add_theme_color_override("font_color", MINT)
+	run_button.add_theme_color_override("icon_normal_color", MINT)
+	_button(center, "", "Commands  ·  Ctrl/Cmd K", commands.palette, "keyboard")
 	var actions := _bar(PRESET_TOP_RIGHT, Vector2(-18, 16))
 	_button(actions, "", "Undo  ·  Ctrl/Cmd Z", func(): _apply({"op":"undo"}), "undo")
 	_button(actions, "", "Redo  ·  Ctrl/Cmd Shift Z", func(): _apply({"op":"redo"}), "redo")
@@ -173,12 +197,18 @@ func _apply(command: Dictionary) -> bool:
 		return false
 	var op: String = command.op
 	if op != "save":
-		canvas.set_graph(JSON.parse_string(graph.snapshot()))
+		var data: Dictionary = JSON.parse_string(graph.snapshot())
+		canvas.set_graph(data)
+		desk.changed(data)
+		if op in ["add", "duplicate", "template"]:
+			canvas.select_node(data.nodes.back().id)
 	if op in ["new", "demo", "open"]:
 		document_name = command.get("path", "Field recording" if op == "demo" else "Untitled").get_file()
 		_choose("select")
 		canvas.select_node("")
 		canvas.fit()
+	if op in ["open","save"]:
+		desk.remember(command.path)
 	if op == "save":
 		document_name = command.path.get_file()
 		_message("Saved " + document_name)
@@ -186,6 +216,24 @@ func _apply(command: Dictionary) -> bool:
 	title_label.text = "  " + document_name + ("  •" if dirty else "")
 	title_label.tooltip_text = document_name
 	return true
+
+func library() -> void:
+	desk.library()
+
+func outline() -> void:
+	desk.outline()
+
+func brief() -> void:
+	desk.brief()
+
+func run_canvas() -> void:
+	desk.run_canvas()
+
+func _inspect(node: Dictionary) -> void:
+	if node.get("code", "") != "":
+		desk.inspect(node)
+	else:
+		_edit(node)
 
 func _dialogs() -> void:
 	add_child(files)
@@ -256,17 +304,41 @@ func _proceed(op: String) -> void:
 		"open":
 			files.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 			files.popup_centered_ratio(0.75)
-		_: _apply({"op":op})
+		_:
+			if op.begins_with("recent:"):
+				_apply({"op":"open","path":op.trim_prefix("recent:")})
+			elif op.begins_with("example:"):
+				_apply({"op":"new"})
+				var kit_id: String = op.trim_prefix("example:")
+				for kit in JSON.parse_string(graph.catalog()).kits:
+					if kit.id == kit_id:
+						document_name = kit.title
+						break
+				desk._place("kits", kit_id)
+			else:
+				_apply({"op":op})
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_replace("quit")
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event.pressed or event.echo:
+	if commands.is_open() or event.echo:
+		return
+	if event.keycode == KEY_SPACE:
+		if event.pressed:
+			space_down = true
+			space_at = get_local_mouse_position()
+		elif space_down and space_at.distance_to(get_local_mouse_position()) < 5:
+			commands.wheel(space_at)
+		space_down = event.pressed
+		return
+	if not event.pressed:
 		return
 	if event.is_command_or_control_pressed():
 		match event.keycode:
+			KEY_K: commands.palette()
+			KEY_ENTER: run_canvas()
 			KEY_Z: _apply({"op":"redo" if event.shift_pressed else "undo"})
 			KEY_Y: _apply({"op":"redo"})
 			KEY_S: _save()
@@ -275,6 +347,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_: return
 	else:
 		match event.keycode:
+			KEY_L: library()
 			KEY_V: _choose("select")
 			KEY_B: _choose("ink")
 			KEY_C: _choose("connect")

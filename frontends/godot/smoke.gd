@@ -6,7 +6,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	# A script error must not leave a hung test or a successful exit.
-	create_timer(10.0).timeout.connect(func(): quit(1))
+	create_timer(30.0).timeout.connect(func(): quit(1))
 	var app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	await process_frame
@@ -57,4 +57,74 @@ func _run() -> void:
 	assert(app.graph.snapshot() == expected)
 	DirAccess.remove_absolute(target)
 	print("Looseleaf Godot round trip passed")
+	var success = await _exercise_workflows(app)
+	if not success:
+		quit(1)
+		return
 	quit()
+
+func _exercise_workflows(app):
+	var desk = app.desk
+	assert(not desk.modal.visible)
+	app.commands.palette()
+	app.commands.search.text_changed.emit("Sound journal")
+	assert(app.commands.buttons.size() == 1)
+	assert(app.commands.buttons[0].text == "Sound journal")
+	app.commands.close()
+	app.commands.wheel(Vector2(300,300))
+	assert(app.commands.buttons.size() == 6)
+	app.commands.close()
+	app.library()
+	assert(desk.modal.visible)
+	desk.modal.hide()
+	for kit in ["clean-list", "estimate-reading", "learn-topic"]:
+		assert(app._apply({"op":"new"}))
+		desk._place("kits", kit)
+		assert(app.canvas.selected_id() == "")
+		assert(desk.data.nodes.size() >= 3)
+		var first: Dictionary = desk.data.nodes.front()
+		desk.inspect(first)
+		desk.modal.hide()
+		if kit == "clean-list":
+			desk.inspect(first)
+			var inputs = desk.content.find_children("*","TextEdit",true,false)
+			inputs[0].text = "Kiwi\nPear\nKiwi"
+			desk.content.get_child(-1).get_child(0).pressed.emit()
+			assert(not desk.modal.visible)
+			var edge = desk.data.edges.front()
+			assert(app._apply({"op":"disconnect","id":edge.id}))
+			desk.wire(first, desk.data.nodes[1])
+			var ports = desk.content.find_children("*","OptionButton",true,false)
+			for i in ports[0].item_count:
+				if ports[0].get_item_text(i) == "items":
+					ports[0].select(i)
+			desk.content.get_child(-1).get_child(0).pressed.emit()
+			assert(not desk.modal.visible)
+			assert(desk.data.edges.size() == 2)
+		await desk.run_canvas()
+		assert(desk.modal.visible)
+		assert(not desk.last_result.has("error"))
+		assert(desk.last_result.results.size() == desk.data.nodes.size())
+		if kit == "clean-list":
+			assert(desk.last_result.results.back().text == "text: Kiwi, Pear")
+			desk.content.get_child(-1).get_child(1).pressed.emit()
+			assert(desk.data.nodes.back().body == "text: Kiwi, Pear")
+			assert(app._apply({"op":"undo"}))
+		desk.modal.hide()
+		app.brief()
+		assert(desk.modal.visible)
+		desk.modal.hide()
+	assert(app._apply({"op":"new"}))
+	desk._place("templates","basic-note")
+	var note = desk.data.nodes.front()
+	var png := ProjectSettings.globalize_path("res://../../assets/looseleaf.png")
+	assert(app._apply({"op":"attach","id":note.id,"path":png}))
+	note = desk.data.nodes.front()
+	assert(note.images.size() == 1)
+	desk.gallery(note)
+	assert(desk.modal.visible)
+	desk.modal.hide()
+	assert(app._apply({"op":"detach","id":note.id,"image_id":note.images.front()}))
+	assert(desk.data.nodes.front().images.is_empty())
+	print("Library, local runs, commands and images passed")
+	return true
