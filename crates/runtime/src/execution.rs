@@ -319,6 +319,13 @@ fn advance(
                     .map_err(|e| Outcome::Failed(format!("{e:#}")))?;
                 inputs.insert("feed".to_string(), feed);
             }
+            if request.allow_feeds
+                && let Some(topic) = crate::reading::live_topic(graph, node)
+            {
+                let collection = crate::reading::research(topic, cancel)
+                    .map_err(|e| Outcome::Failed(format!("{e:#}")))?;
+                inputs.insert("topic".into(), collection);
+            }
             Ok(inputs)
         });
         let result = match inputs {
@@ -913,5 +920,71 @@ mod tests {
         assert!(
             matches!(&report.nodes[&a],Outcome::Failed(reason) if reason.contains("planning node"))
         );
+    }
+}
+
+#[cfg(test)]
+mod starter_tests {
+    use super::*;
+    use crate::reading::{Brief, starter::*};
+    use serde_json::json;
+    fn run_seed((node, fields): &Seed, values: &[(&str, Value)]) -> Values {
+        node.check_source().unwrap();
+        let mut inputs: Values = fields
+            .iter()
+            .map(|(k, v)| (k.clone(), literal(v).unwrap()))
+            .collect();
+        for (key, value) in values {
+            inputs.insert(key.to_string(), value.clone());
+        }
+        lua::evaluate(&node.blueprint, &inputs).unwrap()
+    }
+
+    #[test]
+    fn clean_and_estimate_samples() {
+        for seed in catalog() {
+            run_seed(&seed, &[]);
+        }
+        let [split, unique, join] = clean();
+        let items = run_seed(&split, &[]);
+        let result = run_seed(&unique, &[("items", items["items"].clone())]);
+        assert_eq!(result["removed"], 2);
+        assert_eq!(
+            run_seed(&join, &[("items", result["unique"].clone())])["text"],
+            "Apples, Milk, Bread"
+        );
+        assert_eq!(
+            run_seed(&split, &[("text", json!(" \n\t"))])["items"],
+            json!([])
+        );
+        let [_, duration, compare] = estimate();
+        assert_eq!(run_seed(&duration, &[])["minutes"], 3);
+        assert_eq!(
+            run_seed(&compare, &[("left", json!(3)), ("right", json!(3))])["passes"],
+            true
+        );
+    }
+
+    #[test]
+    fn learning_sample_runs_offline_and_rejects_bad_citations() {
+        let nodes = learn();
+        let collection = run_seed(&nodes[0], &[])["collection"].clone();
+        let lists = [1, 2, 3]
+            .map(|i| run_seed(&nodes[i], &[("collection", collection.clone())])["items"].clone());
+        let combined = run_seed(
+            &nodes[4],
+            &[
+                ("a", lists[0].clone()),
+                ("b", lists[1].clone()),
+                ("c", lists[2].clone()),
+            ],
+        );
+        let ranked = run_seed(&nodes[5], &[("items", combined["items"].clone())]);
+        let mut result = run_seed(&nodes[6], &[("sources", ranked["sources"].clone())]);
+        let brief = Brief::from_outputs(&result).unwrap();
+        assert_eq!(brief.citations.len(), 4);
+        assert!(brief.text().contains("Offline sample"));
+        result.get_mut("citations").unwrap()[0]["url"] = json!("file:///tmp/file");
+        assert!(Brief::from_outputs(&result).is_none());
     }
 }

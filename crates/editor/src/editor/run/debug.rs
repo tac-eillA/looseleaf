@@ -204,7 +204,9 @@ impl Editor {
         }
         if online {
             panel = panel.child(note(
-                "Running or stepping a feed node fetches public feeds.",
+                if self.graph.nodes().iter().any(|n|crate::reading::live_topic(&self.graph,n).is_some()){
+                    "Running or stepping live search sends the topic to Wikipedia, Crossref and DataCite."
+                }else{"Running or stepping a feed node fetches public feeds."},
                 d::WARNING,
             ));
         }

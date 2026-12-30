@@ -702,19 +702,27 @@ impl LooseleafApp {
         }
         match event {
             EditorEvent::ChromeChanged => cx.notify(),
-            EditorEvent::ShowPlan => {
+            EditorEvent::ShowPlan | EditorEvent::ShowBrief => {
                 if self.hub.is_none()
                     && self.view == MainView::Tab(Tab::Graph)
                     && self.modal.is_none()
                     && !self.rail_dialog_open(cx)
                     && !self.workspace_menu_open
                     && !self.canvas_menu_open
-                    && let Some(plan) = self.editor.read(cx).reading_plan()
                 {
-                    self.modal = Some(Modal::Reading(super::reading_plan::ReadingDialog::new(
-                        plan, cx,
-                    )));
-                    cx.notify();
+                    if matches!(event, EditorEvent::ShowBrief) {
+                        if let Some(brief) = self.editor.read(cx).learning_brief() {
+                            self.modal = Some(Modal::Learning(
+                                super::reading_plan::LearningDialog::new(brief, cx),
+                            ));
+                            cx.notify();
+                        }
+                    } else if let Some(plan) = self.editor.read(cx).reading_plan() {
+                        self.modal = Some(Modal::Reading(super::reading_plan::ReadingDialog::new(
+                            plan, cx,
+                        )));
+                        cx.notify();
+                    }
                 }
             }
             EditorEvent::NodeLibrary(target) => self.open_library(*target, cx),

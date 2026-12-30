@@ -8,7 +8,7 @@ workflows offline without an account.
 > Looseleaf is an experiment in testing AI models. Please don’t use it for
 > work you depend on.
 
-![Looseleaf combining Hacker News stories and arXiv papers into an hour of reading](assets/canvas.png)
+![The Learn a topic canvas with a solar panel sketch, editable notes, and seven connected research nodes](assets/canvas.png)
 
 ## Run from source
 
@@ -65,13 +65,33 @@ Press **B** to draw, **V** to select, and **Space** to open the tool wheel.
 **Ctrl/Cmd+K** finds commands. Press **F1** and choose **Start tutorial**
 for a guided tour.
 
-![The tool wheel beside three connected notes for an island sound map](assets/tool-wheel.png)
+![The tool wheel open on the solar notebook with pen, eraser, capture, fit, note, and select tools](assets/tool-wheel.png)
+
+### Learn a topic
+
+Open **+ → Library** and choose **Learn a topic**.
+
+![The Library showing four starter workflows and the Basic nodes section](assets/library.png)
+
+Choose **Run canvas** to try the solar example offline.
+Open the cited sources from the brief, edit the notes, and use
+**B** to extend the sketch or **E** to erase a stroke. The drawing stays on
+your canvas when you change topics.
+
+![The offline solar learning brief with numbered citations and review questions](assets/learning-brief.png)
+
+For live research, select **Enter topic**, enter a few keywords in **topic**,
+and choose **Live search** under **mode**. **Search & run** sends that topic
+to Wikipedia, Crossref and DataCite. The brief collects source excerpts and
+links. For a synthesis, **Draft in Ask** prepares a message in an empty Chat
+composer for you to review and send.
+
+**Clean up a list** and **Reading time estimator** also run offline. Select
+their first node to replace the sample text and run again.
 
 ### Try the Daily reading plan
 
-Open **+ → Library** and choose **Add to canvas** next to **Daily reading plan**.
-
-![The Library showing the Daily reading plan and its Add to canvas button](assets/library.png)
+Open **+ → Library** and choose **Daily reading plan**.
 
 Choose **Fetch & run** to load stories from Hacker News and papers from arXiv.
 Change the minutes and run it again to fit your schedule.

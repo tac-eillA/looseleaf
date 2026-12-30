@@ -16,6 +16,7 @@ pub(super) struct CanvasRun {
     debug: debug::Debugger,
     variables: BTreeMap<String, String>,
     report: Option<Report>,
+    brief: Option<Arc<crate::reading::Brief>>,
     plan: Option<Arc<crate::reading::Plan>>,
     previews: HashMap<NodeId, PinPreviews>,
 }
@@ -105,6 +106,7 @@ impl CanvasRun {
         self.debug.test_result = None;
         self.debug.feedback = None;
         self.report = None;
+        self.brief = None;
         self.plan = None;
         self.previews.clear();
     }
@@ -140,6 +142,10 @@ impl Editor {
         }
     }
 
+    pub fn learning_brief(&self) -> Option<Arc<crate::reading::Brief>> {
+        self.run.brief.clone()
+    }
+
     pub fn reading_plan(&self) -> Option<Arc<crate::reading::Plan>> {
         self.run.plan.clone()
     }
@@ -148,12 +154,17 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
         subscriptions: &mut Vec<Subscription>,
-    ) -> [Entity<InputState>; Blueprint::MAX_PINS] {
+    ) -> [Entity<InputState>; Blueprint::MAX_PINS + 1] {
         std::array::from_fn(|index| {
             let field = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Number, text or JSON")
-                    .validate(|s, _| s.len() <= Node::MAX_INPUT_VALUE_BYTES)
+                let field = InputState::new(window, cx);
+                if index == Blueprint::MAX_PINS {
+                    field.multi_line(true).placeholder("Paste text here")
+                } else {
+                    field
+                        .placeholder("Number, text or JSON")
+                        .validate(|s, _| s.len() <= Node::MAX_INPUT_VALUE_BYTES)
+                }
             });
             subscriptions.push(
                 cx.subscribe(&field, move |this, _, event: &InputEvent, cx| {
@@ -171,7 +182,12 @@ impl Editor {
             Selection::Node(id) => self.graph.node(id),
             _ => None,
         };
-        for (index, field) in self.value_inputs.iter().enumerate() {
+        for (field_index, field) in self.value_inputs.iter().enumerate() {
+            let index = if field_index == Blueprint::MAX_PINS {
+                0
+            } else {
+                field_index
+            };
             let text = node
                 .and_then(|n| {
                     n.blueprint
@@ -197,7 +213,12 @@ impl Editor {
                 .any(|field| field.focus_handle(cx).is_focused(window))
     }
 
-    fn change_input(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn change_input(&mut self, field_index: usize, cx: &mut Context<Self>) {
+        let index = if field_index == Blueprint::MAX_PINS {
+            0
+        } else {
+            field_index
+        };
         if self.syncing_inputs {
             return;
         }
@@ -210,7 +231,7 @@ impl Editor {
         let Some(name) = node.blueprint.as_ref().and_then(|bp| bp.inputs.get(index)) else {
             return;
         };
-        let text = self.value_inputs[index].read(cx).value();
+        let text = self.value_inputs[field_index].read(cx).value();
         if node.input_values.get(name).map_or("", String::as_str) == text.as_ref()
             || self
                 .graph
@@ -332,8 +353,14 @@ impl Editor {
                             };
                             crate::reading::Plan::from_outputs(outputs).map(Arc::new)
                         });
+                        this.run.brief = this.graph.nodes().iter().find_map(|node| {
+                            let Outcome::Done(outputs) = report.nodes.get(&node.id)? else {
+                                return None;
+                            };
+                            crate::reading::Brief::from_outputs(outputs).map(Arc::new)
+                        });
                         this.run.report = Some(report);
-                        if this.run.plan.is_some()
+                        if (this.run.plan.is_some() || this.run.brief.is_some())
                             && paused.is_none()
                             && failure.is_none()
                             && this.selection == initial_selection
@@ -341,7 +368,11 @@ impl Editor {
                             && this.drag.is_none()
                             && !this.editing_inspector(window, cx)
                         {
-                            cx.emit(EditorEvent::ShowPlan);
+                            cx.emit(if this.run.brief.is_some() {
+                                EditorEvent::ShowBrief
+                            } else {
+                                EditorEvent::ShowPlan
+                            });
                         }
                         if paused.is_some() {
                             this.run.debug.expanded = true;
@@ -366,6 +397,11 @@ impl Editor {
     pub(super) fn run_button(&mut self, inspector: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let busy = self.run.busy();
         let online = crate::reading::needs_feeds(&self.graph);
+        let search = self
+            .graph
+            .nodes()
+            .iter()
+            .any(|n| crate::reading::live_topic(&self.graph, n).is_some());
         let paused = self.run.paused_at().is_some();
         let tiny = !inspector && !online && self.canvas_size.0 < 430.;
         let (id, key) = if inspector {
@@ -380,6 +416,8 @@ impl Editor {
                 UiIcon::Play,
                 if online { "Fetch & resume" } else { "Continue" },
             )
+        } else if search {
+            (UiIcon::Refresh, "Search & run")
         } else if online {
             (UiIcon::Refresh, "Fetch & run")
         } else {
@@ -408,6 +446,8 @@ impl Editor {
             .focus(focus_style)
             .tooltip(tip(if busy {
                 self.run.job.as_ref().unwrap().progress
+            } else if search {
+                "Send literal topic text to Wikipedia, Crossref and DataCite, then run locally"
             } else if paused {
                 "Continue the paused workflow"
             } else if online {
@@ -439,11 +479,17 @@ impl Editor {
                     this.start_run(Scope::Canvas, true, true, window, cx)
                 }));
             bar = bar.child(step);
-        } else if self.run.plan.is_some() {
-            let show = flat_button("show-plan", Tone::Quiet, true)
-                .child("View plan")
-                .tooltip(tip("Open the reading plan"));
-            bar = bar.child(self.bind_control(show, ControlKey::ShowPlan, true, cx));
+        } else if self.run.brief.is_some() || self.run.plan.is_some() {
+            if self.run.brief.is_some() {
+                let show = flat_button("show-brief", Tone::Quiet, true).child("View brief");
+                bar = bar.child(self.bind_control(show, ControlKey::ShowBrief, true, cx));
+            }
+            if self.run.plan.is_some() {
+                let show = flat_button("show-plan", Tone::Quiet, true)
+                    .child("View plan")
+                    .tooltip(tip("Open the reading plan"));
+                bar = bar.child(self.bind_control(show, ControlKey::ShowPlan, true, cx));
+            }
         } else if self.canvas_size.0 >= 610.
             && let Some(report) = &self.run.report
         {
@@ -521,10 +567,40 @@ impl Editor {
                     );
                 }
             } else {
+                if name == "mode" && definition == &crate::reading::starter::topic().0.blueprint {
+                    let mut options = div().flex().gap(px(6.));
+                    for (mode, label) in [("sample", "Offline sample"), ("live", "Live search")] {
+                        let active = node.input_values.get(name).is_some_and(|v| v == mode);
+                        let tone = if active {
+                            Tone::Primary
+                        } else {
+                            Tone::Secondary
+                        };
+                        options = options.child(
+                            flat_button(mode, tone, true)
+                                .flex_1()
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.value_inputs[index]
+                                        .update(cx, |state, cx| state.set_value(mode, window, cx));
+                                    this.change_input(index, cx);
+                                })),
+                        );
+                    }
+                    rows=rows.child(field.child(options).child(div().text_size(px(12.)).line_height(px(17.)).whitespace_normal().text_color(rgb(d::SECONDARY))
+                        .child("Live search sends the topic to Wikipedia, Crossref and DataCite when you run.")));
+                    continue;
+                }
+                let multiline = index == 0 && name == "text";
+                let field_index = if multiline {
+                    Blueprint::MAX_PINS
+                } else {
+                    index
+                };
                 field = field.child(
-                    gpui_component::input::Input::new(&self.value_inputs[index])
+                    gpui_component::input::Input::new(&self.value_inputs[field_index])
                         .w(px(width))
-                        .h(px(32.))
+                        .h(px(if multiline { 110. } else { 32. }))
                         .text_size(px(13.))
                         .px(px(8.))
                         .rounded(px(7.))

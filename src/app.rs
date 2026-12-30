@@ -1888,6 +1888,9 @@ impl LooseleafApp {
             {
                 self.workspace_menu_scroll.scroll_to_item(next);
             }
+            if let Some(Modal::Learning(dialog)) = self.modal.as_ref() {
+                dialog.reveal_focus(&handles[next]);
+            }
             if let Some(Modal::Reading(dialog)) = self.modal.as_ref() {
                 dialog.reveal_focus(&handles[next]);
             }

@@ -1,0 +1,17 @@
+Imagine standing beside a window on a morning. A patch of light lands on the floor. As clouds pass overhead, the patch fades and returns. A solar panel on the roof experiences the same changes. How does it turn that shifting light into electricity that can power a lamp?
+
+Start with one solar cell. Under its protective cover sits a thin layer of semiconductor material, often silicon. When the material absorbs light, energy passes to electrons. Some gain enough energy to move freely. The design of the cell helps separate electrical charges and directs them toward different metal contacts.
+
+Now imagine connecting those contacts with a wire and a lamp. The wire provides a path through the lamp and back to the cell. With light shining on the cell, charge moves through this circuit. The lamp converts some of the energy it receives into light and some into heat.
+
+One cell supplies little power. A panel connects many cells together, and a rooftop installation often connects several panels. Their combined output depends on the light reaching them. A chimney casting a shadow across part of a roof can affect the output even on an clear afternoon.
+
+The panels produce direct current. Most household appliances use alternating current from the electrical grid. An inverter connects these two parts of the system. It uses electronic switches to change the direction of current rapidly and controls the resulting electrical signal so that it matches the requirements of the grid.
+
+What happens when the house uses less power than the panels supply? Depending on the installation, extra electricity can charge a battery or flow into the grid. At night, stored energy can supply the house. A home connected to the grid can also draw electricity from it whenever more is needed.
+
+Power describes how fast energy is being transferred at a given moment. Energy describes the total transferred over a period of time. Think of water flowing from a tap. The flow rate corresponds to power, while the water collected in a bucket corresponds to energy. Both measurements tell us something useful.
+
+To compare two panels, first ask whether they received the same amount of light. Then consider their size, temperature and orientation. A large panel might produce more electricity overall while a smaller panel converts a greater fraction of the light it receives. These answers address two different questions about performance.
+
+Try drawing the journey from sunlight to a working lamp. Give each step a label and connect the steps with arrows. Where would you add a battery? Which parts would still be working after sunset? Revisiting the drawing can reveal which parts of the process you understand and which need another look.

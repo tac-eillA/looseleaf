@@ -110,6 +110,7 @@ pub(super) enum ControlKey {
     DismissTutorial,
     SelectionDetails,
     ShowPlan,
+    ShowBrief,
     ToggleInspector,
     ToggleFocus,
     ToggleAdd,
@@ -266,6 +267,7 @@ pub enum EditorEvent {
     /// Parent-owned canvas controls follow focus mode and pointer contact.
     ChromeChanged,
     ShowPlan,
+    ShowBrief,
     /// The graph contents or layout changed; parents should schedule a save.
     Changed(GraphChange),
     NodeLibrary(Option<NodeId>),
@@ -723,7 +725,7 @@ pub struct Editor {
 
     title_input: Entity<InputState>,
     body_input: Entity<InputState>,
-    value_inputs: [Entity<InputState>; crate::graph::Blueprint::MAX_PINS],
+    value_inputs: [Entity<InputState>; crate::graph::Blueprint::MAX_PINS + 1],
     run: run::CanvasRun,
     inspector_error: Option<String>,
     syncing_inputs: bool,
@@ -1035,6 +1037,7 @@ impl Editor {
                 let next = i.map_or(0, |i| (i + 1) % ink::SWATCHES.len());
                 self.set_pen_color(ink::SWATCHES[next].0, window, cx);
             }
+            ControlKey::ShowBrief => cx.emit(EditorEvent::ShowBrief),
             ControlKey::ShowPlan => {
                 if !self.function_draft {
                     cx.emit(EditorEvent::ShowPlan);

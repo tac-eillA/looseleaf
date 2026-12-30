@@ -57,6 +57,16 @@ fn run(definition: &Blueprint, inputs: &Ports) -> LuaResult<Ports> {
     // Distinguish an incoming empty JSON array from an object. The marker
     // carries no methods and is inaccessible to the node.
     let array_marker = lua.create_table()?;
+    // Preserve the array type even when a filter returns no matches.
+    let marker = array_marker.clone();
+    lua.globals().set(
+        "array",
+        lua.create_function(move |lua, ()| {
+            let list = lua.create_table()?;
+            list.set_metatable(Some(marker.clone()))?;
+            Ok(list)
+        })?,
+    )?;
     let input = lua.create_table()?;
     let mut budget = Budget::default();
     for (key, value) in inputs {

@@ -1,6 +1,5 @@
-//! Two public feeds are available to the daily reader. The app resolves
-//! these specific source pins before invoking the ordinary offline Lua worker.
-//! Nothing in a graph can supply the host, request path, or HTTP parameters.
+//! Public feeds and opt-in literal topic searches are resolved before the
+//! offline Lua worker runs. The app fixes all hosts and request paths.
 mod feeds;
 
 use crate::NodeTemplate;
@@ -50,7 +49,7 @@ pub fn needs_feeds(graph: &Graph) -> bool {
     graph
         .nodes()
         .iter()
-        .any(|node| Source::for_node(graph, node).is_some())
+        .any(|node| Source::for_node(graph, node).is_some() || live_topic(graph, node).is_some())
 }
 
 pub fn templates() -> [(NodeTemplate, Inputs); 3] {
@@ -279,5 +278,79 @@ mod tests {
             true
         ));
         assert!(!web_link("https://arxiv.org/help", true));
+    }
+}
+
+mod search;
+pub mod starter;
+pub use search::live_topic;
+pub(crate) use search::research;
+
+#[derive(Debug, Deserialize)]
+pub struct BriefSection {
+    pub heading: String,
+    pub text: String,
+    pub reference: usize,
+}
+#[derive(Debug, Deserialize)]
+pub struct Citation {
+    pub title: String,
+    pub url: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Brief {
+    pub topic: String,
+    pub level: String,
+    pub minutes: u32,
+    pub status: String,
+    pub sections: Vec<BriefSection>,
+    #[serde(skip)]
+    pub citations: Vec<Citation>,
+    #[serde(skip)]
+    pub questions: Vec<String>,
+}
+
+impl Brief {
+    pub fn from_outputs(out: &BTreeMap<String, Value>) -> Option<Self> {
+        let mut brief = Self::deserialize(out.get("brief")?).ok()?;
+        brief.citations = Vec::deserialize(out.get("citations")?).ok()?;
+        brief.questions = Vec::deserialize(out.get("questions")?).ok()?;
+        if brief.topic.trim().is_empty()
+            || !(1..=60).contains(&brief.minutes)
+            || !(1..=15).contains(&brief.citations.len())
+            || !(1..=15).contains(&brief.sections.len())
+            || brief.questions.len() > 5
+            || brief
+                .sections
+                .iter()
+                .any(|s| !(1..=brief.citations.len()).contains(&s.reference))
+            || brief
+                .citations
+                .iter()
+                .any(|c| c.title.trim().is_empty() || !web_link(&c.url, false))
+        {
+            return None;
+        }
+        Some(brief)
+    }
+
+    pub fn text(&self) -> String {
+        use std::fmt::Write;
+        let mut text = format!(
+            "{}\n{} · {} min · {}\n",
+            self.topic, self.level, self.minutes, self.status
+        );
+        for s in &self.sections {
+            let _ = writeln!(text, "\n{} [{}]\n{}", s.heading, s.reference, s.text);
+        }
+        text.push_str("\nCheck your understanding\n");
+        for q in &self.questions {
+            let _ = writeln!(text, "• {q}");
+        }
+        text.push_str("\nSources\n");
+        for (i, c) in self.citations.iter().enumerate() {
+            let _ = writeln!(text, "[{}] {}\n{}", i + 1, c.title, c.url);
+        }
+        text
     }
 }

@@ -1,5 +1,4 @@
-//! Read-only, fixed public feeds. Nothing from the graph, Lua environment,
-//! workspace or model configuration is used to build a request.
+//! Fixed daily feeds and the bounded HTTPS transport shared with topic search.
 
 use std::{
     collections::HashSet,
@@ -113,6 +112,22 @@ fn download(source: Source, day: NaiveDate, cancel: &AtomicBool) -> Result<(Vec<
         }
         Source::Arxiv => (RSS.to_owned(), "application/rss+xml", 12 * 1024 * 1024),
     };
+    request(
+        url,
+        accept,
+        byte_limit,
+        matches!(source, Source::Arxiv),
+        cancel,
+    )
+}
+
+pub(super) fn request(
+    url: String,
+    accept: &str,
+    byte_limit: u64,
+    arxiv: bool,
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, Duration)> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
@@ -153,7 +168,7 @@ fn download(source: Source, day: NaiveDate, cancel: &AtomicBool) -> Result<(Vec<
                 "Unexpected public feed status {}",
                 response.status()
             );
-            let lifetime = if matches!(source, Source::Arxiv) {
+            let lifetime = if arxiv {
                 let seconds = |key: &str| response.headers().get(key)?.to_str().ok();
                 let max_age: u64 = seconds("cache-control")
                     .and_then(|value| {
@@ -182,7 +197,7 @@ fn download(source: Source, day: NaiveDate, cancel: &AtomicBool) -> Result<(Vec<
 
 // Normalize line breaks and controls before the text reaches the node, plan
 // and clipboard. Count Unicode characters, then budget actual JSON bytes.
-fn text(raw: &str, limit: usize) -> String {
+pub(super) fn text(raw: &str, limit: usize) -> String {
     let mut out = String::new();
     let mut gap = false;
     let mut n = 0;

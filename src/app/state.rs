@@ -1305,6 +1305,7 @@ pub struct MessageDialog {
 
 pub enum Modal {
     Reading(super::reading_plan::ReadingDialog),
+    Learning(super::reading_plan::LearningDialog),
     Library(Box<super::library::Library>),
     Build(Box<BuildDialog>),
     Memory(Box<MemoryDialog>),
