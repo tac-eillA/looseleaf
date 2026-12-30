@@ -1,9 +1,34 @@
 extends Control
 
-const MINT := Color("#9be4c3")
-const MUTED := Color("#a7afb9")
-const INK := [0x9be4c3, 0xffbc90, 0xbcaaff, 0xf4f3ec]
+var dark := false
+var fg: Color:
+	get: return Color("#e5e5e5" if dark else "#2b2b2b")
+var surface: Color:
+	get: return Color("#242424" if dark else "#ffffff")
+var hover: Color:
+	get: return Color("#414141" if dark else "#e4e4e4")
+var border: Color:
+	get: return Color("#484848" if dark else "#d4d4d4")
+var MINT: Color:
+	get: return Color("#9be4c3" if dark else "#006945")
+var MUTED: Color:
+	get: return Color("#b0b0b0" if dark else "#595959")
+
+var chat_panel = preload("res://chat.gd").new()
+var sidebar = preload("res://workspace.gd").new()
+var inspector = preload("res://inspector.gd").new()
+var results = preload("res://results.gd").new()
+var library_panel = preload("res://library.gd").new()
+var bars: Array[PanelContainer] = []
+var popup := PopupMenu.new()
+var callbacks: Array[Callable] = []
+var title_button: Button
+var focused := false
+var png := FileDialog.new()
+var captured: Image
+const INK := [0x252525, 0x168fc1, 0xf59f21, 0x158761, 0xd74d44]
 const HINTS := {
+	"capture": "Drag a region to save as PNG",
 	"select": "Drag cards to move  ·  Double-click to edit  ·  Space + drag to pan",
 	"pan": "Drag to pan  ·  Scroll to zoom",
 	"ink": "Draw with mouse or pen  ·  V to select",
@@ -18,12 +43,11 @@ var space_down := false
 var run_button: Button
 var graph := LooseleafGraph.new()
 var canvas = preload("res://canvas.gd").new()
-var title_label := Label.new()
 var status := Label.new()
-var zoom_label := Label.new()
+var zoom_label: Label
 var tools := {}
 var tool := "select"
-var pen_options := HBoxContainer.new()
+var pen_options: HBoxContainer
 var toast := Timer.new()
 var dirty := false
 var document_name := "Field recording"
@@ -35,12 +59,16 @@ var body := TextEdit.new()
 var editing_id := ""
 
 func _ready() -> void:
-	get_window().min_size = Vector2i(1040, 560)
+	get_window().min_size = Vector2i(800, 540)
 	OS.low_processor_usage_mode = true
 	theme = Theme.new()
 	theme.default_font_size = 14
+	_apply_theme()
 	add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	canvas.ink_color = INK[0]
+	canvas.ink_width = 4.0
+	canvas.capture_requested.connect(_capture_region)
 	canvas.requested.connect(_apply)
 	canvas.edit_requested.connect(_inspect)
 	canvas.context_requested.connect(desk.context)
@@ -53,6 +81,25 @@ func _ready() -> void:
 	_header()
 	_toolbar()
 	_dialogs()
+	for controller in [sidebar, inspector, chat_panel, library_panel, results]:
+		add_child(controller)
+		controller.setup(self)
+	add_child(popup)
+	popup.add_theme_constant_override("v_separation", 10)
+	popup.add_theme_constant_override("icon_max_width", 17)
+	popup.id_pressed.connect(func(id): callbacks[id].call())
+	add_child(status)
+	status.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
+	status.offset_left = 145
+	status.offset_right = -145
+	status.offset_top = -102
+	status.offset_bottom = -73
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = MOUSE_FILTER_IGNORE
+	status.add_theme_stylebox_override("normal", _style(Color(0.11,0.11,0.11,0.94)))
+	status.add_theme_font_size_override("font_size", 13)
+	status.hide()
 	add_child(toast)
 	toast.one_shot = true
 	toast.timeout.connect(_hint)
@@ -72,23 +119,45 @@ func _style(color: Color, radius := 9) -> StyleBoxFlat:
 	box.set_content_margin_all(7)
 	return box
 
-func _bar(anchor: int, offset: Vector2) -> HBoxContainer:
+func icon(key: String) -> Texture2D:
+	if key in ["undo", "redo", "hand"]:
+		return load("res://%s.svg" % key)
+	var shapes := {
+		"sidebar":"M4 4H20V20H4Z M10 4V20",
+		"inspector":"M4 4H20V20H4Z M14 4V20",
+		"down":"M8 10L12 14L16 10",
+		"more":"M5 12h.5 M12 12h.5 M19 12h.5",
+		"plus":"M5 12H19 M12 5V19",
+		"minus":"M5 12H19",
+		"eye":"M2 12Q12 -2 22 12Q12 26 2 12Z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+	}
+	if not key in shapes:
+		return load("res://icons/%s.svg" % key)
+	var img := Image.new()
+	img.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="%s" fill="none" stroke="white" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round"/></svg>' % [shapes[key], "3" if key == "more" else "1.8"], 2)
+	return ImageTexture.create_from_image(img)
+
+func _bar(anchor: int, offset: Vector2, compact := false) -> HBoxContainer:
 	var panel := PanelContainer.new()
+	bars.append(panel)
 	add_child(panel)
-	var box := _style(Color("#222529"), 14)
+	var box := _style(surface, 12)
+	box.set_content_margin_all(5)
 	box.set_border_width_all(1)
-	box.border_color = Color("#393d43")
-	box.shadow_size = 8
-	box.shadow_color = Color(0, 0, 0, 0.18)
+	box.border_color = border
+	box.shadow_size = 9
+	box.shadow_offset = Vector2(0, 3)
+	box.shadow_color = Color(0, 0, 0, 0.085)
 	panel.add_theme_stylebox_override("panel", box)
 	panel.set_anchors_and_offsets_preset(anchor, PRESET_MODE_MINSIZE)
-	if anchor != PRESET_TOP_LEFT:
+	if anchor not in [PRESET_TOP_LEFT, PRESET_BOTTOM_LEFT]:
 		panel.grow_horizontal = GROW_DIRECTION_BOTH if anchor in [PRESET_CENTER_BOTTOM, PRESET_CENTER_TOP] else GROW_DIRECTION_BEGIN
-	if anchor in [PRESET_BOTTOM_RIGHT, PRESET_CENTER_BOTTOM]:
+	if anchor in [PRESET_BOTTOM_RIGHT, PRESET_CENTER_BOTTOM, PRESET_BOTTOM_LEFT]:
 		panel.grow_vertical = GROW_DIRECTION_BEGIN
 	panel.position += offset
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	row.set_meta("compact", compact)
+	row.add_theme_constant_override("separation", 2)
 	panel.add_child(row)
 	return row
 
@@ -98,97 +167,231 @@ func _button(row: Container, caption: String, tip: String, action: Callable, ico
 	b.tooltip_text = tip
 	b.focus_mode = FOCUS_NONE
 	b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
-	b.custom_minimum_size = Vector2(36, 36)
+	var compact: bool = row.get_meta("compact", false)
+	b.custom_minimum_size = Vector2(28,28) if compact else Vector2(36,36)
 	if icon_name:
-		b.icon = load("res://%s.svg" % (icon_name if icon_name in ["undo", "redo", "hand"] else "icons/" + icon_name))
-		b.add_theme_constant_override("icon_max_width", 19)
+		b.icon = icon(icon_name)
+		b.add_theme_constant_override("icon_max_width", 16 if compact else 19)
 		b.add_theme_constant_override("h_separation", 7)
-	b.add_theme_stylebox_override("normal", _style(Color.TRANSPARENT))
-	b.add_theme_stylebox_override("hover", _style(Color("#34393f")))
-	b.add_theme_stylebox_override("pressed", _style(Color("#42484f")))
+	for state in ["normal","hover","pressed","focus"]:
+		var bg := _style(Color.TRANSPARENT if state == "normal" else hover, 8)
+		bg.set_content_margin_all(4 if compact else 6)
+		b.add_theme_stylebox_override(state, bg)
+		b.add_theme_color_override("icon_" + state + "_color", fg)
+	b.add_theme_color_override("font_color", fg)
+	b.add_theme_color_override("font_hover_color", fg)
+	b.add_theme_color_override("font_pressed_color", fg)
 	b.pressed.connect(action)
 	row.add_child(b)
 	return b
 
+func _apply_theme() -> void:
+	for type in ["Label", "LineEdit", "TextEdit", "Button", "OptionButton", "PopupMenu", "CheckBox"]:
+		for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_readonly_color", "caret_color"]:
+			theme.set_color(key, type, fg)
+		theme.set_color("font_placeholder_color", type, MUTED)
+		theme.set_color("selection_color", type, Color("#659ee070"))
+		if type == "Label":
+			continue
+		for state in ["normal", "read_only", "hover", "pressed", "focus"]:
+			var box := _style(surface if state == "normal" else hover, 7)
+			box.set_border_width_all(1)
+			box.border_color = border
+			theme.set_stylebox(state, type, box)
+	for type in ["AcceptDialog","PopupMenu","PopupPanel"]:
+		var panel := _style(surface, 9)
+		panel.set_content_margin_all(12)
+		panel.border_color = border
+		panel.set_border_width_all(1)
+		theme.set_stylebox("panel", type, panel)
+	var cross := Image.new()
+	cross.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M4 4L12 12M12 4L4 12" fill="none" stroke="#%s" stroke-width="1.6"/></svg>' % fg.to_html(false))
+	for key in ["close", "close_pressed"]:
+		theme.set_icon(key, "Window", ImageTexture.create_from_image(cross))
+	theme.set_color("title_color", "Window", fg)
+	var frame := _style(surface, 9)
+	frame.set_expand_margin_all(6)
+	frame.expand_margin_top = 32
+	frame.shadow_size = 18
+	frame.shadow_color = Color(0,0,0,0.15)
+	theme.set_stylebox("embedded_border", "Window", frame)
+	theme.set_stylebox("embedded_unfocused_border", "Window", frame)
+
 func _header() -> void:
-	var row := _bar(PRESET_TOP_LEFT, Vector2(18, 16))
-	var brand := _button(row, "Looseleaf", "Canvases and examples", desk.home, "mark")
-	brand.add_theme_color_override("icon_normal_color", MINT)
-	row.add_child(VSeparator.new())
-	title_label.add_theme_color_override("font_color", MUTED)
-	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title_label.custom_minimum_size.x = 113
-	row.add_child(title_label)
-	var center := _bar(PRESET_CENTER_TOP, Vector2(0, 16))
-	_button(center, "Library", "Add a workflow or node  ·  L", library, "box")
-	_button(center, "", "Canvas outline", outline, "graph")
-	_button(center, "Brief", "Compile locally", brief, "note")
-	center.add_child(VSeparator.new())
-	run_button = _button(center, "Run canvas", "Run local functions  ·  Ctrl/Cmd Enter", run_canvas, "play")
-	run_button.add_theme_stylebox_override("normal", _style(Color("#324b43")))
-	run_button.add_theme_color_override("font_color", MINT)
-	run_button.add_theme_color_override("icon_normal_color", MINT)
-	_button(center, "", "Commands  ·  Ctrl/Cmd K", commands.palette, "keyboard")
-	var actions := _bar(PRESET_TOP_RIGHT, Vector2(-18, 16))
-	_button(actions, "", "Undo  ·  Ctrl/Cmd Z", func(): _apply({"op":"undo"}), "undo")
-	_button(actions, "", "Redo  ·  Ctrl/Cmd Shift Z", func(): _apply({"op":"redo"}), "redo")
-	actions.add_child(VSeparator.new())
-	_button(actions, "", "New canvas", func(): _replace("new"), "file-plus")
-	_button(actions, "Open", "Open graph JSON", func(): _replace("open"))
-	_button(actions, "Save as", "Save a graph copy", _save, "save")
+	var row := _bar(PRESET_TOP_LEFT, Vector2(16, 16))
+	_button(row, "", "Workspace sidebar", workspace, "sidebar")
+	title_button = _button(row, "Workspace", "Canvases and examples", desk.home, "mark")
+	title_button.add_theme_constant_override("icon_max_width", 21)
+	_button(row, "", "File options", _file_menu, "down").custom_minimum_size.x = 26
+	var actions := _bar(PRESET_TOP_RIGHT, Vector2(-16, 16))
+	_button(actions, "", "Chat", chat, "chat")
+	_button(actions, "", "More  ·  Ctrl/Cmd K", _more_menu, "more")
 
 func _toolbar() -> void:
-	var row := _bar(PRESET_CENTER_BOTTOM, Vector2(0, -42))
-	for item in [["select","Select  ·  V","select"], ["pan","Pan  ·  H","hand"],
-			["ink","Draw  ·  B","pen"], ["erase","Erase  ·  E","eraser"],
-			["connect","Connect  ·  C","link"]]:
+	var row := _bar(PRESET_CENTER_TOP, Vector2(0, 16))
+	for item in [["select","Select  ·  V","select"], ["ink","Draw  ·  B","pen"],
+			["erase","Erase  ·  E","eraser"], ["capture","Capture canvas region  ·  R","capture"]]:
 		tools[item[0]] = _button(row, "", item[1], _choose.bind(item[0]), item[2])
-	row.add_child(pen_options)
-	canvas.ink_width = 4.0
-	canvas.ink_color = INK[0]
+	row.add_child(VSeparator.new())
+	_button(row, "", "Add to canvas", _add_menu, "plus")
+	pen_options = _bar(PRESET_CENTER_TOP, Vector2(0,72), true)
 	for color in INK:
 		var swatch := _button(pen_options, "●", "Pen colour", _set_color.bind(color))
-		swatch.add_theme_font_size_override("font_size", 21)
+		swatch.add_theme_font_size_override("font_size", 19)
 		swatch.add_theme_color_override("font_color", Color.hex((color << 8) | 255))
-	row.add_child(VSeparator.new())
-	_button(row, "Note", "New note  ·  N", _edit.bind({}), "note")
-	var zoom := _bar(PRESET_BOTTOM_RIGHT, Vector2(-18, -42))
-	_button(zoom, "−", "Zoom out", canvas.zoom_by.bind(0.8))
-	zoom_label.custom_minimum_size.x = 46
+	for w in [2,4,8]:
+		_button(pen_options, str(w), "Stroke width", func(): canvas.ink_width = w)
+	var history := _bar(PRESET_BOTTOM_LEFT, Vector2(16, -16), true)
+	_button(history, "", "Undo  ·  Ctrl/Cmd Z", func(): _apply({"op":"undo"}), "undo")
+	_button(history, "", "Redo  ·  Ctrl/Cmd Shift Z", func(): _apply({"op":"redo"}), "redo")
+	var center := _bar(PRESET_CENTER_BOTTOM, Vector2(0,-16))
+	run_button = _button(center, "Run canvas", "Run  ·  Ctrl/Cmd Enter", run_canvas, "play")
+	run_button.add_theme_font_size_override("font_size",13)
+	run_button.add_theme_constant_override("icon_max_width",16)
+	run_button.add_theme_stylebox_override("normal", _style(Color("#324b43" if dark else "#e3f2ec")))
+	run_button.add_theme_color_override("font_color", MINT)
+	run_button.add_theme_color_override("icon_normal_color", MINT)
+	var zoom := _bar(PRESET_BOTTOM_RIGHT, Vector2(-16, -16), true)
+	_button(zoom, "", "Zoom out", canvas.zoom_by.bind(0.8), "minus")
+	zoom_label = Label.new()
+	zoom_label.custom_minimum_size.x = 42
 	zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zoom_label.add_theme_color_override("font_color", fg)
+	zoom_label.add_theme_font_size_override("font_size",13)
 	zoom.add_child(zoom_label)
-	_button(zoom, "+", "Zoom in", canvas.zoom_by.bind(1.25))
+	_button(zoom, "", "Zoom in", canvas.zoom_by.bind(1.25), "plus")
 	_button(zoom, "", "Fit canvas  ·  F", canvas.fit, "fit")
-	add_child(status)
-	status.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
-	status.offset_top = -35
-	status.offset_bottom = -9
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	status.mouse_filter = MOUSE_FILTER_IGNORE
-	status.add_theme_font_size_override("font_size", 13)
-
-func _set_color(value: int) -> void:
-	canvas.ink_color = value
+	zoom.add_child(VSeparator.new())
+	_button(zoom, "", "Inspector", inspect_panel, "inspector")
+	_button(zoom, "", "Focus mode  ·  Escape to return", _focus_mode, "eye")
+	_choose(tool)
 
 func _choose(name_of_tool: String) -> void:
 	tool = name_of_tool
 	canvas.set_tool(tool)
-	pen_options.visible = tool == "ink"
+	pen_options.get_parent().visible = tool == "ink"
 	for key in tools:
 		var b: Button = tools[key]
-		b.add_theme_stylebox_override("normal", _style(Color("#324b43") if key == tool else Color.TRANSPARENT))
-		b.add_theme_color_override("icon_normal_color", MINT if key == tool else Color("#dadfe5"))
+		b.add_theme_stylebox_override("normal", _style(hover if key == tool else Color.TRANSPARENT,8))
 	_hint()
+	if tool in ["pan","connect","capture"]:
+		_message(HINTS[tool])
 
 func _hint() -> void:
-	status.text = HINTS[tool]
-	status.add_theme_color_override("font_color", MUTED)
+	status.hide()
+
+func _set_color(value: int) -> void:
+	canvas.ink_color = value
 
 func _message(text: String, error := false) -> void:
 	status.text = text
-	status.add_theme_color_override("font_color", Color("#ffac97") if error else MINT)
+	status.show()
+	status.add_theme_color_override("font_color", Color("#ffb8ab") if error else Color.WHITE)
 	toast.start(5.0 if error else 2.5)
+
+func _menu(at: Vector2, entries: Array) -> void:
+	popup.clear()
+	callbacks.clear()
+	for entry in entries:
+		if entry.is_empty():
+			popup.add_separator()
+		else:
+			if entry.size() > 2:
+				popup.add_icon_item(icon(entry[2]), entry[0], callbacks.size())
+				popup.set_item_icon_modulate(popup.item_count - 1,fg)
+			else:
+				popup.add_item(entry[0], callbacks.size())
+			callbacks.append(entry[1])
+	popup.min_size = Vector2i(192, 0)
+	popup.reset_size()
+	popup.popup(Rect2i(Vector2i(at),Vector2i(192,0)))
+
+func _file_menu() -> void:
+	_menu(Vector2(16,70), [["Canvases and examples",desk.home],["New canvas",_replace.bind("new")],["Open…",_replace.bind("open")],["Save as…",_save],["Canvas outline",outline]])
+
+func _add_menu() -> void:
+	_menu(Vector2(size.x/2-96,70), [
+		["Function",desk._place.bind("templates","basic-function"),"code"],
+		["System",desk._place.bind("templates","basic-system"),"box"],
+		["Note",_edit.bind({}),"note"],[],["Library",library,"graph"]])
+
+func _arrange() -> void:
+	if _apply({"op":"arrange"}):
+		canvas.fit()
+
+func _more_menu() -> void:
+	_menu(Vector2(size.x-225,70), [["Commands    Ctrl/Cmd K",commands.palette],["Library",library],["Inspector",inspect_panel],["Canvas outline",outline],["Arrange cards",_arrange],["Compile brief",brief],["Last results",desk.show_last],[],["Switch to light" if dark else "Switch to dark",toggle_theme],["Focus mode",_focus_mode],["Save as…",_save]])
+
+func _focus_mode() -> void:
+	focused = not focused
+	_close_panels()
+	for bar in bars:
+		bar.visible = not focused
+	if not focused:
+		_choose(tool)
+	else:
+		_message("Press Escape to restore controls")
+
+func _close_panels() -> void:
+	for panel in [sidebar, inspector, chat_panel]:
+		if panel.is_open():
+			panel.close()
+
+func _panel(panel) -> void:
+	var was_open: bool = panel.is_open()
+	_close_panels()
+	if not was_open:
+		panel.open()
+
+func workspace() -> void:
+	_panel(sidebar)
+
+func inspect_panel() -> void:
+	_panel(inspector)
+
+func chat() -> void:
+	_panel(chat_panel)
+
+func capture() -> void:
+	_choose("capture")
+
+func _capture_region(rect: Rect2) -> void:
+	_choose("select")
+	_close_panels()
+	for bar in bars:
+		bar.hide()
+	_hint()
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	for bar in bars:
+		bar.visible = not focused
+	pen_options.get_parent().hide()
+	var area := Rect2i(rect.abs()).intersection(Rect2i(Vector2i.ZERO,image.get_size()))
+	if area.has_area():
+		captured = image.get_region(area)
+		png.current_file = "Canvas capture.png"
+		png.popup_centered_ratio(0.7)
+
+func toggle_theme() -> void:
+	dark = not dark
+	_apply_theme()
+	_close_panels()
+	var old_zoom := zoom_label.text
+	for bar in bars:
+		remove_child(bar)
+		bar.queue_free()
+	bars.clear()
+	_header()
+	_toolbar()
+	zoom_label.text = old_zoom
+	canvas.set_dark(dark)
+	_update_title()
+
+func _update_title() -> void:
+	get_window().title = document_name + (" •" if dirty else "") + " — Looseleaf"
+	title_button.tooltip_text = document_name + ("  ·  Unsaved" if dirty else "")
+	run_button.text = "Running…" if desk.running else ("Fetch & run" if graph.needs_live() else "Run canvas")
+	run_button.disabled = desk.running
 
 func _apply(command: Dictionary) -> bool:
 	var error := str(graph.command(JSON.stringify(command, "", true, true)))
@@ -200,7 +403,9 @@ func _apply(command: Dictionary) -> bool:
 		var data: Dictionary = JSON.parse_string(graph.snapshot())
 		canvas.set_graph(data)
 		desk.changed(data)
-		if op in ["add", "duplicate", "template"]:
+		canvas.set_results({})
+		inspector.changed(op in ["open","demo","new"])
+		if op in ["add", "duplicate", "template", "create_function"]:
 			canvas.select_node(data.nodes.back().id)
 	if op in ["new", "demo", "open"]:
 		document_name = command.get("path", "Field recording" if op == "demo" else "Untitled").get_file()
@@ -213,12 +418,13 @@ func _apply(command: Dictionary) -> bool:
 		document_name = command.path.get_file()
 		_message("Saved " + document_name)
 	dirty = op not in ["new", "demo", "open", "save"]
-	title_label.text = "  " + document_name + ("  •" if dirty else "")
-	title_label.tooltip_text = document_name
+	sidebar.changed(op)
+	_update_title()
 	return true
 
 func library() -> void:
-	desk.library()
+	_close_panels()
+	library_panel.open()
 
 func outline() -> void:
 	desk.outline()
@@ -236,14 +442,23 @@ func _inspect(node: Dictionary) -> void:
 		_edit(node)
 
 func _dialogs() -> void:
+	add_child(png)
+	png.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	png.access = FileDialog.ACCESS_FILESYSTEM
+	png.filters = PackedStringArray(["*.png ; Canvas capture"])
+	png.file_selected.connect(func(path):
+		var failed := captured.save_png(path) != OK
+		_message("Could not save PNG" if failed else "Saved " + path.get_file(), failed)
+		captured = null)
+	png.canceled.connect(func(): captured = null)
 	add_child(files)
 	files.access = FileDialog.ACCESS_FILESYSTEM
 	files.filters = PackedStringArray(["*.json ; Looseleaf graph"])
 	files.file_selected.connect(func(path):
 		_apply({"op": "save" if files.file_mode == FileDialog.FILE_MODE_SAVE_FILE else "open", "path": path}))
 	add_child(confirm)
-	confirm.dialog_text = "Discard unsaved changes to this canvas?"
-	confirm.ok_button_text = "Discard"
+	confirm.dialog_text = "Leave this canvas without exporting your changes?"
+	confirm.ok_button_text = "Continue"
 	add_child(editor)
 	editor.dialog_hide_on_ok = false
 	editor.ok_button_text = "Apply"
@@ -290,7 +505,8 @@ func _save() -> void:
 	files.popup_centered_ratio(0.75)
 
 func _replace(op: String) -> void:
-	if dirty:
+	sidebar.flush()
+	if dirty and (sidebar.unsaved or sidebar.active.is_empty()):
 		for connection in confirm.confirmed.get_connections():
 			confirm.confirmed.disconnect(connection.callable)
 		confirm.confirmed.connect(_proceed.bind(op), CONNECT_ONE_SHOT)
@@ -300,7 +516,9 @@ func _replace(op: String) -> void:
 
 func _proceed(op: String) -> void:
 	match op:
-		"quit": get_tree().quit()
+		"quit":
+			sidebar.flush()
+			get_tree().quit()
 		"open":
 			files.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 			files.popup_centered_ratio(0.75)
@@ -323,7 +541,9 @@ func _notification(what: int) -> void:
 		_replace("quit")
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if commands.is_open() or event.echo:
+	if commands.is_open() or library_panel.is_open() or results.is_open() or event.echo:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
 		return
 	if event.keycode == KEY_SPACE:
 		if event.pressed:
@@ -347,6 +567,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_: return
 	else:
 		match event.keycode:
+			KEY_ESCAPE:
+				if focused:
+					_focus_mode()
+				else:
+					_choose("select")
+			KEY_R: capture()
 			KEY_L: library()
 			KEY_V: _choose("select")
 			KEY_B: _choose("ink")
@@ -354,7 +580,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_E: _choose("erase")
 			KEY_H: _choose("pan")
 			KEY_N: _edit({})
-			KEY_F: canvas.fit()
+			KEY_F, KEY_0: canvas.fit()
 			_: return
 	get_viewport().set_input_as_handled()
 

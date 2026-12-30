@@ -7,10 +7,39 @@ signal wire_requested(source: Dictionary, target: Dictionary)
 signal context_requested(node: Dictionary, at: Vector2)
 signal zoom_changed(value: float)
 
-const CARD := Vector2(260, 160)
-const ACCENTS := [Color("#9be4c3"), Color("#ffcb92"), Color("#98caf9"), Color("#c5afff")]
-const PAPER := Color("#17191c")
+signal capture_requested(rect: Rect2)
 
+# Mirrors crates/editor/src/editor/geometry.rs and design/card.rs.
+const CARD := Vector2(236, 128)
+const FUNCTION_BODY := 118.0
+const PIN_ROW := 30.0
+const PAPER := Color("#f8f8f8")
+const ICONS := {
+	"note":preload("res://icons/note.svg"),
+	"system":preload("res://icons/box.svg"),
+	"function":preload("res://icons/code.svg")
+}
+const ACCENT := {
+	"note":[Color("#794611"), Color("#f6c18b")],
+	"system":[Color("#126347"), Color("#7adabe")],
+	"function":[Color("#1c528a"), Color("#98c3f1")]
+}
+const BADGE := {
+	"note":[Color("#faeedc"), Color("#473627")],
+	"system":[Color("#ddf1ea"), Color("#213e37")],
+	"function":[Color("#e3effa"), Color("#263747")]
+}
+
+var _font := SystemFont.new()
+var _dark := false
+var _results := {}
+var _links := {}
+var _hover := ""
+var _link_pin := ""
+var _body_color: Color
+var _secondary: Color
+var _text: Color
+var _divider: Color
 var ink_color: int = 0x9be4c3
 var ink_width: float = 4.0
 var _nodes := {}
@@ -28,12 +57,14 @@ var _touches := {}
 var _hold := Timer.new()
 var _origin := Vector2.ZERO
 var _zoom := 1.0
-var _title_font := FontVariation.new()
+
 
 
 func _ready() -> void:
-	_title_font.base_font = get_theme_default_font()
-	_title_font.variation_embolden = 0.6
+	_font.font_names = ["Arial", "Liberation Sans", "Helvetica Neue", "Noto Sans"]
+	_font.hinting = TextServer.HINTING_LIGHT
+	set_dark(_dark)
+	mouse_exited.connect(func(): _hover = ""; queue_redraw())
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	get_window().focus_exited.connect(_cancel)
 	_hold.one_shot = true
@@ -42,10 +73,36 @@ func _ready() -> void:
 	_hold.timeout.connect(func(): _context(_down))
 
 
+func set_dark(value: bool) -> void:
+	_dark = value
+	_body_color = Color("#252525") if value else Color.WHITE
+	_text = Color("#f4f4f4") if value else Color("#181818")
+	_secondary = Color("#cdcdcd") if value else Color("#414141")
+	_divider = Color("#353535") if value else Color("#e5e5e5")
+	queue_redraw()
+
+
+func set_results(report: Dictionary) -> void:
+	_results.clear()
+	for result in report.get("results", []):
+		var text: String = result.text
+		_results[result.id] = "Failed" if text.begins_with("Failed:") else (
+			"Blocked" if text.begins_with("Blocked:") else "Complete")
+	queue_redraw()
+
+
 func set_graph(data: Dictionary) -> void:
+	_links.clear()
+	_results.clear()
 	_nodes.clear()
 	for node in data.nodes:
 		_nodes[node.id] = node
+		_links[node.id] = {"incoming":0, "outgoing":0, "pins":{}}
+	for edge in data.edges:
+		_links[edge.from].outgoing += 1
+		_links[edge.to].incoming += 1
+		if edge.get("input"):
+			_links[edge.to].pins[edge.input] = true
 	_edges = data.edges
 	_strokes = data.strokes
 	if not _nodes.has(_selected):
@@ -70,7 +127,7 @@ func focus_node(id: String) -> void:
 	_cancel()
 	select_node(id)
 	_zoom = clampf(_zoom, 1.0, 1.5)
-	_origin = size * 0.5 - Vector2(0, 13) - (_position(id) + CARD * 0.5) * _zoom
+	_origin = size * 0.5 - _rect(id).get_center() * _zoom
 	zoom_changed.emit(_zoom)
 
 
@@ -115,14 +172,14 @@ func _world(p: Vector2) -> Vector2:
 
 
 func center_world() -> Vector2:
-	return _world(size * 0.5 - Vector2(0, 13))
+	return _world(size * 0.5)
 
 
 func fit() -> void:
 	var bounds := Rect2()
 	var empty := true
 	for node in _nodes.values():
-		var rect := Rect2(Vector2(node.x, node.y), CARD)
+		var rect := Rect2(Vector2(node.x, node.y), _dimensions(node))
 		bounds = rect if empty else bounds.merge(rect)
 		empty = false
 	for stroke in _strokes:
@@ -130,11 +187,11 @@ func fit() -> void:
 			var point := Vector2(p[0], p[1])
 			bounds = Rect2(point, Vector2.ZERO) if empty else bounds.expand(point)
 			empty = false
-	var room := (size - Vector2(96, 236)).max(Vector2.ONE)
-	_zoom = clampf(minf(room.x / maxf(bounds.size.x, 1), room.y / maxf(bounds.size.y, 1)), 0.001, 1.25)
+	var room := (size - Vector2(88, 152)).max(Vector2.ONE)
+	_zoom = clampf(minf(room.x / maxf(bounds.size.x, 1), room.y / maxf(bounds.size.y, 1)), 0.001, 1.08)
 	if empty:
 		_zoom = 1.0
-	_origin = size * 0.5 - Vector2(0, 13) - bounds.get_center() * _zoom
+	_origin = size * 0.5 - bounds.get_center() * _zoom
 	zoom_changed.emit(_zoom)
 	queue_redraw()
 
@@ -153,13 +210,51 @@ func _position(id: String) -> Vector2:
 	return pos + _drag_delta if id == _selected else pos
 
 
+func _dimensions(node: Dictionary) -> Vector2:
+	if node.kind == "system":
+		return Vector2(CARD.x, 108)
+	if node.kind == "function":
+		var rows := maxi(node.get("inputs", {}).size(), node.get("outputs", []).size())
+		return Vector2(CARD.x, FUNCTION_BODY + PIN_ROW * rows)
+	return CARD
+
+
+func _rect(id: String) -> Rect2:
+	return Rect2(_position(id), _dimensions(_nodes[id]))
+
+
+func _names(node: Dictionary, output: bool) -> Array:
+	if output:
+		return node.get("outputs", [])
+	return node.get("input_order", node.get("inputs", {}).keys())
+
+
+func _jack(id: String, output: bool, pin: String) -> Vector2:
+	var rect := _rect(id)
+	var index := _names(_nodes[id], output).find(pin)
+	var y := rect.size.y * 0.5 if index < 0 else FUNCTION_BODY + (index + 0.5) * PIN_ROW
+	return rect.position + Vector2(rect.size.x if output else 0, y)
+
+
+func _jack_at(p: Vector2, output: bool) -> Dictionary:
+	var reach := maxf(12, 6.5 * _zoom + 5.5) / _zoom
+	for id in _nodes:
+		if not _rect(id).grow(reach).has_point(p):
+			continue
+		var names := _names(_nodes[id], output)
+		for pin in (names if names else [""]):
+			if _jack(id, output, pin).distance_to(p) <= reach:
+				return {"id":id, "pin":pin}
+	return {}
+
+
 func _hit(p: Vector2) -> String:
-	if not _selected.is_empty() and Rect2(_position(_selected), CARD).has_point(p):
+	if not _selected.is_empty() and _rect(_selected).has_point(p):
 		return _selected
 	var ids := _nodes.keys()
 	ids.reverse()
 	for id in ids:
-		if Rect2(_position(id), CARD).has_point(p):
+		if _rect(id).has_point(p):
 			return id
 	return ""
 
@@ -236,6 +331,8 @@ func _begin(p: Vector2, twice: bool, middle: bool) -> void:
 	var world := _world(p)
 	if middle or Input.is_key_pressed(KEY_SPACE) or _tool == "pan":
 		_gesture = "pan"
+	elif _tool == "capture":
+		_gesture = "capture"
 	elif _tool == "ink":
 		_gesture = "ink"
 		_points = [[world.x, world.y, 1.0]]
@@ -243,9 +340,15 @@ func _begin(p: Vector2, twice: bool, middle: bool) -> void:
 		_gesture = "erase"
 		_erase(world)
 	else:
-		var id := _hit(world)
+		var jack := _jack_at(world, true)
+		var id: String = jack.get("id", _hit(world))
 		select_node(id)
-		if _tool == "connect":
+		if jack and _tool == "select":
+			_link = id
+			_link_pin = jack.pin
+			_gesture = "link"
+		elif _tool == "connect":
+			_link_pin = jack.get("pin", "")
 			if _link != "" and id != "" and id != _link:
 				_connect_nodes(_link, id)
 				_link = ""
@@ -289,8 +392,14 @@ func _motion(p: Vector2, pressure: float) -> void:
 			_points.append([world.x, world.y, value])
 		"erase":
 			_erase(world)
+		"capture":
+			pass
 		_:
 			if _link == "":
+				var id := _hit(world)
+				if id != _hover:
+					_hover = id
+					queue_redraw()
 				return
 	_pointer = p
 	queue_redraw()
@@ -302,12 +411,21 @@ func _finish(p: Vector2) -> void:
 	var op := _gesture
 	_gesture = ""
 	_drag_delta = Vector2.ZERO
-	if op == "link" and _link != "" and p.distance_to(_down) > 8:
-		var target := _hit(_world(p))
+	if op == "capture":
+		var rect := Rect2(_down, p - _down).abs().intersection(Rect2(Vector2.ZERO, size))
+		if rect.size.x >= 4 and rect.size.y >= 4:
+			capture_requested.emit(rect)
+	elif op == "link" and _link != "" and (_tool == "select" or p.distance_to(_down) > 8):
+		var world := _world(p)
+		var jack := _jack_at(world, false)
+		var target: String = jack.get("id", _hit(world))
 		if target != "" and target != _link:
-			_connect_nodes(_link, target)
-			_link = ""
+			if _link_pin != "" and jack.get("pin", "") != "":
+				requested.emit({"op":"wire","from":_link,"to":target,"output":_link_pin,"input":jack.pin})
+			else:
+				_connect_nodes(_link, target)
 			select_node(target)
+		_link = ""
 	elif op == "move" and not tapped and _selected != "" and p.distance_to(_down) > 2:
 		var pos := _position(_selected) + (p - _down) / _zoom
 		requested.emit({"op":"move", "id":_selected, "x":pos.x, "y":pos.y})
@@ -332,191 +450,233 @@ func _erase(p: Vector2) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), PAPER)
-	var step := 24.0 * _zoom
-	while step < 16.0:
-		step *= 2
-	var x := fposmod(_origin.x, step)
-	while x < size.x:
-		var y := fposmod(_origin.y, step)
-		while y < size.y:
-			draw_circle(Vector2(x, y), 1, Color("#34373d"))
-			y += step
-		x += step
-	draw_set_transform(_origin, 0, Vector2.ONE * _zoom)
-	var accents := {}
-	var index := 0
-	for id in _nodes:
-		accents[id] = ACCENTS[index % ACCENTS.size()]
-		index += 1
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#181818") if _dark else PAPER)
+	_grid()
 	for edge in _edges:
-		if _nodes.has(edge.from) and _nodes.has(edge.to):
-			_wire(edge.from, _position(edge.to) + CARD * 0.5, accents[edge.from], edge)
+		var a := _jack(edge.from, true, edge.get("output", ""))
+		var b := _jack(edge.to, false, edge.get("input", ""))
+		_wire(a, b, _accent(edge.from), _selected in [edge.from, edge.to])
 	if _link != "":
-		_wire(_link, _world(_pointer), accents[_link], {})
+		_wire(_jack(_link, true, _link_pin), _world(_pointer), _accent(_link), true)
 	for id in _nodes:
 		if id != _selected:
-			_card(id, accents[id])
+			_card(id)
 	if _selected != "":
-		_card(_selected, accents[_selected])
+		_card(_selected)
+	draw_set_transform(_origin, 0, Vector2.ONE * _zoom)
 	for stroke in _strokes:
 		_ink(stroke.points, stroke.color, stroke.width)
 	if not _points.is_empty():
 		_ink(_points, ink_color, ink_width)
+	if _gesture == "capture":
+		draw_set_transform(Vector2.ZERO)
+		var rect := Rect2(_down, _pointer - _down).abs()
+		var tint: Color = ACCENT.function[int(_dark)]
+		draw_rect(rect, Color(tint, 0.1))
+		draw_rect(rect, tint, false, 1.5)
+
+
+func _grid() -> void:
+	var step := 26.0 * _zoom
+	var stride := 1
+	while step < 15:
+		step *= 2
+		stride *= 2
+	if size.x * size.y / (step * step) > 24000:
+		return
+	var tint := Color("#b1b1b1") if _dark else Color("#575757")
+	for i in range(ceili(-_origin.x / step), ceili((size.x - _origin.x) / step)):
+		for j in range(ceili(-_origin.y / step), ceili((size.y - _origin.y) / step)):
+			var p := _origin + Vector2(i, j) * step
+			if i % (4 * stride) == 0 and j % (4 * stride) == 0:
+				draw_circle(p, 1.0, Color(tint, 0.30), true, -1, true)
+			elif i % (2 * stride) == 0 and j % (2 * stride) == 0:
+				draw_circle(p, 0.8, Color(tint, 0.23), true, -1, true)
+			else:
+				draw_circle(p, 0.56, Color(tint, 0.17), true, -1, true)
+
+
+func _accent(id: String) -> Color:
+	return ACCENT[_nodes[id].kind][int(_dark)]
 
 
 func _has_ports(node: Dictionary) -> bool:
 	return not node.get("inputs", {}).is_empty() or not node.get("outputs", []).is_empty()
 
 
-# One layout for both the card labels and the cable endpoints. Looseleaf allows
-# six ports on each side. The description yields space as rows are added.
-func _port_y(node: Dictionary, index: int) -> float:
-	var count := maxi(node.inputs.size(), node.outputs.size())
-	var spacing := minf(22, 74.0 / maxi(1, count - 1))
-	return 143.0 - (count - 1 - index) * spacing
-
-
-func _wire(id: String, end: Vector2, color: Color, edge: Dictionary) -> void:
-	var start := _position(id) + CARD * 0.5
+func _wire(start: Vector2, end: Vector2, color: Color, active: bool) -> void:
 	var delta := end - start
-	var axis := Vector2.RIGHT if absf(delta.x) >= CARD.x else Vector2.DOWN
-	axis *= signf(delta.dot(axis))
-	var named: bool = edge.get("input") or edge.get("output")
-	if named:
-		axis = Vector2.RIGHT
-		var source: Dictionary = _nodes[id]
-		var target: Dictionary = _nodes[edge.to]
-		if edge.get("output"):
-			start.y = _position(id).y + _port_y(source, source.outputs.find(edge.output))
-		if edge.get("input"):
-			end.y = _position(edge.to).y + _port_y(target, target.inputs.keys().find(edge.input))
-	var radius := absf(CARD.dot(axis)) * 0.5
-	start += axis * radius
-	if not edge.is_empty():
-		end -= axis * (radius + (5 if named else 1))
+	var reach := clampf(delta.x * 0.55, 44, 180) if delta.x >= 0 else clampf(
+		-delta.x * 0.35 + 70 + absf(delta.y) * 0.08, 90, 240)
+	var handle := Vector2(reach, 0)
 	var points := PackedVector2Array()
-	if named and end.x < start.x:
-		# Backward wires leave the right edge and reenter from the left.
-		var top := _position(id).y
-		var other := _position(edge.to).y
-		var route := minf(top, other) - 24
-		if absf(top - other) > CARD.y + 24:
-			route = (top + other + CARD.y) * 0.5
-		var a := Vector2(start.x, route)
-		var b := Vector2(end.x, route)
-		var bend := Vector2(48, 0)
-		for i in 17:
-			points.append(start.bezier_interpolate(start + bend, a + bend, a, i / 16.0))
-		for i in 17:
-			points.append(b.bezier_interpolate(b - bend, end - bend, end, i / 16.0))
-	else:
-		var handle := axis * maxf(12, (end - start).dot(axis) * 0.55)
-		for i in 33:
-			points.append(start.bezier_interpolate(start + handle, end - handle, end, i / 32.0))
-	var active: bool = id == _selected or edge.get("to") == _selected
-	var line := Color(color, 0.95 if active else 0.68)
-	draw_polyline(points, line, maxf(1.4 / _zoom, 2.8 if active else 2.0), true)
-	if not edge.is_empty() and _zoom >= 0.16:
-		var length := maxf(5 / _zoom, 9)
-		var arrow := end - axis * length
-		var normal := axis.orthogonal() * length * 0.5
-		draw_colored_polygon([end, arrow - normal, arrow + normal], color)
+	for i in 33:
+		var p := start.bezier_interpolate(start + handle, end - handle, end, i / 32.0)
+		points.append(_origin + p * _zoom)
+	var tint := Color(color, 1.0 if active else 0.72)
+	draw_polyline(points, tint, 2.25 if active else 1.75, true)
+	var length := 9.0 if active else 7.0
+	if delta.length() * _zoom > 4.5 * length:
+		var axis := points[15].direction_to(points[17]) * length
+		var back := points[16] - axis * 0.55
+		var wing := axis.orthogonal() * 0.68
+		draw_polyline([back + wing, points[16] + axis * 0.55, back - wing], tint, length * 0.38, true)
 
 
-func _label(text: String, origin: Vector2, width: float, pixels: int, color: Color,
-		bold := false, right := false) -> void:
+func _label(text: String, at: Vector2, width: float, pixels: int, color: Color, right := false) -> void:
+	if width < 2 or text.is_empty():
+		return
 	var line := TextLine.new()
-	line.add_string(text, _title_font if bold else get_theme_default_font(), pixels)
+	line.add_string(text, _font, pixels)
 	line.width = width
 	line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if right:
 		line.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	line.draw(get_canvas_item(), origin.round(), color)
+	line.draw(get_canvas_item(), (at - Vector2(0, line.get_size().y * 0.5)).round(), color)
 
 
-func _ports(node: Dictionary, corner: Vector2, accent: Color) -> void:
-	for output in [false, true]:
-		var names: Array = node.outputs if output else node.inputs.keys()
-		for i in names.size():
-			var p := corner + Vector2(CARD.x if output else 0, _port_y(node, i)) * _zoom
-			var radius := maxf(3, 4 * _zoom)
-			draw_circle(p, radius + _zoom, PAPER, true, -1, true)
-			draw_circle(p, radius, accent, true, -1, true)
-			if not output:
-				draw_circle(p, radius * 0.53, PAPER, true, -1, true)
-			_label(names[i], p + Vector2(-124 if output else 14, -8) * _zoom,
-				110 * _zoom, roundi(12 * _zoom), accent, false, output)
-
-
-func _card(id: String, accent: Color) -> void:
-	var rect := Rect2(_position(id), CARD)
-	if not Rect2(_world(Vector2.ZERO), size / _zoom).intersects(rect.grow(12)):
-		return
-	var node: Dictionary = _nodes[id]
-	var selected := _selected == id
+func _box(rect: Rect2, color: Color, radius: int) -> void:
 	var box := StyleBoxFlat.new()
-	box.set_corner_radius_all(13)
-	box.set_border_width_all(2 if selected else 1)
-	box.border_color = accent if selected else Color("#42464d").lerp(accent, 0.15)
-	box.bg_color = Color("#23252a").lerp(accent, 0.055)
-	box.shadow_color = Color(0, 0, 0, 0.22)
-	box.shadow_size = 8
-	box.shadow_offset = Vector2(0, 4)
+	box.set_corner_radius_all(radius)
+	box.bg_color = color
+	draw_style_box(box, rect)
+
+
+func _card(id: String) -> void:
+	var node: Dictionary = _nodes[id]
+	var area := _rect(id)
+	var rect := Rect2(_origin + area.position * _zoom, area.size * _zoom)
+	if not Rect2(Vector2.ZERO, size).intersects(rect.grow(16)):
+		return
+	var accent := _accent(id)
+	var box := StyleBoxFlat.new()
+	box.set_corner_radius_all(maxi(6, roundi(12 * _zoom)))
+	box.set_border_width_all(2 if _selected == id else 1)
+	box.border_color = Color("#515151") if _dark else Color("#c8c8c8")
+	if _selected == id:
+		box.border_color = accent
+	elif _hover == id:
+		box.border_color = Color("#898989") if _dark else Color("#808080")
+	box.bg_color = _body_color
+	box.shadow_color = Color(0, 0, 0, 0.18 if _dark else 0.045)
+	box.shadow_size = 14
+	box.shadow_offset = Vector2(0, 3)
 	draw_style_box(box, rect)
 	if _zoom < 0.14:
 		return
-	if _zoom < 0.58:
-		draw_set_transform(Vector2.ZERO)
-		var center := _origin + (rect.position + CARD * 0.5) * _zoom
-		var pixels := maxi(10, roundi(24 * _zoom))
-		_label(node.title, center - Vector2(112 * _zoom, pixels * 0.65),
-			224 * _zoom, pixels, accent, true)
-		draw_set_transform(_origin, 0, Vector2.ONE * _zoom)
+	var w := rect.size.x
+	var pos := rect.position
+	var pad := maxf(7, 14 * _zoom)
+	var title: String = node.title if node.title else "Untitled"
+	if _zoom < 0.49:
+		_label(title, pos + Vector2(pad, rect.size.y * 0.5), w - 2 * pad, 10, _text)
 		return
-	var font := get_theme_default_font()
-	var pos := rect.position + Vector2(19, 18)
-	# A tiny folded page distinguishes the note from the routing and function marks.
-	var mark := pos + Vector2(0, 1)
-	match node.kind:
-		"system":
-			for i in 5:
-				var h: float = [5, 10, 14, 8, 4][i]
-				var center := mark + Vector2(i * 3, 7)
-				draw_line(center - Vector2(0, h / 2), center + Vector2(0, h / 2), accent, 1.7, true)
-		"function":
-			for i in 3:
-				var top := mark + Vector2(i * 5, 0)
-				draw_line(top, top + Vector2(0, 14), accent, 1.2, true)
-				draw_circle(top + Vector2(0, [4, 10, 6][i]), 2, accent, true, -1, true)
-		_:
-			var icon := PackedVector2Array()
-			for v in [Vector2(0,0), Vector2(11,0), Vector2(11,9), Vector2(7,13), Vector2(0,13), Vector2(0,0)]:
-				icon.append(mark + v)
-			draw_polyline(icon, accent, 1.3, true)
-			draw_polyline([mark + Vector2(7,13), mark + Vector2(7,9), mark + Vector2(11,9)], accent, 1.3, true)
-	# Draw text in screen pixels to keep glyphs sharp at fractional zoom.
-	draw_set_transform(Vector2.ZERO)
-	var text_pos := (_origin + pos * _zoom).round()
-	var width := 222 * _zoom
-	var custom: bool = _has_ports(node) or node.get("code")
-	var kind: String = "LUA FUNCTION" if custom else node.kind.to_upper()
-	if node.get("images", []).size():
-		_label("IMG  %d" % node.images.size(), text_pos + Vector2(170, -2) * _zoom,
-			52 * _zoom, roundi(12 * _zoom), accent, false, true)
-	draw_string(font, text_pos + Vector2(22, 12) * _zoom, kind,
-		HORIZONTAL_ALIGNMENT_LEFT, 200 * _zoom, roundi(11 * _zoom), accent)
-	_label(node.title, text_pos + Vector2(0, 21 if custom else 25) * _zoom,
-		width, roundi(18 * _zoom), Color("#f3f4f6"), true)
-	var lines := 4
+	var icon_size := maxf(16, 21 * _zoom)
+	var badge := Rect2(pos + Vector2(pad, maxf(4, 11 * _zoom)), Vector2.ONE * icon_size)
+	_box(badge, BADGE[node.kind][int(_dark)], maxi(4, roundi(6 * _zoom)))
+	draw_texture_rect(ICONS[node.kind], badge.grow(-icon_size * 0.14), false, accent)
+	var title_x := badge.end.x + maxf(4, 7 * _zoom)
+	_label(title, Vector2(title_x, badge.get_center().y), rect.end.x - title_x - pad,
+		maxi(11, roundi(15 * _zoom)), _text)
+	var custom: bool = _has_ports(node) or not node.get("code", "").is_empty()
+	var pins_y := pos.y + (FUNCTION_BODY if custom else area.size.y) * _zoom
+	var footer_y := pins_y - 27 * _zoom
+	if _zoom >= 0.66:
+		_preview(node.body, Rect2(pos.x + pad, badge.end.y + 5 * _zoom, w - 2 * pad,
+			footer_y - badge.end.y - 9 * _zoom))
+		draw_line(Vector2(pos.x + 1, footer_y), Vector2(rect.end.x - 1, footer_y), _divider)
+		var kind: String = "LuaJIT" if custom else ("Plan" if node.kind == "function" else node.kind.capitalize())
+		var status := _status(node, custom)
+		var tint := _secondary
+		if status == "Complete":
+			tint = Color("#80dabb") if _dark else Color("#136245")
+		elif status in ["Failed", "Blocked"]:
+			tint = Color("#ff99a7") if _dark else Color("#a12132")
+		var at := Vector2(pos.x + pad, (pins_y + footer_y) / 2)
+		var px := maxi(9, roundi(12 * _zoom))
+		_label(kind, at, w * 0.35, px, accent)
+		_label(status, at + Vector2(w * 0.3, 0), w * 0.7 - 2 * pad, px, tint, true)
 	if _has_ports(node):
-		_ports(node, _origin + rect.position * _zoom, accent)
-		lines = maxi(0, 4 - maxi(node.inputs.size(), node.outputs.size()))
-	if lines > 0:
-		draw_multiline_string(font, text_pos + Vector2(0, 68 * _zoom), node.body.left(512),
-			HORIZONTAL_ALIGNMENT_LEFT, width, roundi(14 * _zoom), lines, Color("#c7cbd2"),
-			TextServer.BREAK_WORD_BOUND | TextServer.BREAK_MANDATORY | TextServer.BREAK_ADAPTIVE)
-	draw_set_transform(_origin, 0, Vector2.ONE * _zoom)
+		draw_line(Vector2(pos.x + 1, pins_y), Vector2(rect.end.x - 1, pins_y), _divider)
+		draw_line(Vector2(rect.get_center().x, pins_y), Vector2(rect.get_center().x, rect.end.y - 1), _divider)
+	for output in [false, true]:
+		var names := _names(node, output)
+		for pin in (names if names else [""]):
+			var p := _origin + _jack(id, output, pin) * _zoom
+			var r := maxf(5.4, 6.5 * _zoom)
+			draw_circle(p, r, accent, true, -1, true)
+			draw_circle(p, r - 1.6, _body_color, true, -1, true)
+			if output:
+				draw_circle(p, r * 0.38, accent, true, -1, true)
+			if pin != "" and _zoom >= 0.6:
+				_pin_label(node, p, pin, output)
+
+
+func _preview(body: String, area: Rect2) -> void:
+	var text := body.strip_edges().left(512).replace("\n", " ").replace("\t", " ")
+	if text.is_empty():
+		text = "No description yet"
+	var px := maxi(9, roundi(13 * _zoom))
+	var step := 16.5 * _zoom
+	var paragraph := TextParagraph.new()
+	paragraph.width = area.size.x
+	paragraph.break_flags = TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	paragraph.add_string(text, _font, px)
+	var lines := mini(paragraph.get_line_count(), mini(3, roundi(area.size.y / step)))
+	var at := area.position + Vector2(0, 0.5 * (area.size.y - (lines - 1) * step))
+	for i in lines:
+		var span := paragraph.get_line_range(i)
+		var content := text.substr(span.x, span.y - span.x).strip_edges()
+		if i + 1 == lines and paragraph.get_line_count() > lines:
+			content += "…"
+		_label(content, at, area.size.x, px, _secondary)
+		at.y += step
+
+
+func _status(node: Dictionary, custom: bool) -> String:
+	var links: Dictionary = _links[node.id]
+	if custom:
+		if _results.has(node.id):
+			return _results[node.id]
+		var missing := 0
+		for key in node.inputs:
+			if not links.pins.has(key) and node.inputs[key].strip_edges().is_empty():
+				missing += 1
+		return "%d missing" % missing if missing else "Ready"
+	if links.incoming and links.outgoing:
+		return "%d in  ·  %d out" % [links.incoming, links.outgoing]
+	if links.incoming:
+		return "1 prerequisite" if links.incoming == 1 else "%d prerequisites" % links.incoming
+	if links.outgoing:
+		return "Feeds 1 node" if links.outgoing == 1 else "Feeds %d nodes" % links.outgoing
+	return "Unconnected"
+
+
+func _pin_label(node: Dictionary, p: Vector2, key: String, output: bool) -> void:
+	var tint := _text
+	var value := "—"
+	if not output:
+		if _links[node.id].pins.has(key):
+			value = "Linked"
+			tint = ACCENT.function[int(_dark)]
+		else:
+			value = node.inputs[key].strip_edges().left(14).replace("\n", " ")
+			if value.is_empty():
+				value = "Empty"
+				tint = Color("#f4c486") if _dark else Color("#784708")
+	var px := maxi(8, roundi(12 * _zoom))
+	var font := _font
+	var pad := 4 * _zoom
+	var max_width := 102 * _zoom
+	var name_w := minf(font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x, max_width * 0.59)
+	var chip_w := minf(font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 2 * pad,
+		minf(51 * _zoom, max_width - name_w - pad))
+	var name_at := p + Vector2(-14 * _zoom - name_w if output else 14 * _zoom, 0)
+	var chip_at := name_at + Vector2(-chip_w - pad if output else name_w + pad, 0)
+	var rect := Rect2(chip_at - Vector2(0, 9 * _zoom), Vector2(chip_w, 18 * _zoom))
+	_box(rect, Color("#161616") if _dark else Color("#f4f4f4"), roundi(4 * _zoom))
+	_label(key, name_at, name_w + 1, px, _secondary)
+	_label(value, chip_at + Vector2(pad, 0), chip_w - 2 * pad + 1, px, tint)
 
 
 func _ink(points: Array, rgb: int, width: float) -> void:

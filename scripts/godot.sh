@@ -31,7 +31,9 @@ worker=looseleaf-offline
 if [[ $lib == *.dll ]]; then worker+=.exe; fi
 cp "$bridge/target/debug/$worker" "$project/bin/$worker.tmp"
 mv "$project/bin/$worker.tmp" "$project/bin/$worker"
-for icon in image graph box play keyboard code mark note select pen eraser link fit save file-plus; do
+for source in assets/icons/looseleaf-*.svg; do
+    icon=${source##*looseleaf-}
+    icon=${icon%.svg}
     sed 's/currentColor/#ffffff/g' "assets/icons/looseleaf-$icon.svg" > "$project/icons/$icon.svg"
 done
 # Register before the first import so the native extension initializes at startup.

@@ -281,6 +281,7 @@ mod tests {
     }
 }
 
+pub mod placement;
 mod search;
 pub mod starter;
 pub use search::live_topic;

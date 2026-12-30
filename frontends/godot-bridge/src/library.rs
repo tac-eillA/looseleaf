@@ -1,11 +1,10 @@
-//! Reuse the runtime's built-in Lua definitions and sample values. The online
-//! Daily Reading Plan is intentionally absent from this offline catalog.
-use anyhow::{Context, Result, bail};
-use looseleaf_domain::graph::{Graph, NodeEdit, NodeId, NodeKind};
+//! Built-in templates and starter workflows. Placement itself is always offline.
+use anyhow::{Context, Result};
+use looseleaf_domain::graph::{Blueprint, Graph, NODE_W, Node, NodeEdit, NodeId, NodeKind};
 use looseleaf_runtime::reading::starter::{self, Kit, Seed};
 use serde_json::{Value, json};
 
-const OFFLINE: [Kit; 3] = [Kit::Clean, Kit::Estimate, Kit::Learn];
+const KITS: [Kit; 4] = [Kit::Learn, Kit::Clean, Kit::Estimate, Kit::Daily];
 
 const BASIC: [(&str, NodeKind, &str); 3] = [
     (
@@ -25,37 +24,44 @@ const BASIC: [(&str, NodeKind, &str); 3] = [
     ),
 ];
 
-fn templates() -> Vec<Seed> {
-    let mut nodes = starter::catalog();
-    if let Some((topic, _)) = nodes.iter_mut().find(|(t, _)| t.title == "Enter topic") {
-        topic.description =
-            "Run the solar panel example in sample mode. Live research is unavailable here.".into();
-    }
-    nodes
+// The desktop library presents this example before the workflow templates.
+fn function_templates() -> impl Iterator<Item = Seed> {
+    let example = looseleaf_runtime::NodeTemplate {
+        title: "Clamp value".into(),
+        description: "Keep a number between a minimum and maximum. Also report whether it changed."
+            .into(),
+        blueprint: Blueprint {
+            inputs: vec!["value".into(), "minimum".into(), "maximum".into()],
+            outputs: vec!["result".into(), "changed".into()],
+            code: r#"return function(input)
+    local result = math.max(input.minimum, math.min(input.maximum, input.value))
+    return { result = result, changed = result ~= input.value }
+end"#
+                .into(),
+        },
+    };
+    let defaults = [("value", "15"), ("minimum", "1"), ("maximum", "10")]
+        .map(|(k, v)| (k.into(), v.into()))
+        .into();
+    std::iter::once((example, defaults)).chain(starter::catalog())
 }
 
 pub fn catalog() -> String {
-    let kits = OFFLINE.map(|k| {
+    let kits = KITS.map(|k| {
         let (id, title, description) = k.label();
-        let description = if k == Kit::Learn {
-            "Offline · Explore the solar panel example"
-        } else {
-            description
-        };
         json!({"id":id, "title":title, "description":description})
     });
     let mut items:Vec<Value> = BASIC.into_iter().map(|(id,kind,description)|
         json!({"id":id, "title":kind.label(), "description":description})
     ).collect();
     items.extend(
-        templates()
-            .into_iter()
+        function_templates()
             .map(|(t, _)| json!({"id":t.title, "title":t.title, "description":t.description})),
     );
     json!({"kits":kits, "templates":items}).to_string()
 }
 
-fn place(graph: &mut Graph, (template, inputs): Seed, x: f32, y: f32) -> Result<NodeId> {
+pub(super) fn place(graph: &mut Graph, (template, inputs): Seed, x: f32, y: f32) -> Result<NodeId> {
     template.check_source()?;
     let id = graph.add_node(
         NodeKind::Function,
@@ -80,47 +86,36 @@ pub fn template(graph: &mut Graph, id: &str, x: f32, y: f32) -> Result<()> {
         graph.add_node(kind, kind.label(), description, x, y)?;
         return Ok(());
     }
-    let seed = templates()
-        .into_iter()
+    let seed = function_templates()
         .find(|(t, _)| t.title == id)
         .context("Unknown template")?;
     place(graph, seed, x, y)?;
     Ok(())
 }
 
+// Match the Godot renderer's card sizes, including its named pin rows.
+fn function_height(bp: &Blueprint) -> f32 {
+    118. + 30. * bp.inputs.len().max(bp.outputs.len()) as f32
+}
+
+fn height(node: &Node) -> f32 {
+    match &node.blueprint {
+        Some(bp) => function_height(bp),
+        None if node.kind == NodeKind::Note => 128.,
+        None if node.kind == NodeKind::System => 108.,
+        None => 118.,
+    }
+}
+
 pub fn kit(graph: &mut Graph, id: &str) -> Result<()> {
-    let kit = OFFLINE
+    let kit = KITS
         .into_iter()
         .find(|k| k.label().0 == id)
-        .context("Unknown offline workflow")?;
-    let mut seeds = match kit {
-        Kit::Clean => starter::clean().to_vec(),
-        Kit::Estimate => starter::estimate().to_vec(),
-        Kit::Learn => {
-            let mut nodes = starter::learn();
-            nodes[0].0.description = "Explore the solar panel example in sample mode.".into();
-            nodes
-        }
-        Kit::Daily => bail!("Daily reading requires a network connection"),
-    };
-    let wires: &[(usize, &str, usize, &str)] = match kit {
-        Kit::Clean => &[(0, "items", 1, "items"), (1, "unique", 2, "items")],
-        Kit::Estimate => &[(0, "count", 1, "words"), (1, "minutes", 2, "left")],
-        _ => &[
-            (0, "collection", 1, "collection"),
-            (0, "collection", 2, "collection"),
-            (0, "collection", 3, "collection"),
-            (1, "items", 4, "a"),
-            (2, "items", 4, "b"),
-            (3, "items", 4, "c"),
-            (4, "items", 5, "items"),
-            (5, "sources", 6, "sources"),
-        ],
-    };
+        .context("Unknown workflow")?;
     let top = graph
         .nodes()
         .iter()
-        .map(|n| n.y + 255.)
+        .map(|n| n.y + height(n) + 64.)
         .chain(
             graph
                 .strokes()
@@ -134,25 +129,65 @@ pub fn kit(graph: &mut Graph, id: &str) -> Result<()> {
         .map(|n| n.x)
         .reduce(f32::min)
         .unwrap_or_default();
-    for &(_, _, to, pin) in wires {
-        seeds[to].1.remove(pin);
-    }
-    let mut ids = Vec::new();
-    for (i, seed) in seeds.into_iter().enumerate() {
-        let (col, row) = if kit == Kit::Learn {
-            [(0, 1), (1, 0), (1, 1), (1, 2), (2, 1), (3, 1), (4, 1)][i]
-        } else {
-            (i, 0)
-        };
-        ids.push(place(
-            graph,
-            seed,
-            left + col as f32 * 350.,
-            top + row as f32 * 210.,
-        )?);
-    }
-    for &(from, out, to, input) in wires {
-        graph.connect_ports(ids[from], Some(out.into()), ids[to], Some(input.into()))?;
-    }
+    *graph = looseleaf_runtime::reading::placement::place(
+        graph,
+        kit,
+        |_| Ok((left, top)),
+        NODE_W,
+        function_height,
+    )?;
     Ok(())
+}
+
+/// Arrange connected cards in dependency order. Unwired notes form a compact
+/// grid underneath. Keep ink fixed in world coordinates.
+pub fn arrange(graph: &mut Graph) -> Result<()> {
+    use std::collections::{HashMap, HashSet};
+    anyhow::ensure!(
+        graph.node_count() >= 2,
+        "Add at least two cards to arrange."
+    );
+    anyhow::ensure!(
+        graph.frames().is_empty(),
+        "Use the desktop editor to arrange grouped cards."
+    );
+    let mut successors = HashMap::<_, Vec<_>>::new();
+    let mut wired = HashSet::new();
+    for edge in graph.edges() {
+        successors.entry(edge.from).or_default().push(edge.to);
+        wired.extend([edge.from, edge.to]);
+    }
+    let mut depth = HashMap::new();
+    for id in graph.dependency_order()? {
+        let level = depth.get(&id).copied().unwrap_or(0usize);
+        for &next in successors.get(&id).into_iter().flatten() {
+            let d = depth.entry(next).or_insert(0);
+            *d = (*d).max(level + 1);
+        }
+    }
+    let left = graph.nodes().iter().map(|n| n.x).reduce(f32::min).unwrap();
+    let top = graph.nodes().iter().map(|n| n.y).reduce(f32::min).unwrap();
+    let mut y = vec![top; graph.node_count()];
+    let mut loose = Vec::new();
+    let mut positions = Vec::new();
+    let step = NODE_W + 104.;
+    for node in graph.nodes() {
+        if !wired.contains(&node.id) {
+            loose.push(node);
+            continue;
+        }
+        let column = depth.get(&node.id).copied().unwrap_or(0);
+        positions.push((node.id, left + column as f32 * step, y[column]));
+        y[column] += height(node) + 78.;
+    }
+    let mut bottom = y.into_iter().fold(top, f32::max);
+    for row in loose.chunks((loose.len() as f32).sqrt().ceil().max(1.) as usize) {
+        let mut tallest = 0f32;
+        for (i, node) in row.iter().enumerate() {
+            positions.push((node.id, left + i as f32 * step, bottom));
+            tallest = tallest.max(height(node));
+        }
+        bottom += tallest + 78.;
+    }
+    graph.move_nodes(&positions)
 }

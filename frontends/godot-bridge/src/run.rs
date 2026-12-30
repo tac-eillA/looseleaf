@@ -1,8 +1,8 @@
-//! Only an explicit run launches the offline helper. Keep Godot APIs on the main thread.
+//! Only an explicit run launches the workflow helper. Keep Godot APIs on the main thread.
 use anyhow::{Context, Result, ensure};
 use godot::{classes::Engine, prelude::*};
 use looseleaf_domain::graph::Graph;
-use looseleaf_runtime::execution;
+use looseleaf_runtime::{execution, reading};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -15,6 +15,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Match the runtime's predicates exactly. Wired values and edited Lua cannot
+/// silently promote a topic to a network request.
+pub fn live_sources(graph: &Graph) -> Vec<serde_json::Value> {
+    graph
+        .nodes()
+        .iter()
+        .filter_map(|node| {
+            let (topic, services) = if let Some(topic) = reading::live_topic(graph, node) {
+                (topic, "Wikipedia, Crossref and DataCite")
+            } else {
+                (
+                    "",
+                    match reading::Source::for_node(graph, node)? {
+                        reading::Source::HackerNews => "Hacker News via Algolia",
+                        reading::Source::Arxiv => "arXiv",
+                    },
+                )
+            };
+            Some(json!({"title":node.title,"topic":topic,"services":services}))
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct Run {
     thread: Option<thread::JoinHandle<Result<String>>>,
@@ -22,8 +45,14 @@ pub(super) struct Run {
 }
 
 impl Run {
-    pub fn start(&mut self, graph: &Graph) -> Result<()> {
+    pub fn start(&mut self, graph: &Graph, live: bool) -> Result<()> {
         ensure!(self.thread.is_none(), "A workflow is already running.");
+        if live {
+            ensure!(
+                reading::needs_feeds(graph),
+                "Choose a live topic or add the Daily reading plan first."
+            );
+        }
         let mut settings = Engine::singleton()
             .get_singleton("ProjectSettings")
             .context("ProjectSettings unavailable")?;
@@ -36,13 +65,16 @@ impl Run {
         let path = PathBuf::from(path.to_string()).with_extension(std::env::consts::EXE_EXTENSION);
         ensure!(
             path.is_absolute() && path.is_file(),
-            "Rebuild the offline helper with scripts/godot.sh."
+            "Rebuild the workflow helper with scripts/godot.sh."
         );
         let graph = graph.clone();
         let cancel = self.cancel.clone();
         self.thread = Some(thread::Builder::new().name("looseleaf-run".into()).spawn(
             move || {
                 let mut cmd = Command::new(path);
+                if live {
+                    cmd.arg("--live");
+                }
                 cmd.env_clear()
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())

@@ -6,6 +6,7 @@ use looseleaf_domain::graph::{Graph, ImageId, InkPoint, NodeEdit, NodeId, NodeKi
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod ask;
 mod library;
 mod run;
 use looseleaf_runtime::NodeTemplate;
@@ -49,8 +50,27 @@ impl LooseleafGraph {
     }
 
     #[func]
+    fn needs_live(&self) -> bool {
+        looseleaf_runtime::reading::needs_feeds(&self.session.graph)
+    }
+
+    #[func]
+    fn live_sources(&self) -> GString {
+        GString::from(&json!(run::live_sources(&self.session.graph)).to_string())
+    }
+
+    #[func]
+    fn start_live(&mut self) -> GString {
+        self.launch(true)
+    }
+
+    #[func]
     fn start_run(&mut self) -> GString {
-        match self.run.start(&self.session.graph) {
+        self.launch(false)
+    }
+
+    fn launch(&mut self, live: bool) -> GString {
+        match self.run.start(&self.session.graph, live) {
             Ok(()) => GString::new(),
             Err(e) => GString::from(&e.to_string()),
         }
@@ -87,6 +107,11 @@ enum Command {
     Kit {
         id: String,
     },
+    CreateFunction {
+        template: NodeTemplate,
+        x: f32,
+        y: f32,
+    },
     Template {
         id: String,
         x: f32,
@@ -119,6 +144,10 @@ enum Command {
     Detach {
         id: NodeId,
         image_id: ImageId,
+    },
+    Arrange,
+    Instruction {
+        text: String,
     },
     Demo,
     New,
@@ -180,6 +209,7 @@ impl Session {
     fn snapshot(&self) -> String {
         #[derive(Serialize)]
         struct View {
+            instruction: String,
             nodes: Vec<serde_json::Value>,
             edges: Vec<serde_json::Value>,
             strokes: Vec<Ink>,
@@ -191,6 +221,7 @@ impl Session {
             width: f32,
         }
         let view = View {
+            instruction:self.graph.build_instruction().unwrap_or_default().into(),
             nodes: self
                 .graph
                 .nodes()
@@ -202,6 +233,7 @@ impl Session {
                     json!({
                         "id": n.id, "x": n.x, "y": n.y, "kind": n.kind,
                         "images":n.image_ids, "inputs":inputs,
+                        "input_order":bp.map_or(&[][..],|b| b.inputs.as_slice()),
                         "outputs":bp.map_or(&[][..],|b| b.outputs.as_slice()),
                         "code":bp.map_or("",|b| b.code.as_str()),
                         "title": n.title, "body": n.body, "editable": n.links.is_empty(),
@@ -263,11 +295,16 @@ impl Session {
             change => {
                 let mut next = self.graph.clone();
                 match change {
+                    Arrange => library::arrange(&mut next)?,
+                    Instruction { text } => next.set_build_instruction(Some(text))?,
                     Attach { id, path } => {
                         next.attach_image(id, path)?;
                     }
                     Detach { id, image_id } => next.detach_image(id, image_id)?,
                     Kit { id } => library::kit(&mut next, &id)?,
+                    CreateFunction { template, x, y } => {
+                        library::place(&mut next, (template, BTreeMap::new()), x, y)?;
+                    }
                     Template { id, x, y } => library::template(&mut next, &id, x, y)?,
                     Inputs { id, values } => {
                         let n = next.node(id).context("Missing node")?;
@@ -568,6 +605,43 @@ mod tests {
         assert_eq!(session.graph.image_count(), 0);
         session.command(r#"{"op":"undo"}"#)?;
         assert_eq!(session.graph.images()[0].bytes(), std::fs::read(path)?);
+        Ok(())
+    }
+
+    #[test]
+    fn illustrated_notebook_and_feed_disclosures_need_no_network() -> Result<()> {
+        let mut session = Session::default();
+        session.command(r#"{"op":"kit","id":"learn-topic"}"#)?;
+        assert_eq!(session.graph.nodes().len(), 13);
+        assert_eq!(session.graph.strokes().len(), 29);
+        assert_eq!(session.graph.edges().len(), 8);
+        assert!(run::live_sources(&session.graph).is_empty());
+        let id = session.graph.nodes()[0].id;
+        session.command(
+            &json!({"op":"inputs","id":id,"values":{"mode":"live","topic":"Clouds"}}).to_string(),
+        )?;
+        let disclosure = run::live_sources(&session.graph);
+        assert_eq!(disclosure.len(), 1);
+        assert_eq!(disclosure[0]["topic"], "Clouds");
+        session.command(r#"{"op":"kit","id":"daily-reading-plan"}"#)?;
+        assert_eq!(run::live_sources(&session.graph).len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn layout_and_build_instructions_are_undoable() -> Result<()> {
+        let mut session = Session::default();
+        session.command(r#"{"op":"demo"}"#)?;
+        session.command(r#"{"op":"instruction","text":"Keep it brief"}"#)?;
+        assert!(session.graph.compile()?.markdown.contains("Keep it brief"));
+        let original = session.graph.clone();
+        session.command(r#"{"op":"arrange"}"#)?;
+        assert_ne!(session.graph.nodes(), original.nodes());
+        assert_eq!(session.graph.strokes(), original.strokes());
+        session.command(r#"{"op":"undo"}"#)?;
+        assert_eq!(session.graph, original);
+        session.command(r#"{"op":"undo"}"#)?;
+        assert!(session.graph.build_instruction().is_none());
         Ok(())
     }
 }

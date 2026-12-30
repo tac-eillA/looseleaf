@@ -6,8 +6,8 @@ run/main_scene="res://main.tscn"
 config/auto_accept_quit=false
 
 [display]
-window/size/viewport_width=1280
-window/size/viewport_height=800
+window/size/viewport_width=1320
+window/size/viewport_height=860
 window/stretch/mode="disabled"
 
 [rendering]

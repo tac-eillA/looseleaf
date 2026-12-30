@@ -52,7 +52,7 @@ func _page(title: String, dimensions := Vector2i(660, 540)) -> void:
 	var panel := PanelContainer.new()
 	modal.add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var box = app._style(Color("#1d2024"), 0)
+	var box = app._style(app.surface, 0)
 	box.set_content_margin_all(18)
 	panel.add_theme_stylebox_override("panel", box)
 	content = VBoxContainer.new()
@@ -62,12 +62,12 @@ func _page(title: String, dimensions := Vector2i(660, 540)) -> void:
 	feedback = _label(content, "", Color("#ffac97"))
 	feedback.hide()
 
-func _label(parent: Control, text: String, color := Color("#abb5bc"), size := 14) -> Label:
+func _label(parent: Control, text: String, color := Color.TRANSPARENT, size := 14) -> Label:
 	var label := Label.new()
 	parent.add_child(label)
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_color", app.MUTED if color == Color.TRANSPARENT else color)
 	label.add_theme_font_size_override("font_size", size)
 	return label
 
@@ -94,14 +94,14 @@ func _item(parent: Container, title: String, description: String, action: Callab
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	button.custom_minimum_size.y = 58
-	button.add_theme_stylebox_override("normal", app._style(Color("#292d33")))
-	button.add_theme_stylebox_override("hover", app._style(Color("#324940")))
+	button.add_theme_stylebox_override("normal", app._style(app.hover))
+	button.add_theme_stylebox_override("hover", app._style(app.border))
 	button.text = title + "\n" + description.replace("\n", " ").left(120)
 	return button
 
 func _primary(row: Container, title: String, action: Callable) -> Button:
 	var button: Button = app._button(row, title, "", action)
-	button.add_theme_stylebox_override("normal", app._style(Color("#324b43")))
+	button.add_theme_stylebox_override("normal", app._style(Color("#324b43" if app.dark else "#e3f2ec")))
 	button.add_theme_color_override("font_color", app.MINT)
 	return button
 
@@ -113,28 +113,6 @@ func _commit(command: Dictionary) -> bool:
 	feedback.show()
 	return false
 
-func library() -> void:
-	_page("Library")
-	var catalog: Dictionary = JSON.parse_string(app.graph.catalog())
-	var search := LineEdit.new()
-	content.add_child(search)
-	search.placeholder_text = "Search workflows and nodes"
-	search.clear_button_enabled = true
-	var list := _list()
-	for group in ["kits", "templates"]:
-		var section := _label(list, "STARTER WORKFLOWS" if group == "kits" else "NODES", app.MINT, 12)
-		var items := {}
-		for entry in catalog[group]:
-			var button := _item(list, entry.title, entry.description, _place.bind(group, entry.id))
-			items[button] = (entry.title + " " + entry.description).to_lower()
-		search.text_changed.connect(func(query):
-			section.hide()
-			for button in items:
-				button.visible = items[button].contains(query.strip_edges().to_lower())
-				if button.visible:
-					section.show())
-	search.grab_focus()
-
 func _place(group: String, id: String) -> void:
 	var point: Vector2 = app.canvas.center_world() - app.canvas.CARD * 0.5
 	var cmd := {"op":"kit", "id":id} if group == "kits" else {"op":"template", "id":id, "x":point.x, "y":point.y}
@@ -142,7 +120,7 @@ func _place(group: String, id: String) -> void:
 		app._choose("select")
 		if group == "kits":
 			app.canvas.fit()
-			app._message("Workflow added  ·  Double-click a card to edit inputs")
+			app._update_title()
 
 
 func _focus(id: String) -> void:
@@ -163,7 +141,7 @@ func _text(parent: Container, value: String, editable: bool) -> TextEdit:
 	field.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	field.text = value
 	field.editable = editable
-	field.add_theme_color_override("font_readonly_color", Color("#d9dfe5"))
+	field.add_theme_color_override("font_readonly_color", app.fg)
 	field.custom_minimum_size.y = 78
 	field.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	field.scroll_fit_content_height = false
@@ -182,7 +160,28 @@ func brief() -> void:
 func run_canvas() -> void:
 	if running:
 		return
-	var error: String = app.graph.start_run()
+	if not app.graph.needs_live():
+		await _start(false)
+		return
+	var sources: Array = JSON.parse_string(app.graph.live_sources())
+	_page("Review network requests", Vector2i(550, 390))
+	_label(content, "Fetch results from these services for this run?", app.fg, 17)
+	var rows := _list()
+	for source in sources:
+		_label(rows, source.title, app.MINT)
+		_label(rows, source.services, app.fg)
+		if source.topic:
+			_label(rows, source.topic, app.fg)
+	var reviewed := revision
+	_primary(_row(content), "Fetch & run", func():
+		modal.hide()
+		if reviewed == revision:
+			_start(true))
+
+func _start(live: bool) -> void:
+	if running:
+		return
+	var error: String = app.graph.start_live() if live else app.graph.start_run()
 	if error:
 		app._message(error, true)
 		return
@@ -195,45 +194,20 @@ func run_canvas() -> void:
 		await get_tree().create_timer(0.08).timeout
 		reply = app.graph.poll_run()
 	running = false
-	app.run_button.disabled = false
-	app.run_button.text = "Run canvas"
+	app._update_title()
 	if revision != started:
 		app._message("Canvas changed during run. Run again for current results.")
 		return
 	var report: Dictionary = JSON.parse_string(reply)
 	last_result = report
-	if modal.visible or app.editor.visible or app.files.visible or app.confirm.visible or images.visible or app.commands.is_open():
+	app.canvas.set_results(report)
+	if modal.visible or app.editor.visible or app.files.visible or app.confirm.visible or images.visible or app.commands.is_open() or app.library_panel.is_open() or app.png.visible:
 		app._message("Run finished  ·  Ctrl/Cmd K → Last results")
 		return
 	_results(report)
 
 func _results(report: Dictionary) -> void:
-	_page("Run results", Vector2i(730, 600))
-	if report.get("error", ""):
-		_label(content, report.error, Color("#ffac97"))
-	var results: Array = report.get("results", [])
-	if results.is_empty():
-		_label(content, "Add a workflow from the Library to run local functions.")
-		_primary(_row(content), "Open library", library)
-		return
-	var picker := OptionButton.new()
-	content.add_child(picker)
-	for result in results:
-		picker.add_item(result.title)
-	var view := _text(content, "", false)
-	picker.item_selected.connect(func(i): view.text = results[i].text)
-	picker.select(results.size() - 1)
-	view.text = results.back().text
-	var row := _row(content)
-	_primary(row, "Show card", func(): _focus(results[picker.selected].id))
-	app._button(row, "Add output as note", "", func():
-		var result: Dictionary = results[picker.selected]
-		for node in data.nodes:
-			if node.id == result.id:
-				if _commit({"op":"add", "title":result.title + " · Result", "body":view.text, "x":node.x, "y":node.y+200}):
-					_focus(data.nodes.back().id)
-				break)
-	app._button(row, "Copy output", "", func(): DisplayServer.clipboard_set(view.text))
+	app.results.open(report)
 
 func _action(label: String, callback: Callable) -> void:
 	context_menu.add_item(label, actions.size())
@@ -267,7 +241,7 @@ func inspect(node: Dictionary) -> void:
 	_label(content, node.body.left(200))
 	var list := _list()
 	var fields := {}
-	for pin in node.inputs:
+	for pin in node.input_order:
 		var incoming: bool = data.edges.any(func(e): return e.to == node.id and e.get("input") == pin)
 		_label(list, pin + ("   ·   connected" if incoming else ""), app.MINT)
 		var field := _text(list, node.inputs[pin], not incoming)
@@ -301,7 +275,7 @@ func wire(source: Dictionary, target: Dictionary) -> void:
 			_label(content, node.title, app.MINT)
 			var picker := OptionButton.new()
 			content.add_child(picker)
-			for pin in (source.outputs if selectors.is_empty() else target.inputs.keys()):
+			for pin in (source.outputs if selectors.is_empty() else target.input_order):
 				picker.add_item(pin)
 			selectors.append(picker)
 	else:
@@ -385,3 +359,32 @@ func gallery(node: Dictionary, index := 0) -> void:
 		app._button(row, "Next", "", gallery.bind(node, (index + 1) % node.images.size()))
 	app._button(row, "Remove from card", "", func():
 		_commit({"op":"detach", "id":node.id, "image_id":id}))
+
+func new_function() -> void:
+	_page("New function", Vector2i(640, 550))
+	var entries := {}
+	for item in [["Title", "My function"], ["Description", "Pass a value through."],
+			["Inputs", "value"], ["Outputs", "result"]]:
+		var row := _row(content)
+		var label := _label(row, item[0], app.fg)
+		label.custom_minimum_size.x = 110
+		var field := LineEdit.new()
+		row.add_child(field)
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.text = item[1]
+		entries[item[0]] = field
+	_label(content, "Separate port names with commas. Lua runs only when you run the canvas.")
+	var code := _text(content, "return function(input)\n    return { result = input.value }\nend", true)
+	_primary(_row(content), "Add function", func():
+		var point: Vector2 = app.canvas.center_world() - app.canvas.CARD * 0.5
+		var spec := {"title":entries.Title.text, "description":entries.Description.text,
+			"blueprint":{"inputs":_names(entries.Inputs.text), "outputs":_names(entries.Outputs.text), "code":code.text}}
+		if _commit({"op":"create_function", "x":point.x, "y":point.y, "template":spec}):
+			app._choose("select")
+			if not app.inspector.is_open():
+				app.inspect_panel())
+	entries.Title.grab_focus()
+	entries.Title.select_all()
+
+func _names(value: String) -> Array:
+	return Array(value.split(",", false)).map(func(part): return part.strip_edges())

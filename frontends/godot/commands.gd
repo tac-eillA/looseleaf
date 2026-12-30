@@ -8,10 +8,17 @@ var panel := PanelContainer.new()
 var results := VBoxContainer.new()
 var scroll := ScrollContainer.new()
 var ring := Panel.new()
+var cancel := Button.new()
+var hint := Label.new()
+var ink: Color
+var muted: Color
+var paper: Color
+var soft: Color
+var edge: Color
 var entries := []
 var buttons: Array[Button] = []
 var cursor := 0
-const WHEEL_KEYS := [KEY_B, KEY_E, KEY_C, KEY_F, KEY_N, KEY_V]
+const WHEEL_KEYS := [KEY_B, KEY_E, KEY_R, KEY_F, KEY_N, KEY_V]
 
 func setup(host) -> void:
 	app = host
@@ -20,14 +27,13 @@ func setup(host) -> void:
 	add_child(layer)
 	layer.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shade.color = Color(0.03, 0.04, 0.05, 0.54)
+	shade.theme = app.theme
 	shade.hide()
 	shade.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.pressed:
 			close())
 	shade.resized.connect(close)
 	shade.add_child(panel)
-	panel.add_theme_stylebox_override("panel", _surface(16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -37,7 +43,6 @@ func setup(host) -> void:
 	search.placeholder_text = "Search commands and cards…"
 	search.clear_button_enabled = true
 	search.custom_minimum_size = Vector2(508, 44)
-	search.add_theme_stylebox_override("normal", app._style(Color("#17191c")))
 	search.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	search.text_changed.connect(_filter)
 	column.add_child(scroll)
@@ -45,30 +50,51 @@ func setup(host) -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.add_child(results)
 	results.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var hint := Label.new()
 	hint.text = "   ↑ ↓   Navigate       Enter   Choose       Esc   Close"
-	hint.add_theme_color_override("font_color", app.MUTED)
 	hint.add_theme_font_size_override("font_size", 13)
 	column.add_child(hint)
 	shade.add_child(ring)
-	ring.size = Vector2(304, 304)
-	ring.add_theme_stylebox_override("panel", _surface(152))
-	var cancel := Button.new()
+	ring.size = Vector2(224, 224)
 	cancel.text = "×"
-	cancel.add_theme_font_size_override("font_size", 23)
-	cancel.add_theme_stylebox_override("normal", app._style(Color("#17191c"), 24))
-	cancel.add_theme_stylebox_override("hover", app._style(Color("#42484f"), 24))
+	cancel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	cancel.add_theme_font_size_override("font_size", 19)
 	cancel.focus_mode = Control.FOCUS_NONE
-	cancel.size = Vector2(48, 48)
+	cancel.size = Vector2(38, 38)
 	cancel.position = (ring.size - cancel.size) * 0.5
 	cancel.pressed.connect(close)
 	ring.add_child(cancel)
 
+func _theme() -> void:
+	shade.theme = app.theme
+	paper = Color("#232529") if app.dark else Color.WHITE
+	soft = Color("#373a40") if app.dark else Color("#ececec")
+	edge = Color("#4b5056") if app.dark else Color("#d5d5d5")
+	ink = Color("#f2f3f4") if app.dark else Color("#252525")
+	muted = Color("#bcc3cc") if app.dark else Color("#626262")
+	panel.add_theme_stylebox_override("panel", _surface(13))
+	ring.add_theme_stylebox_override("panel", _surface(112))
+	var circle := _surface(19)
+	circle.bg_color = soft
+	circle.shadow_size = 0
+	circle.set_content_margin_all(0)
+	cancel.add_theme_stylebox_override("normal", circle)
+	cancel.add_theme_stylebox_override("hover", app._style(edge, 19))
+	cancel.add_theme_stylebox_override("pressed", app._style(edge, 19))
+	for state in ["font_color", "font_hover_color", "font_pressed_color"]:
+		cancel.add_theme_color_override(state, ink)
+	search.add_theme_stylebox_override("normal", app._style(soft))
+	search.add_theme_color_override("font_color", ink)
+	search.add_theme_color_override("caret_color", ink)
+	search.add_theme_color_override("font_placeholder_color", muted)
+	hint.add_theme_color_override("font_color", muted)
+
 func _surface(radius: int) -> StyleBoxFlat:
-	var box: StyleBoxFlat = app._style(Color("#222529"), radius)
+	var box: StyleBoxFlat = app._style(paper, radius)
 	box.set_border_width_all(1)
-	box.border_color = Color("#454b52")
-	box.shadow_color = Color(0, 0, 0, 0.32)
+	box.border_color = edge
+	box.corner_detail = 32
+	box.shadow_color = Color(0, 0, 0, 0.12)
+	box.shadow_offset = Vector2(0, 4)
 	box.shadow_size = 14
 	box.set_content_margin_all(12)
 	return box
@@ -92,7 +118,7 @@ func _tools() -> Array:
 	return [
 		["Pen", "B", "pen", app._choose.bind("ink")],
 		["Erase", "E", "eraser", app._choose.bind("erase")],
-		["Connect", "C", "link", app._choose.bind("connect")],
+		["Capture", "R", "capture", app.capture],
 		["Fit canvas", "F", "fit", app.canvas.fit],
 		["New note", "N", "note", app._edit.bind({})],
 		["Select", "V", "select", app._choose.bind("select")],
@@ -100,12 +126,17 @@ func _tools() -> Array:
 
 func palette() -> void:
 	close()
+	_theme()
+	shade.color = Color(0.08, 0.09, 0.10, 0.77)
 	ring.hide()
 	panel.show()
 	shade.show()
 	var mod := "⌘" if OS.get_name() == "macOS" else "Ctrl+"
 	entries = [
-		["Canvases and examples", "", "mark", app.desk.home],
+		["Workspace", "", "mark", app.workspace],
+		["Chat", "", "chat", app.chat],
+		["Switch to light theme" if app.dark else "Switch to dark theme", "", "refresh", app.toggle_theme],
+		["Canvases and examples", "", "home", app.desk.home],
 		["Last results", "", "play", app.desk.show_last],
 		["Attach image to selection", "", "image", app.desk.attach_selected],
 		["Library", "L", "mark", app.library],
@@ -118,6 +149,7 @@ func palette() -> void:
 		["Undo", mod + "Z", "undo", app._apply.bind({"op":"undo"})],
 		["Redo", mod + "Shift+Z", "redo", app._apply.bind({"op":"redo"})],
 		["Pan", "H", "hand", app._choose.bind("pan")],
+		["Connect", "C", "link", app._choose.bind("connect")],
 	]
 	entries.append_array(_tools())
 	for card in JSON.parse_string(app.graph.snapshot()).nodes:
@@ -144,7 +176,7 @@ func _filter(query: String) -> void:
 		if item[1]:
 			var secondary := Label.new()
 			secondary.text = item[1]
-			secondary.add_theme_color_override("font_color", app.MUTED)
+			secondary.add_theme_color_override("font_color", muted)
 			secondary.add_theme_font_size_override("font_size", 13)
 			b.add_child(secondary)
 			secondary.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
@@ -161,6 +193,8 @@ func _filter(query: String) -> void:
 
 func wheel(at: Vector2) -> void:
 	close()
+	_theme()
+	shade.color = Color.TRANSPARENT
 	panel.hide()
 	ring.show()
 	shade.show()
@@ -168,13 +202,22 @@ func wheel(at: Vector2) -> void:
 	var tools := _tools()
 	for i in tools.size():
 		var b := _entry(ring, tools[i])
-		b.text = ["Pen", "Erase", "Connect", "Fit", "Note", "Select"][i]
-		b.add_theme_font_size_override("font_size", 14)
+		b.text = ["Pen", "Erase", "Capture", "Fit", "Note", "Select"][i]
+		b.add_theme_font_size_override("font_size", 11)
+		b.add_theme_constant_override("icon_max_width", 16)
+		b.add_theme_constant_override("h_separation", 2)
+		b.add_theme_constant_override("v_separation", 2)
+		for state in ["normal", "hover", "pressed"]:
+			var box := b.get_theme_stylebox(state)
+			box.set_content_margin_all(2)
+			box.content_margin_top = 7
+			box.set_corner_radius_all(16)
+		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.size = Vector2(82, 64)
-		b.position = (ring.size - b.size) * 0.5 + Vector2.UP.rotated(i * TAU / tools.size()) * 93
-	var current := ["ink", "erase", "connect", "", "", "select"].find(app.tool)
+		b.size = Vector2(56, 46)
+		b.position = (ring.size - b.size) * 0.5 + Vector2.UP.rotated(i * TAU / tools.size()) * 75
+	var current := ["ink", "erase", "capture", "", "", "select"].find(app.tool)
 	_highlight(maxi(current, 0))
 
 func _entry(parent: Control, item: Array) -> Button:
@@ -186,13 +229,14 @@ func _entry(parent: Control, item: Array) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	if item[2]:
-		var icon_path := "res://%s.svg" % (item[2] if item[2] in ["hand", "undo", "redo"] else "icons/" + item[2])
-		b.icon = load(icon_path)
+		b.icon = load("res://%s.svg" % item[2]) if item[2] in ["hand", "undo", "redo"] else app.icon(item[2])
 		b.add_theme_constant_override("icon_max_width", 18)
 		b.add_theme_constant_override("h_separation", 11)
 	b.add_theme_stylebox_override("normal", app._style(Color.TRANSPARENT))
-	b.add_theme_stylebox_override("hover", app._style(Color("#34393f")))
-	b.add_theme_stylebox_override("pressed", app._style(Color("#42484f")))
+	b.add_theme_stylebox_override("hover", app._style(soft))
+	b.add_theme_stylebox_override("pressed", app._style(edge))
+	for state in ["font_hover_color", "font_pressed_color", "icon_hover_color", "icon_pressed_color"]:
+		b.add_theme_color_override(state, ink)
 	b.pressed.connect(_invoke.bind(item[3]))
 	buttons.append(b)
 	return b
@@ -205,8 +249,12 @@ func _highlight(index: int) -> void:
 	cursor = posmod(index, buttons.size())
 	for i in buttons.size():
 		var b := buttons[i]
-		b.get_theme_stylebox("normal").bg_color = Color("#324b43") if i == cursor else Color.TRANSPARENT
-		b.add_theme_color_override("icon_normal_color", app.MINT if i == cursor else app.MUTED)
+		var selected := i == cursor
+		b.get_theme_stylebox("normal").bg_color = ink if selected else Color.TRANSPARENT
+		b.add_theme_color_override("icon_normal_color", paper if selected else ink)
+		b.add_theme_color_override("font_color", paper if selected else ink)
+		if b.get_child_count():
+			b.get_child(0).add_theme_color_override("font_color", paper if selected else muted)
 	if panel.visible and cursor > 0:
 		scroll.ensure_control_visible(buttons[cursor])
 	elif panel.visible:
@@ -215,7 +263,7 @@ func _highlight(index: int) -> void:
 func _input(event: InputEvent) -> void:
 	if not is_open() or not event is InputEventKey or not event.pressed:
 		return
-	var key: int = event.keycode
+	var key: int = KEY_F if ring.visible and event.keycode == KEY_0 else event.keycode
 	if key == KEY_ESCAPE:
 		close()
 	elif key in [KEY_UP, KEY_DOWN, KEY_TAB] or (ring.visible and key in [KEY_LEFT, KEY_RIGHT]):

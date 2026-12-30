@@ -1,47 +1,45 @@
 # Looseleaf with Godot
 
-This desktop experiment shares the Rust graph model and JSON format with the GPUI editor. It starts with a disposable sound-walk example. It runs local workflows in a separate helper process using the desktop Lua runtime. It does not open the GPUI private store, contact research services or run agents.
+The desktop prototype uses the same graph format, illustrated starter workflows, Lua runtime and Ask adapters as the GPUI app. It keeps local drafts separate from the GPUI profile. The original `cargo run --locked` still launches GPUI.
 
-From the repository root, with stable Rust, a C toolchain, GNU Make and Godot 4.7 installed, run
+With stable Rust, a C toolchain, GNU Make and Godot 4.7, run this from the repository root.
 
 ```sh
-./scripts/godot.sh -- --live
+./scripts/godot.sh -- --live --starter=learn-topic
 ```
 
-The launcher builds the standalone Rust GDExtension, prepares local copies of the desktop icons, and imports the project. Set `GODOT` to an executable path if needed. On NixOS the launcher can fetch Godot from nixpkgs. Only Linux x86-64 has been tested. The original `cargo run --locked` still launches GPUI.
+The launcher builds the Rust GDExtension and workflow worker, copies the desktop icons and imports the project. Set `GODOT` to an executable path if needed. The launcher uses nixpkgs for missing Godot and Make on NixOS. Only Linux x86-64 has been tested.
 
-## Run a workflow
+## Walk through a notebook
 
-Click **Looseleaf** to start a fresh example or reopen a recent file from this session. **Library** (**L**) inserts a workflow or individual node into the current canvas. To launch directly into the offline solar research example, use `./scripts/godot.sh -- --live --starter=learn-topic`. Other example IDs are `clean-list` and `estimate-reading`.
+1. Run the illustrated solar notebook with **Run canvas**. Its default sample runs offline. Open the learning brief, follow the sources, add a result as a note or choose **Draft in Ask** to review the text.
+2. Select a card and open the inspector beside the bottom-right fit button. Edit fields, inspect wires and attach images. With no selection, edit the build instruction or arrange the cards. Arrangement leaves ink in place and skips grouped canvases.
+3. Tap **Space** for the tool wheel. Hold Space and drag to pan. Scroll to zoom, press **F** to fit, **B** for the pen, **E** to erase strokes, **V** to select or **R** to export a canvas region as PNG.
+4. Press **+ → Library** or **L** to insert a workflow or function into this graph. **New node** lets you define a Lua function and its named ports. Source is checked on placement. Execution requires an explicit run.
+5. Drag between ports to wire values. **C** connects cards using a picker. Double-click to edit, or right-click for duplication, connection removal and images. Undo with Ctrl/Cmd+Z and redo with Ctrl/Cmd+Shift+Z.
+6. Search cards and commands with **Ctrl/Cmd+K**. The top-right **…** menu includes appearance, focus mode, outline, recent results and the compiled text brief. Escape restores hidden controls.
 
-1. Choose **Clean up a list** from the Looseleaf menu.
-2. Double-click **Split lines**, paste a list with repeated entries, and apply the inputs.
-3. Choose **Run canvas** (Ctrl/Cmd+Enter). Use the dropdown to inspect each step. Copy the output or add it as a note. The last result stays available until the graph changes.
-4. Use **Brief** for a local text preview of the entire graph. This preview omits image payloads.
+## Files and drafts
 
-Right-click a card or long-press on touch to duplicate, disconnect, attach or view images, or edit a Lua function. Edits to Lua source keep its existing port definitions. Local functions run only on explicit request. The online Daily reading plan and live research are unavailable.
+The left sidebar creates named canvases and reopens local drafts. Desktop edits autosave to Godot’s `user://godot-drafts`. Opening a regular JSON file and editing it creates a separate draft. Use **Save as** to export a graph. The Workspace menu also lists recently opened files for this session. The app does not automatically reopen the previous canvas on launch.
 
-## Try the canvas
+Without a starter argument the sound-walk demo opens. Other starter IDs are `clean-list`, `estimate-reading` and `daily-reading-plan`. Opening a starter never runs its nodes.
 
-- Drag a card, double-click to edit, or press **N** to add a note. **V** selects and **Delete** removes a selected card.
-- Tap Space to open the tool wheel. Ctrl/Cmd+K searches commands and cards. The graph icon opens the outline.
-- **C** connects two cards in click order or by dragging between them. Choose named ports for data flow or add a dependency. Rust checks which connections are allowed.
-- **B** draws. Pick a pen colour from the toolbar. **E** erases whole strokes.
-- Scroll to zoom around the cursor. Drag empty space, hold Space and drag, or use **H** to pan. **F** fits the document.
-- Use Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z to undo and redo.
-- **Open** reads exported graph JSON. **Save as** writes a graph file. Use a copy while experimenting. There is no autosave.
+## Network and agents
 
-The view shows abbreviated card content. Cards with linked resources are read-only for text edits. The bridge keeps the full graph, including fields the canvas cannot display. Each completed edit sends a fresh view snapshot, so large ink documents may need incremental updates.
+The Daily reading plan and live topic search show the services and query for review before fetching. The plan uses Hacker News and arXiv. Live topics use Wikipedia, Crossref and DataCite. Cards with linked resources restrict editing.
 
-## Iterate
+For read-only Ask, use the chat icon, explicitly choose a trusted folder, select an installed and authenticated Codex, Claude Code, Pi or OpenCode CLI, and enter its model ID. The agent can read files in that folder. Including the canvas brief adds compiled text to that question. Review the draft before sending. Conversation history stays in memory. Closing chat stops an active response.
 
-With `-- --live`, save changes to `godot/canvas.gd` to reload the canvas script in the open window. Try changing the paper colour or card radius. Compatible edits keep the graph, zoom, pan, and undo stack. Syntax errors appear in the terminal. Restart for changes to the shell, script interfaces, or Rust. Use `./scripts/godot.sh --editor` to open the project in Godot.
+Supervised Build, Git review, automation, dictation, full desktop capture, and mobile packaging remain outside this prototype. Large graphs still send a complete view snapshot per committed edit.
 
-## Verify
+## Iterate and verify
+
+With `-- --live`, save compatible changes to `godot/canvas.gd` to reload the canvas view while keeping the graph, viewport and undo stack. Restart for changes to other scripts, script interfaces or Rust. Use `./scripts/godot.sh --editor` to open the project in Godot.
 
 ```sh
 cargo test --locked --manifest-path frontends/godot-bridge/Cargo.toml
 ./scripts/godot.sh --headless --script res://smoke.gd
 ```
 
-The smoke test edits notes, draws and erases, exercises undo/redo, reloads the canvas script, and checks a temporary JSON save and reopen. It also exercises searches, the tool wheel, all three offline workflows, named wiring, output notes and image attachment.
+The headless smoke test exercises note and stroke editing, history, script reload, file round trips, commands, themes, library creation, the three offline workflows, named wiring, output notes, images, network review and unsent Ask drafts. It does not send provider requests or write desktop drafts.

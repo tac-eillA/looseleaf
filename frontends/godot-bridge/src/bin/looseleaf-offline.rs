@@ -4,20 +4,27 @@ use anyhow::Result;
 use looseleaf_domain::graph::Graph;
 use looseleaf_runtime::{
     execution::{self, Outcome},
-    reading::Brief,
+    reading::{Brief, Plan},
 };
 use serde_json::{Value, json};
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
 
-fn run() -> Result<Value> {
+fn run(live: bool) -> Result<Value> {
     let mut text = String::new();
     std::io::stdin()
         .lock()
         .take(128 * 1024 * 1024 + 1)
         .read_to_string(&mut text)?;
     let graph = Graph::from_json(&text)?;
-    let report = execution::test_offline(&graph, &AtomicBool::new(false))?;
+    let report = execution::run(
+        &graph,
+        &AtomicBool::new(false),
+        execution::Request {
+            allow_feeds: live,
+            ..Default::default()
+        },
+    )?;
     let mut results = Vec::new();
     for id in graph.dependency_order()? {
         let Some(outcome) = report.nodes.get(&id) else {
@@ -27,6 +34,18 @@ fn run() -> Result<Value> {
             Outcome::Done(values) => {
                 if let Some(brief) = Brief::from_outputs(values) {
                     brief.text()
+                } else if let Some(plan) = Plan::from_outputs(values) {
+                    let mut lines = vec![format!(
+                        "{} · {} minutes",
+                        plan.schedule.day, plan.schedule.minutes
+                    )];
+                    for (slot, paper) in plan.schedule.slots.iter().zip(plan.papers) {
+                        lines.push(format!(
+                            "{} min · {}\n{}\n{}",
+                            slot.minutes, slot.task, paper.title, paper.url
+                        ));
+                    }
+                    lines.join("\n\n")
                 } else {
                     values
                         .iter()
@@ -59,6 +78,7 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(execution::WORKER_ARG.as_ref()) {
         std::process::exit(execution::worker_main());
     }
-    let response = run().unwrap_or_else(|e| json!({"error":e.to_string(),"results":[]}));
+    let live = std::env::args_os().nth(1).as_deref() == Some("--live".as_ref());
+    let response = run(live).unwrap_or_else(|e| json!({"error":e.to_string(),"results":[]}));
     println!("{response}");
 }
