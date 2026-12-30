@@ -148,7 +148,7 @@ impl Snapshot {
                 Source::ClaudeCode => ("LOOSELEAF_CLAUDE_CLI", "Uses your Claude Code CLI login."),
                 Source::OpenCode => (
                     "LOOSELEAF_OPENCODE_CLI",
-                    "Looseleaf requires OpenCode 2.5.0.",
+                    "Looseleaf requires OpenCode 2.5.0 or newer.",
                 ),
             };
             let name = source.title();

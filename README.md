@@ -78,7 +78,7 @@ Change the minutes and run it again to fit your schedule.
 
 ## Work with an agent
 
-Install and sign in to Codex, Claude Code, Pi, or OpenCode 2.5.0. Open a
+Install and sign in to Codex, Claude Code, Pi, or OpenCode 2.5.0 or newer. Open a
 trusted folder, choose a model under **More**, then open **Chat**.
 
 Use **Ask** for read-only questions. A **Build** can run commands and edit

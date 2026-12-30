@@ -1,13 +1,13 @@
 //! OpenCode CLI adapter for Looseleaf.
 //!
-//! Verified against OpenCode v2.5.0 (`opencode v2.5.0`).
+//! Verified against OpenCode v2.5.0 and v2.6.7.
 //!
 //! # CLI contract and version enforcement
 //! Before model discovery, Ask's permission preflight or any run (Ask, Build or
 //! tool-free proposal), the adapter checks `opencode --version` in fresh private
 //! temporary working/config directories with project and Claude config loading
 //! disabled and protective policies (including `plugin.use * deny` and
-//! `tool.use * deny`). Only the verified v2.5.0 contract is accepted; missing,
+//! `tool.use * deny`). OpenCode v2.5.0 or newer is required. Missing,
 //! malformed or unsupported version output fails before any further command is
 //! dispatched. Cancellation during this version probe kills its process tree
 //! and prevents dispatch. User configuration is never edited and the probe does
@@ -180,8 +180,7 @@ use super::*;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const ASK_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
-/// The only OpenCode CLI contract verified by this adapter.
-const SUPPORTED_CLI_VERSION: &str = "2.5.0";
+const MIN_CLI_VERSION: semver::Version = semver::Version::new(2, 5, 0);
 const ASK_AGENT: &str = "looseleaf-ask";
 const BUILD_AGENT: &str = "looseleaf-build";
 const PROPOSAL_AGENT: &str = "looseleaf-proposal";
@@ -327,44 +326,31 @@ fn discover_with_path_cancel(
     Ok(parse_models_output(&output))
 }
 
-/// Parse and enforce the supported `opencode --version` output. Only the
-/// verified v2.5.0 contract is accepted; missing, malformed or other versions
-/// fail before any model/run/preflight dispatch.
+/// Enforce a minimum version. Ask separately checks effective permissions at runtime.
 fn parse_supported_cli_version(output: &str) -> Result<String> {
     let cleaned = strip_ansi(output);
     let text = cleaned.trim();
     if text.is_empty() {
         bail!(
-            "OpenCode CLI returned an empty or missing version string; Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION} (`opencode --version` must print `opencode v{SUPPORTED_CLI_VERSION}`)"
+            "OpenCode CLI returned an empty or missing version string; Looseleaf requires OpenCode {MIN_CLI_VERSION} or newer"
         );
     }
+    let malformed = || {
+        format!(
+            "malformed OpenCode CLI version output `{text}`; expected `opencode vX.Y.Z` ({MIN_CLI_VERSION} or newer)"
+        )
+    };
     let tokens: Vec<&str> = text.split_whitespace().collect();
     let version_token = match tokens.as_slice() {
         [version] => *version,
-        [program, version] if *program == "opencode" => *version,
-        _ => bail!(
-            "malformed OpenCode CLI version output `{text}`; expected `opencode v{SUPPORTED_CLI_VERSION}`"
-        ),
+        ["opencode", version] => *version,
+        _ => bail!("{}", malformed()),
     };
     let version = version_token.strip_prefix('v').unwrap_or(version_token);
-    let mut parts = version.split('.');
-    let parsed = (parts.next(), parts.next(), parts.next(), parts.next());
-    let (Some(major), Some(minor), Some(patch), None) = parsed else {
+    let parsed = semver::Version::parse(version).with_context(malformed)?;
+    if parsed < MIN_CLI_VERSION {
         bail!(
-            "malformed OpenCode CLI version `{text}`; expected `opencode v{SUPPORTED_CLI_VERSION}`"
-        );
-    };
-    if [major, minor, patch]
-        .iter()
-        .any(|part| part.is_empty() || !part.chars().all(|character| character.is_ascii_digit()))
-    {
-        bail!(
-            "malformed OpenCode CLI version `{text}`; expected `opencode v{SUPPORTED_CLI_VERSION}`"
-        );
-    }
-    if version != SUPPORTED_CLI_VERSION {
-        bail!(
-            "unsupported OpenCode CLI version `{version}`; Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION} (found `{text}`). Install a compatible CLI or set LOOSELEAF_OPENCODE_CLI to OpenCode v{SUPPORTED_CLI_VERSION}"
+            "unsupported OpenCode CLI version `{version}`; Looseleaf requires OpenCode {MIN_CLI_VERSION} or newer. Install a compatible CLI or set LOOSELEAF_OPENCODE_CLI to its executable"
         );
     }
     Ok(version.to_string())
@@ -439,13 +425,13 @@ fn verify_supported_cli_version(
         prepare_version_probe_command(program, cwd.path(), config_dir.path(), profile.path())?;
     let output = run(command, VERSION_TIMEOUT).with_context(|| {
         format!(
-            "failed to verify the OpenCode CLI contract and version (`{} --version`); Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION}",
+            "failed to verify the OpenCode CLI contract and version (`{} --version`); Looseleaf requires OpenCode {MIN_CLI_VERSION} or newer",
             program.display()
         )
     })?;
     parse_supported_cli_version(&output).with_context(|| {
         format!(
-            "OpenCode CLI contract check failed (`{} --version`); Looseleaf requires OpenCode v{SUPPORTED_CLI_VERSION}",
+            "OpenCode CLI contract check failed (`{} --version`); Looseleaf requires OpenCode {MIN_CLI_VERSION} or newer",
             program.display()
         )
     })?;
@@ -618,7 +604,7 @@ fn run_validated_with_program(
     proposal: bool,
     program: &Path,
 ) -> Result<()> {
-    // Enforce the verified CLI version/contract before any preflight or run
+    // Enforce the minimum CLI version before any preflight or run
     // command (including tool-free proposal and Build) can launch.
     let version_check =
         verify_supported_cli_version(program, |command, timeout| ctx.capture(command, timeout));
@@ -1014,13 +1000,13 @@ fn extract_ask_user_rules(output: &str) -> Result<Vec<Value>> {
         || rules[rules.len() - suffix.len()..] != suffix
     {
         bail!(
-            "OpenCode reported an unexpected effective permission shape for {ASK_AGENT}; expected OpenCode v2.5.0 custom-agent defaults and trailing browser/skill denials"
+            "OpenCode reported an unexpected effective permission shape for {ASK_AGENT}; expected OpenCode custom-agent defaults and trailing browser/skill denials"
         );
     }
     let middle = &rules[prefix.len()..rules.len() - suffix.len()];
     if middle.last() != Some(&ask_probe_sentinel_rule()) {
         bail!(
-            "OpenCode did not order merged user/project/inline permission rules before {ASK_AGENT}'s own rules as expected for v2.5.0"
+            "OpenCode did not order merged user/project/inline permission rules before {ASK_AGENT}'s own rules as expected"
         );
     }
     let mut user_rules = Vec::new();
@@ -1327,7 +1313,7 @@ fn opencode_config_candidate_unverifiable(
     reason: impl std::fmt::Display,
 ) -> anyhow::Error {
     anyhow!(
-        "OpenCode Ask mode cannot safely verify {} OpenCode configuration at {}: {reason}. Ask fails closed before launching OpenCode's preflight or run because OpenCode v2.5.0 evaluates plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny; a plugin could otherwise execute before Ask's read-only checks. Fix or remove that configuration for Ask, or use Build or another model for this workspace.",
+        "OpenCode Ask mode cannot safely verify {} OpenCode configuration at {}: {reason}. Ask fails closed before launching OpenCode's preflight or run because OpenCode evaluates plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny; a plugin could otherwise execute before Ask's read-only checks. Fix or remove that configuration for Ask, or use Build or another model for this workspace.",
         candidate.scope.label(),
         candidate.path.display()
     )
@@ -1550,7 +1536,7 @@ fn ensure_ask_plugin_configs_safe(candidates: &[OpenCodeConfigCandidate]) -> Res
             continue;
         };
         bail!(
-            "OpenCode Ask mode refuses to launch because {} configuration at {} grants plugin use ({}: {} resource `{}` -> {}). OpenCode v2.5.0 applies plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny, so a plugin could load and execute during the Ask preflight or run before Looseleaf's read-only checks. Remove that plugin.use allow policy (or keep only deny policies) for this workspace, or use Build or another model; Ask fails closed before launching its preflight or run.",
+            "OpenCode Ask mode refuses to launch because {} configuration at {} grants plugin use ({}: {} resource `{}` -> {}). OpenCode applies plugin.use allow policies from system, global, explicit and project/ancestor configuration ahead of Looseleaf's inline plugin.use deny, so a plugin could load and execute during the Ask preflight or run before Looseleaf's read-only checks. Remove that plugin.use allow policy (or keep only deny policies) for this workspace, or use Build or another model; Ask fails closed before launching its preflight or run.",
             candidate.scope.label(),
             candidate.path.display(),
             policy.section,
@@ -1627,10 +1613,10 @@ fn preflight_ask_user_rules(
 ) -> Result<Vec<Value>> {
     let command = prepare_ask_preflight_command(program, workspace, existing)?;
     let output = run(command, ASK_PREFLIGHT_TIMEOUT).context(
-        "OpenCode Ask mode could not verify its read-only permission policy with `opencode debug agents --standalone`; Ask mode fails closed rather than launch with unverified permissions (expected OpenCode v2.5.0)",
+        "OpenCode Ask mode could not verify its read-only permission policy with `opencode debug agents --standalone`; Ask mode fails closed rather than launch with unverified permissions",
     )?;
     extract_ask_user_rules(&output).context(
-        "OpenCode Ask mode fails closed because this OpenCode CLI's effective permission policy could not be verified (expected OpenCode v2.5.0 custom-agent permission shape)",
+        "OpenCode Ask mode fails closed because this OpenCode CLI's effective permission policy could not be verified (expected OpenCode custom-agent permission shape)",
     )
 }
 
@@ -2935,7 +2921,20 @@ mod tests {
     }
 
     #[test]
-    fn version_parser_accepts_only_verified_v2_5_0_contract() {
+    fn version_parser_enforces_minimum_without_an_upper_bound() {
+        for version in [
+            "2.5.0+build.1",
+            "2.5.1",
+            "2.6.7",
+            "2.10.0",
+            "3.0.0",
+            "10.0.0",
+        ] {
+            assert_eq!(
+                parse_supported_cli_version(&format!("opencode v{version}\n")).unwrap(),
+                version
+            );
+        }
         for good in [
             "opencode v2.5.0\n",
             "opencode 2.5.0\n",
@@ -2945,7 +2944,7 @@ mod tests {
         ] {
             assert_eq!(
                 parse_supported_cli_version(good).unwrap(),
-                SUPPORTED_CLI_VERSION,
+                "2.5.0",
                 "{good:?}"
             );
         }
@@ -2960,9 +2959,8 @@ mod tests {
             ("opencode v2.5.0\nsecond line", "malformed"),
             ("some other cli v2.5.0", "malformed"),
             ("opencode v2.4.0", "unsupported"),
-            ("opencode v2.6.0", "unsupported"),
-            ("opencode v3.0.0", "unsupported"),
-            ("opencode v2.5.0-rc.1", "malformed"),
+            ("opencode v2.4.999", "unsupported"),
+            ("opencode v2.5.0-rc.1", "unsupported"),
         ] {
             let error = parse_supported_cli_version(bad).unwrap_err();
             let text = format!("{error:#}");
@@ -2971,7 +2969,7 @@ mod tests {
                 "case {bad:?} produced unexpected error: {text}"
             );
             assert!(
-                text.contains(SUPPORTED_CLI_VERSION),
+                text.contains("2.5.0 or newer"),
                 "case {bad:?} should name the supported version: {text}"
             );
         }
@@ -5457,7 +5455,7 @@ printf 'opencode v2.5.0\\n'\n",
     }
 
     /// Repeatable opt-in regression against the real installed OpenCode CLI
-    /// (v2.5.0), driven only through an isolated cleared environment and an
+    /// (supported versions), driven only through an isolated cleared environment and an
     /// in-test loopback OpenAI-compatible mock. Run explicitly:
     ///
     /// `LOOSELEAF_OPENCODE_E2E=1 cargo test --locked -p looseleaf-agents -j4 --lib agent::opencode::tests::real_cli_e2e::real_opencode_isolated_policy_regression -- --ignored --nocapture`
@@ -6125,7 +6123,7 @@ printf 'opencode v2.5.0\\n'\n",
         }
 
         #[test]
-        #[ignore = "opt-in isolated real OpenCode v2.5.0 loopback regression; set LOOSELEAF_OPENCODE_E2E=1"]
+        #[ignore = "opt-in isolated real OpenCode loopback regression; set LOOSELEAF_OPENCODE_E2E=1"]
         fn real_opencode_isolated_policy_regression() {
             if std::env::var(OPT_IN_ENV).as_deref() != Ok("1") {
                 eprintln!("skipping: set {OPT_IN_ENV}=1 to run the real OpenCode regression");
